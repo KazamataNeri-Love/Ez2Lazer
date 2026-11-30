@@ -42,12 +42,6 @@ namespace osu.Android.EzAndroid.Input
         {
         }
 
-        protected override void LoadComplete()
-        {
-            base.LoadComplete();
-            RefreshMenuState();
-        }
-
         public Popover GetPopover() => new AndroidContextMenuPopover(menuItems);
 
         public void RefreshMenuState()
@@ -65,9 +59,9 @@ namespace osu.Android.EzAndroid.Input
 
         protected override bool OnClick(ClickEvent e)
         {
-            RefreshMenuState();
+            menuItems = getMenuItems() ?? Array.Empty<MenuItem>();
 
-            if (Enabled.Value)
+            if (menuItems.Length > 0)
                 this.ShowPopover();
 
             return true;
