@@ -19,6 +19,7 @@ namespace osu.Android.EzAndroid.Input
     public sealed partial class AndroidContextMenuTriggerButton : OsuClickableContainer, IHasPopover
     {
         private readonly Func<MenuItem[]?> getMenuItems;
+        private MenuItem[] menuItems = Array.Empty<MenuItem>();
 
         public AndroidContextMenuTriggerButton(Func<MenuItem[]?> getMenuItems)
         {
@@ -47,11 +48,12 @@ namespace osu.Android.EzAndroid.Input
             RefreshMenuState();
         }
 
-        public Popover GetPopover() => new AndroidContextMenuPopover(getMenuItems() ?? Array.Empty<MenuItem>());
+        public Popover GetPopover() => new AndroidContextMenuPopover(menuItems);
 
         public void RefreshMenuState()
         {
-            Enabled.Value = getMenuItems() is { Length: > 0 };
+            menuItems = getMenuItems() ?? Array.Empty<MenuItem>();
+            Enabled.Value = menuItems.Length > 0;
             Alpha = Enabled.Value ? 1 : 0;
         }
 
