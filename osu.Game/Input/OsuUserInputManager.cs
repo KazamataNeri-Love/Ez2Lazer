@@ -14,7 +14,7 @@ namespace osu.Game.Input
 
         public readonly IBindable<LocalUserPlayingState> PlayingState = new Bindable<LocalUserPlayingState>();
 
-        internal OsuUserInputManager()
+        protected internal OsuUserInputManager()
         {
         }
 
