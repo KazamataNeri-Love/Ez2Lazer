@@ -950,7 +950,9 @@ namespace osu.Game
 
         protected virtual IBeatmapUpdater CreateBeatmapUpdater() => new BeatmapUpdater(BeatmapManager, difficultyCache, ezAnalysisCache, API, Storage);
 
-        protected override UserInputManager CreateUserInputManager() => new OsuUserInputManager();
+        protected override UserInputManager CreateUserInputManager() => CreateOsuUserInputManager();
+
+        protected virtual OsuUserInputManager CreateOsuUserInputManager() => new OsuUserInputManager();
 
         protected virtual BatteryInfo CreateBatteryInfo() => null;
 
