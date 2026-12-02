@@ -71,6 +71,9 @@ namespace osu.Game.Screens.Select
         [Resolved]
         private OverlayColourProvider colourProvider { get; set; } = null!;
 
+        [Resolved(canBeNull: true)]
+        private IMobileContextMenuTriggerFactory? mobileContextMenuTriggerFactory { get; set; }
+
         [Resolved]
         private OsuColour colours { get; set; } = null!;
 
@@ -162,6 +165,7 @@ namespace osu.Game.Screens.Select
             foregroundColour = colourProvider.Background5;
             backgroundColour = colourProvider.Background3;
             totalScoreBackgroundGradient = ColourInfo.GradientHorizontal(backgroundColour.Opacity(0), backgroundColour);
+            var menuTrigger = mobileContextMenuTriggerFactory?.CreateTrigger(this, MobileContextMenuTriggerHost.BeatmapLeaderboardScore);
 
             Child = new Container
             {
@@ -380,7 +384,7 @@ namespace osu.Game.Screens.Select
                                 new Container
                                 {
                                     RelativeSizeAxes = Axes.Both,
-                                    Padding = new MarginPadding { Right = grade_width },
+                                    Padding = new MarginPadding { Left = menuTrigger == null ? 0 : 34, Right = grade_width },
                                     Child = new Box
                                     {
                                         RelativeSizeAxes = Axes.Both,
@@ -503,6 +507,21 @@ namespace osu.Game.Screens.Select
                     }
                 }
             };
+
+            if (menuTrigger != null)
+            {
+                menuTrigger.Anchor = Anchor.Centre;
+                menuTrigger.Origin = Anchor.Centre;
+                rightContent.Add(new Container
+                {
+                    RelativeSizeAxes = Axes.Y,
+                    Width = 34,
+                    Anchor = Anchor.TopLeft,
+                    Origin = Anchor.TopLeft,
+                    Child = menuTrigger,
+                });
+            }
+
             innerAvatar.OnLoadComplete += d => d.FadeInFromZero(200);
         }
 
