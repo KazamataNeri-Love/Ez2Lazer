@@ -7,6 +7,7 @@ using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Localisation;
@@ -34,6 +35,9 @@ namespace osu.Game.Overlays.Mods
         [Resolved]
         private Bindable<IReadOnlyList<Mod>> selectedMods { get; set; } = null!;
 
+        [Resolved(canBeNull: true)]
+        private IMobileContextMenuTriggerFactory? mobileContextMenuTriggerFactory { get; set; }
+
         private ModSettingChangeTracker? settingChangeTracker;
 
         private OsuSpriteText? shortcutKeyText;
@@ -52,6 +56,21 @@ namespace osu.Game.Overlays.Mods
         private void load(OsuColour colours)
         {
             AccentColour = colours.Orange1;
+
+            var menuTrigger = mobileContextMenuTriggerFactory?.CreateTrigger(this, MobileContextMenuTriggerHost.ModPresetPanel);
+
+            if (menuTrigger != null)
+            {
+                TextFlow.Padding = new MarginPadding { Left = 14, Right = 42, Vertical = 1 };
+                AddInternal(new Container
+                {
+                    RelativeSizeAxes = Axes.Y,
+                    Width = 34,
+                    Anchor = Anchor.CentreRight,
+                    Origin = Anchor.CentreRight,
+                    Child = menuTrigger,
+                });
+            }
 
             if (Index != null)
             {
