@@ -36,6 +36,7 @@ using osu.Game.Database;
 using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit;
+using osu.Game.EzOsuGame.HUD;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.Online;
 using osu.Game.EzOsuGame.Overlays;
@@ -127,6 +128,9 @@ namespace osu.Game.Screens.Select
         // TODO: Colour scheme choice should probably be customisable by the user.
         [Cached]
         private readonly OverlayColourProvider colourProvider = new OverlayColourProvider(OverlayColourScheme.Blue);
+
+        [Cached]
+        private readonly Bindable<EzRadarDisplayMode> rightRadarModeForSkillTags = new Bindable<EzRadarDisplayMode>(EzRadarDisplayMode.MSDSkillDual);
 
         private BeatmapCarousel carousel = null!;
 
@@ -289,7 +293,10 @@ namespace osu.Game.Screens.Select
                                                                 RelativeSizeAxes = Axes.X,
                                                                 Height = 4
                                                             },
-                                                            new ShearAligningWrapper(detailsArea = new BeatmapDetailsArea()),
+                                                            new ShearAligningWrapper(detailsArea = new BeatmapDetailsArea
+                                                            {
+                                                                RightRadarMode = { BindTarget = rightRadarModeForSkillTags },
+                                                            }),
                                                         },
                                                     },
                                                 }
@@ -697,7 +704,6 @@ namespace osu.Game.Screens.Select
             {
                 ezPreviewManager.StopPreview();
             }
-
             beatmap.PrepareTrackForPreview(true);
 
             // PreviewFromStart 开启时：
@@ -878,6 +884,7 @@ namespace osu.Game.Screens.Select
         {
             onEzSongSelectEntering(e);
             base.OnEntering(e);
+            setBackgroundWeatherContext(isMainMenu: false);
 
             this.FadeIn();
             onArrivingAtScreen();
@@ -886,6 +893,7 @@ namespace osu.Game.Screens.Select
         public override void OnResuming(ScreenTransitionEvent e)
         {
             base.OnResuming(e);
+            setBackgroundWeatherContext(isMainMenu: false);
 
             // 编辑器试听位置不是选歌预览起点，from-start 模式下从编辑器返回应从头预览。
             if (previewFromStart.Value && e.Last is Editor)
@@ -1171,7 +1179,15 @@ namespace osu.Game.Screens.Select
             if (EzSkinEditorActiveState.Active)
                 return null;
 
-            return useEzBackground.Value ? new BackgroundScreenDefault() : new BackgroundScreenBeatmap(Beatmap.Value);
+            return useEzBackground.Value
+                ? new BackgroundScreenDefault()
+                : new BackgroundScreenBeatmap(Beatmap.Value, BackgroundWeatherUsage.SongSelect);
+        }
+
+        private void setBackgroundWeatherContext(bool isMainMenu)
+        {
+            if (CurrentBackgroundScreen is BackgroundScreenDefault background)
+                background.SetMainMenuContext(isMainMenu);
         }
 
         // Drops the beatmap background already on screen and hides the menu background resumed under it.

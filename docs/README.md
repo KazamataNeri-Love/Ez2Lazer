@@ -3,6 +3,11 @@
 本目录同时包含实现说明、工作流程、设计/研究记录和用户指南。请先看每篇文档开头的状态提示：实现说明应与当前源码相符；计划、研究和测量记录只在标明的范围与日期内有效。
 
 ## 架构与实现说明
+[`scoring/`](./scoring/) — **三份**：
+
+- [`mania.md`](./scoring/mania.md)
+- [`session.md`](./scoring/session.md)
+- [`performance.md`](./scoring/performance.md)
 
 | 文档 | 用途 / 状态 |
 |---|---|
@@ -20,11 +25,20 @@
 | 文档 | 用途 / 状态 |
 |---|---|
 | [EZ-UPSTREAM-MERGE.md](./EZ-UPSTREAM-MERGE.md) | 上游同步流程；其中 2026.819 清查是历史记录，不代表当前审计结果 |
-| [EZ_CHANGELOG_RELEASE_FORMAT.md](./EZ_CHANGELOG_RELEASE_FORMAT.md) | GitHub Release 正文与游戏内更新日志格式 |
+| [release-wiki/changelog-format.md](./release-wiki/changelog-format.md) | GitHub Release 正文与游戏内更新日志格式 |
 | [skills/418K-Alignment-PLAN.md](./skills/418K-Alignment-PLAN.md) | 4–18K 引擎对齐实施记录；以现状和开放项为准 |
 | [skills/DATA-FOLLOWUPS.md](./skills/DATA-FOLLOWUPS.md) | 技能数据的长期待办、已完成事项与已知限制 |
 
 ## 设计、研究与历史测量
+| 文件                                                                   | 用途                                  |
+|------------------------------------------------------------------------|---------------------------------------|
+| [`font-api.md`](./font-api.md)                                         | 字体 API、调用角色与迁移约定          |
+| [`EZ_ANALYSIS_STORAGE_REDESIGN.md`](./EZ_ANALYSIS_STORAGE_REDESIGN.md) | 分析存储                              |
+| [`EZ-UPSTREAM-MERGE.md`](./EZ-UPSTREAM-MERGE.md)                       | 上游合并                              |
+| [`EzSkinSystemNotes.md`](./EzSkinSystemNotes.md)                       | 皮肤                                  |
+| [`ScriptedSkin-Security.md`](./ScriptedSkin-Security.md)               | ScriptedSkin                          |
+| [`weather-api.md`](./weather-api.md)                                   | 天气数据 API、天气效果和 Mod 接入设计 |
+| [`桌宠使用说明.md`](./桌宠使用说明.md) / [`Pets/`](./Pets/)            | 桌宠                                  |
 
 | 文档 | 用途 / 状态 |
 |---|---|

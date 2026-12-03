@@ -2,7 +2,7 @@
 
 基于 [SK-la/Ez2Lazer](https://github.com/SK-la/Ez2Lazer) 的 `Edge` 分支。上游功能（HUD 体系、Mod、皮肤、Ez Pro、BMS 等）全部保留；本页只记录**本分支相对上游 `skla/master` 的差异**，上游共有的功能请查 [上游 Wiki](https://github.com/SK-la/Ez2Lazer/wiki)。
 
-> 对账基线：2026-11-24 的 `skla/master`（`488471914a`）。上游继续前进后，以 `git diff skla/master Edge` 的实际结果为准。
+> 对账基线：2026-12-03 的 `skla/master`（`7fe7310841`）。上游继续前进后，以 `git diff skla/master Edge` 的实际结果为准。
 
 ---
 
@@ -464,6 +464,8 @@ Set the matching switch back to `false` to return to the NuGet reference.
 
 Self-built copies hide in-game update settings and do not check SK-la/Ez2Lazer Releases for updates.
 
+---
+
 ## Special Thanks
 - [osu!](https://github.com/ppy/osu): The original game and framework.
 - [YuLiangSSS](https://osu.ppy.sh/users/15889644): Contributed many fun mods.
@@ -471,3 +473,18 @@ Self-built copies hide in-game update settings and do not check SK-la/Ez2Lazer R
 - [mania-hub](https://github.com/aleju03/mania-hub): Data display inspiration.
 - [MinaCalc](https://github.com/etternagame/etterna): Skill algorithm.
 - [Syriiin/osu](https://github.com/Syriiin/osu): PP Plus (PPP) difficulty formulas.
+
+---
+
+
+## Beyond the Event Horizon
+
+<img src="https://img.shields.io/badge/Beyond_the_Event_Horizon-Archive-4B0082?style=for-the-badge" />
+
+[//]: # (<img src="https://img.shields.io/badge/Ether_Record-001-8A2BE2?style=flat-square" />)
+
+- Thanks to the ether of [zhyzx35607](https://github.com/zhyzx35607), 
+the light of the EZ Worldline gained exceptionally abundant evolutionary momentum.
+
+
+

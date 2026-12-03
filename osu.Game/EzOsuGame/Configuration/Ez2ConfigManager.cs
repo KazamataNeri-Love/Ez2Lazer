@@ -13,12 +13,14 @@ using osu.Framework.Bindables;
 using osu.Framework.Configuration;
 using osu.Framework.Development;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Platform;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.HUD;
 using osu.Game.EzOsuGame.Online;
 using osu.Game.EzOsuGame.Scoring;
 using osu.Game.EzOsuGame.Scoring.Bonus;
+using osu.Game.Overlays;
 using osu.Game.Rulesets;
 using osu.Game.Scoring;
 
@@ -102,6 +104,8 @@ namespace osu.Game.EzOsuGame.Configuration
 
             SetDefault(Ez2Setting.ScalingGameMode, ScalingGameMode.Mania);
             SetDefault(Ez2Setting.GameplayObjectAntialiasing, false);
+            SetDefault(Ez2Setting.PlayfieldWeatherEffect, WeatherEffect.None);
+            SetDefault(Ez2Setting.PlayfieldWeatherIntensity, 1.0, 0.0, 1.0, 0.05);
             SetDefault(Ez2Setting.ScaleSkinElements, false);
             SetDefault(Ez2Setting.GameplayDisableCmdSpace, true);
 
@@ -116,7 +120,12 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.AnalysisSystemSelection, string.Empty);
             SetDefault(Ez2Setting.SongSelectSkillSortAxis, string.Empty);
             SetDefault(Ez2Setting.SongSelectSkillGroupAxis, string.Empty);
+            SetDefault(Ez2Setting.SongSelectSortDirection, SortDirection.Ascending);
+            SetDefault(Ez2Setting.BeatmapDetailScoreModFilter, LeaderboardModFilter.None);
             SetDefault(Ez2Setting.HideMainMenuOnlineBanner, false);
+            SetDefault(Ez2Setting.BackgroundWeatherEffect, WeatherEffect.None);
+            SetDefault(Ez2Setting.BackgroundWeatherIntensity, 1.0, 0.0, 1.0, 0.05);
+            SetDefault(Ez2Setting.MainMenuWeatherEnabled, true);
             SetDefault(Ez2Setting.MenuLogoPath, @"Menu/logo");
             SetDefault(Ez2Setting.MenuLogoText, "(´・ω・｀),120");
             SetDefault(Ez2Setting.MenuLogoVisualisationStyle, EzLogoVisualisationStyle.RadialBars);
@@ -137,6 +146,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.MenuLogoGlowColour, Colour4.FromHex("FF2E88"));
             SetDefault(Ez2Setting.MenuLogoGlowRadius, 120.0, 20.0, 280.0, 5.0);
             SetDefault(Ez2Setting.SongSelectUseEzBackground, false);
+            SetDefault(Ez2Setting.BackgroundWeatherAnimationSpeed, 1.0, 0.0, 10.0, 0.1);
             SetDefault(Ez2Setting.NotificationBehaviour, EzNotificationBehaviour.Normal);
             SetDefault(Ez2Setting.ScreenshotAction, EzScreenshotAction.SaveAndCopy);
             SetDefault(Ez2Setting.HitObjectLifetimeUsesOwnTime, !DebugUtils.IsNUnitRunning);
@@ -152,6 +162,24 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.CatchScratchDashExitVelocity, 0.00010, 0.00010, 0.00020, 0.00001);
             SetDefault(Ez2Setting.ScratchAxisInvert, false);
             SetDefault(Ez2Setting.SkipWithGameplayKeys, true);
+            SetDefault(Ez2Setting.PlayfieldWeatherAnimationSpeed, 1.0, 0.0, 10.0, 0.1);
+
+            SetDefault(Ez2Setting.WeatherDesertHeatAmplitude, 4.0, 0.0, 32.0, 0.1);
+            SetDefault(Ez2Setting.WeatherDesertHeatScale, 0.5, 0.1, 8.0, 0.1);
+            SetDefault(Ez2Setting.WeatherDesertHeatTint, 0.15, 0.0, 1.0, 0.01);
+
+            SetDefault(Ez2Setting.WeatherUnderwaterScale, 0.1, 0.1, 1.0, 0.01);
+            SetDefault(Ez2Setting.WeatherUnderwaterBrightness, 0.65, 0.0, 2.0, 0.05);
+            SetDefault(Ez2Setting.WeatherUnderwaterTint, 0.2, 0.0, 1.0, 0.01);
+
+            SetDefault(Ez2Setting.WeatherOvercastRainDensity, 0.2, 0.0, 1.0, 0.01);
+            SetDefault(Ez2Setting.WeatherOvercastRainWind, 4.5, -10.0, 10.0, 0.05);
+            SetDefault(Ez2Setting.WeatherOvercastRainCloudiness, 0.4, 0.0, 1.0, 0.01);
+
+            SetDefault(Ez2Setting.WeatherLightCurtainScale, 1.0, 0.1, 8.0, 0.1);
+            SetDefault(Ez2Setting.WeatherLightCurtainBrightness, 0.5, 0.0, 2.0, 0.05);
+            SetDefault(Ez2Setting.WeatherLightCurtainFalloff, 2.0, 0.1, 8.0, 0.1);
+            SetDefault(Ez2Setting.WeatherLightCurtainSway, 1, 0.0, 1.0, 0.01);
 
             SetDefault(Ez2Setting.TurboMode, false);
             SetDefault(Ez2Setting.TurboModeSnapshot, string.Empty);
@@ -181,10 +209,19 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.MaterialGlassTintStrength, 0.25, 0.0, 1.0, 0.01);
             SetDefault(Ez2Setting.MaterialGlassEdgeSaturation, 0.5, 0.0, 1.0, 0.01);
             SetDefault(Ez2Setting.UiFontDefault, string.Empty);
+            SetDefault(Ez2Setting.UiFontDefaultBold, false);
+            SetDefault(Ez2Setting.UiFontDefaultItalic, false);
             SetDefault(Ez2Setting.UiFontDefaultLocalized, string.Empty);
             SetDefault(Ez2Setting.UiFontTitleAlternate, string.Empty);
+            SetDefault(Ez2Setting.UiFontTitleAlternateBold, false);
+            SetDefault(Ez2Setting.UiFontTitleAlternateItalic, false);
             SetDefault(Ez2Setting.UiFontTitleAlternateLocalized, string.Empty);
             SetDefault(Ez2Setting.UiFontNumeric, string.Empty);
+            SetDefault(Ez2Setting.UiFontNumericBold, false);
+            SetDefault(Ez2Setting.UiFontNumericItalic, false);
+            SetDefault(Ez2Setting.UiFontGameplay, string.Empty);
+            SetDefault(Ez2Setting.UiFontGameplayBold, false);
+            SetDefault(Ez2Setting.UiFontGameplayItalic, false);
             SetDefault(Ez2Setting.UiFontEmoji, string.Empty);
 
             SetDefault(Ez2Setting.KeySoundPreviewMode, KeySoundPreviewMode.Off);
@@ -1129,6 +1166,8 @@ namespace osu.Game.EzOsuGame.Configuration
         // 游戏设置
         ScalingGameMode,
         GameplayObjectAntialiasing,
+        PlayfieldWeatherEffect,
+        PlayfieldWeatherIntensity,
         ScaleSkinElements,
         GameplayDisableCmdSpace,
         AccuracyCutoffS,
@@ -1188,7 +1227,22 @@ namespace osu.Game.EzOsuGame.Configuration
         /// <summary>选歌「技能轴」分组所选轴，格式同 <see cref="SongSelectSkillSortAxis"/>。</summary>
         SongSelectSkillGroupAxis,
 
+        /// <summary>选歌界面排序方向；分组与排序字段相同时也同步调整分组顺序。</summary>
+        SongSelectSortDirection,
+
+        /// <summary>选歌排行榜和难度卡模组匹配中参与比较的高差异 Mod 类别。</summary>
+        BeatmapDetailScoreModFilter,
+
         HideMainMenuOnlineBanner,
+
+        /// <summary>选歌与主界面背景的视觉天气效果。</summary>
+        BackgroundWeatherEffect,
+
+        /// <summary>选歌与主界面背景天气效果强度。</summary>
+        BackgroundWeatherIntensity,
+
+        /// <summary>是否在主界面背景应用天气效果。</summary>
+        MainMenuWeatherEnabled,
 
         /// <summary>
         /// 主菜单 logo 贴图路径，默认 Menu/logo，可切换到 Menu/logo2 等同级资源。
@@ -1373,20 +1427,35 @@ namespace osu.Game.EzOsuGame.Configuration
         /// </summary>
         MaterialGlassEdgeSaturation,
 
-        /// <summary>English / Latin system font for default UI (empty = built-in Torus BMFont).</summary>
+        /// <summary>English / Latin system font for default UI (empty = bundled Inter outline).</summary>
         UiFontDefault,
 
-        /// <summary>Localized (CJK etc.) system font for default UI empty-name fallback (empty = Noto BMFont).</summary>
+        UiFontDefaultBold,
+        UiFontDefaultItalic,
+
+        /// <summary>Localized (CJK etc.) system font for default UI empty-name fallback (empty = bundled Noto TTF when present).</summary>
         UiFontDefaultLocalized,
 
         /// <summary>English system font for title/alternate (empty = built-in TorusAlternate).</summary>
         UiFontTitleAlternate,
 
+        UiFontTitleAlternateBold,
+        UiFontTitleAlternateItalic,
+
         /// <summary>Localized system font for title/alternate empty-name fallback.</summary>
         UiFontTitleAlternateLocalized,
 
-        /// <summary>System font family for numeric display (empty = built-in Venera).</summary>
+        /// <summary>System font family for numeric display (empty = bundled Inter outline mapped to Venera ids).</summary>
         UiFontNumeric,
+
+        UiFontNumericBold,
+        UiFontNumericItalic,
+
+        /// <summary>System font family for plain-text gameplay display (empty = built-in Torus Alternate).</summary>
+        UiFontGameplay,
+
+        UiFontGameplayBold,
+        UiFontGameplayItalic,
 
         /// <summary>System colour emoji font (empty = auto-detect platform emoji face).</summary>
         UiFontEmoji,
@@ -1713,6 +1782,21 @@ namespace osu.Game.EzOsuGame.Configuration
         MenuLogoGlowColour,
         MenuLogoGlowRadius,
         MenuLogoDisableBeatPulse,
+        BackgroundWeatherAnimationSpeed,
+        PlayfieldWeatherAnimationSpeed,
+        WeatherDesertHeatAmplitude,
+        WeatherDesertHeatScale,
+        WeatherDesertHeatTint,
+        WeatherUnderwaterScale,
+        WeatherUnderwaterBrightness,
+        WeatherUnderwaterTint,
+        WeatherOvercastRainDensity,
+        WeatherOvercastRainWind,
+        WeatherOvercastRainCloudiness,
+        WeatherLightCurtainScale,
+        WeatherLightCurtainBrightness,
+        WeatherLightCurtainFalloff,
+        WeatherLightCurtainSway,
     }
 
     public enum EzColumnType : byte
