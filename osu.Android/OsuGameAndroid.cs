@@ -36,6 +36,9 @@ namespace osu.Android
         [Cached(typeof(IMobileNumericControlFactory))]
         private readonly AndroidMobileNumericControlFactory mobileNumericControlFactory = new AndroidMobileNumericControlFactory();
 
+        [Cached(typeof(IMobileContextMenuTriggerFactory))]
+        private readonly AndroidMobileContextMenuTriggerFactory mobileContextMenuTriggerFactory = new AndroidMobileContextMenuTriggerFactory();
+
         [Cached(typeof(IMobileScrollbarPolicy))]
         private readonly AndroidMobileScrollbarPolicy mobileScrollbarPolicy = new AndroidMobileScrollbarPolicy();
 
