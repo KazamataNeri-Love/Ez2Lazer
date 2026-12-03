@@ -18,11 +18,13 @@ using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.HUD;
+using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.Skills;
 using osu.Game.EzOsuGame.Skills.Dan;
-using osu.Game.EzOsuGame.Skills.SSR;
 using osu.Game.EzOsuGame.Skills.SkillTag;
 using osu.Game.EzOsuGame.Skills.SkillTag.KeyPattern;
+using osu.Game.EzOsuGame.Skills.SSR;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.UI;
@@ -42,10 +44,7 @@ namespace osu.Game.EzOsuGame.Analysis
     /// 已存切片只描述本规则集 NoMod 的 kps/KPC，没有轴和 Dan。
     /// Rec 关闭时 Sunny 与 KeyPattern 多边形可从已落库轴合成；Rec 开启时 live pass 覆盖它们。有 mod 或换规则集的请求没有已存切片，由即时计算回答。
     /// 标量（星 / PP / 技能星）经 <see cref="ReadVariantValues"/> 按当前选中系统读取，缺失的半侧才回落到基线列。
-    /// <para>
-    /// 本 cache 是纯读组件：任何落盘（主 SQLite 切片、Realm 值行与基线列）都由 BDSP、<see cref="BeatmapUpdater"/> 或设置里的手动重算发起。
-    /// 不承担启动预热、Realm 回填或分支库构建。
-    /// </para>
+    /// Realm 写入由启动期 BDSP 或谱面更新期 BeatmapUpdater 发起；本 cache 的计算结果只进入会话缓存。
     /// </summary>
     /// <summary>
     /// The single place every analysis consumer goes through. Schedule (debounce, cancellation, tracked bindables)
@@ -55,7 +54,6 @@ namespace osu.Game.EzOsuGame.Analysis
     public partial class EzAnalysisCache : Component, IEzChartAnalysisLookup
     {
         private static int computeFailCount;
-
         private readonly EzAnalysisLiveCache liveMetrics;
 
         /// <summary>
@@ -74,6 +72,12 @@ namespace osu.Game.EzOsuGame.Analysis
         public EzAnalysisCache(EzAnalysisLiveCache? liveMetrics = null)
         {
             this.liveMetrics = liveMetrics ?? new EzAnalysisLiveCache();
+        }
+
+        internal EzAnalysisCache(EzAnalysisLiveCache? liveMetrics, EzSkillProvider skillProvider)
+            : this(liveMetrics)
+        {
+            this.skillProvider = skillProvider;
         }
 
         private readonly ThreadedTaskScheduler updateScheduler = new ThreadedTaskScheduler(1, nameof(EzAnalysisCache));
@@ -192,6 +196,24 @@ namespace osu.Game.EzOsuGame.Analysis
             }
         }
 
+        internal void InvalidatePersistedAnalysisBatch(IReadOnlyList<EzChartSkillStore.RealtimeAnalysisApplyResult> results)
+        {
+            if (results.Count == 0)
+                return;
+
+            foreach (var result in results)
+            {
+                liveMetrics.InvalidateSubject(result.BeatmapHash);
+                skillProvider?.InvalidateBeatmapSkillAxes(result.BeatmapHash, result.RulesetOnlineId, result.UpdatedSystems);
+
+                if (result.ChartDanUpdated)
+                    skillProvider?.InvalidateChartDanSession(result.BeatmapHash);
+            }
+
+            skillProvider?.InvalidateSongSelectSkillFilters();
+            Scheduler.AddOnce(updateTrackedBindables);
+        }
+
         public IBindable<EzAnalysisResult> GetBindableAnalysis(IBeatmapInfo beatmapInfo, CancellationToken cancellationToken = default, int computationDelay = 0)
         {
             var bindable = new BindableBeatmapEzAnalysis(beatmapInfo, cancellationToken);
@@ -235,8 +257,11 @@ namespace osu.Game.EzOsuGame.Analysis
         /// A stored slice only describes a NoMod request for the beatmap's own ruleset, so a modded or foreign-ruleset
         /// request is answered by the live pass.
         /// </remarks>
-        public virtual Task<EzAnalysisResult?> GetAnalysisAsync(IBeatmapInfo beatmapInfo, IRulesetInfo? rulesetInfo = null, IEnumerable<Mod>? mods = null,
-                                                                CancellationToken cancellationToken = default, int computationDelay = 0)
+        public virtual Task<EzAnalysisResult?> GetAnalysisAsync(IBeatmapInfo beatmapInfo,
+                                                                IRulesetInfo? rulesetInfo = null,
+                                                                IEnumerable<Mod>? mods = null,
+                                                                CancellationToken cancellationToken = default,
+                                                                int computationDelay = 0)
         {
             rulesetInfo ??= beatmapInfo.Ruleset;
 
@@ -316,10 +341,6 @@ namespace osu.Game.EzOsuGame.Analysis
         private static double? positive(double? value)
             => value is { } actual && double.IsFinite(actual) && actual > 0 ? actual : null;
 
-        /// <summary>A measured scalar is only shown when it is a real value; an empty chart reads as absent.</summary>
-        private static double? positiveAxis(in EzAnalysisResult analysis, EzAnalysisSystem system, string axisId)
-            => analysis.AxesOf(system).TryGetValue(axisId, out double value) && double.IsFinite(value) && value > 0 ? value : null;
-
         public bool TryGetSunnySR(IBeatmapInfo beatmapInfo, IRulesetInfo? rulesetInfo, out double sunnySR)
             => analysisDatabase.TryGetSunnySR(beatmapInfo, rulesetInfo, out sunnySR);
 
@@ -327,8 +348,11 @@ namespace osu.Game.EzOsuGame.Analysis
         public EzAnalysisResult? TryGet(BeatmapInfo beatmap, IReadOnlyList<Mod>? mods)
         {
             ArgumentNullException.ThrowIfNull(beatmap);
-            return liveMetrics.Get(new EzAnalysisLiveCache.AnalysisKey(beatmap.Hash, beatmap.Ruleset.OnlineID, EzAnalysisLookupCache.ComputeModsSignature(mods)));
+            return tryGetLive(beatmap.Hash, beatmap.Ruleset.OnlineID, EzAnalysisLookupCache.ComputeModsSignature(mods));
         }
+
+        private EzAnalysisResult? tryGetLive(string hash, int rulesetOnlineId, int modsSignature)
+            => liveMetrics.Get(new EzAnalysisLiveCache.AnalysisKey(hash, rulesetOnlineId, modsSignature));
 
         /// <summary>
         /// Cached result, or a synchronous pass into the shared store when absent.
@@ -381,6 +405,167 @@ namespace osu.Game.EzOsuGame.Analysis
             int rulesetOnlineId = -1)
             => skillProvider?.GetBeatmapSkillAxisForHashes(beatmapHashes, system, axisId, rulesetOnlineId)
                ?? new Dictionary<string, double>(StringComparer.Ordinal);
+
+        /// <summary>Stored chart-skill axes for many hashes, keyed by beatmap hash and axis id.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> GetBeatmapSkillAxesForHashes(
+            IEnumerable<string> beatmapHashes,
+            EzAnalysisSystem system,
+            int rulesetOnlineId)
+            => GetBeatmapSkillAxesForHashes(beatmapHashes, system, rulesetOnlineId, EzSkillTagUtil.AxisIds(system, rulesetOnlineId));
+
+        /// <summary>Stored chart-skill axes for many hashes, restricted to the requested axis ids.</summary>
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> GetBeatmapSkillAxesForHashes(
+            IEnumerable<string> beatmapHashes,
+            EzAnalysisSystem system,
+            int rulesetOnlineId,
+            IReadOnlyList<string> axisIds)
+        {
+            ArgumentNullException.ThrowIfNull(beatmapHashes);
+            ArgumentNullException.ThrowIfNull(axisIds);
+
+            return skillProvider?.GetBeatmapSkillsForHashes(beatmapHashes, system, rulesetOnlineId, axisIds)
+                   ?? new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal);
+        }
+
+        /// <summary>Reads stored axis values for panel tags through the coalesced Realm read path.</summary>
+        public Task<IReadOnlyDictionary<string, double>> GetBeatmapSkillAxesForTagAsync(
+            string beatmapHash,
+            EzAnalysisSystem system,
+            int rulesetOnlineId,
+            IReadOnlyList<string> axisIds,
+            CancellationToken cancellationToken = default)
+        {
+            if (skillProvider != null)
+                return skillProvider.GetBeatmapSkillAxesForTagAsync(beatmapHash, system, rulesetOnlineId, axisIds, cancellationToken);
+
+            return Task.FromResult<IReadOnlyDictionary<string, double>>(new Dictionary<string, double>(StringComparer.Ordinal));
+        }
+
+        internal IReadOnlyDictionary<BeatmapInfo, string[]> GetProminentSkillTagsForBeatmaps(
+            IEnumerable<BeatmapInfo> beatmaps,
+            CancellationToken cancellationToken,
+            EzRadarDisplayMode? skillTagRadarMode = null)
+        {
+            var result = new Dictionary<BeatmapInfo, string[]>();
+
+            foreach (var rulesetGroup in beatmaps.GroupBy(static beatmap => beatmap.Ruleset.OnlineID))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                int rulesetOnlineId = rulesetGroup.Key;
+                EzAnalysisSystem readoutSystem = EzRulesetReadout.Selected(rulesetOnlineId)?.SkillAxisSystem ?? EzAnalysisSystem.None;
+                EzAnalysisSystem system = skillTagRadarMode.SkillAxisSystemForSkillTag(rulesetOnlineId, readoutSystem);
+
+                if (system == EzAnalysisSystem.None)
+                    continue;
+
+                bool usesLnTagAxes = system == EzAnalysisSystem.Mina && rulesetOnlineId == EzLocalProfileConstants.MANIA_RULESET_ID;
+                var lnTagContexts = new Dictionary<BeatmapInfo, (double HoldRatio, int KeyCount)>();
+
+                if (usesLnTagAxes)
+                {
+                    foreach (var beatmap in rulesetGroup)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        EzPersistedChartDan? persistedChartDan = null;
+
+                        if ((int)Math.Round(beatmap.Difficulty.CircleSize) <= 0)
+                            TryGetPersistedChartDan(beatmap, out persistedChartDan);
+
+                        if (EzLnSkillRadar.ShouldUseLnAxes(beatmap, persistedChartDan, out double holdRatio, out int keyCount))
+                            lnTagContexts[beatmap] = (holdRatio, keyCount);
+                    }
+                }
+
+                var beatmapsToRead = new List<BeatmapInfo>();
+
+                foreach (var beatmap in rulesetGroup)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (string.IsNullOrEmpty(beatmap.Hash))
+                        continue;
+
+                    beatmapsToRead.Add(beatmap);
+                }
+
+                if (beatmapsToRead.Count == 0)
+                    continue;
+
+                var lnMisses = beatmapsToRead.Where(lnTagContexts.ContainsKey).ToArray();
+                var regularMisses = beatmapsToRead.Where(beatmap => !lnTagContexts.ContainsKey(beatmap)).ToArray();
+
+                if (regularMisses.Length > 0)
+                {
+                    var storedTags = getStoredProminentSkillTags(regularMisses.Select(static beatmap => beatmap.Hash), system, rulesetOnlineId);
+
+                    foreach (var beatmap in regularMisses)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        if (storedTags.TryGetValue(beatmap.Hash, out string[]? tags))
+                            result[beatmap] = tags;
+                    }
+                }
+
+                if (lnMisses.Length > 0)
+                {
+                    string[] lnAxisIds = EzManiaLNAxisExtensions.All.Select(static axis => axis.ToId()).ToArray();
+                    var storedLnAxes = GetBeatmapSkillAxesForHashes(lnMisses.Select(static beatmap => beatmap.Hash), EzAnalysisSystem.CSI, rulesetOnlineId, lnAxisIds);
+
+                    foreach (var beatmap in lnMisses)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        if (!storedLnAxes.TryGetValue(beatmap.Hash, out var axes))
+                            continue;
+
+                        var context = lnTagContexts[beatmap];
+                        string[] tags = prominentTagIds(EzSkillTagUtil.FromLnAxes(axes, context.HoldRatio, context.KeyCount));
+
+                        if (tags.Length > 0)
+                            result[beatmap] = tags;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private IReadOnlyDictionary<string, string[]> getStoredProminentSkillTags(
+            IEnumerable<string> beatmapHashes,
+            EzAnalysisSystem system,
+            int rulesetOnlineId)
+        {
+            var valuesByHash = GetBeatmapSkillAxesForHashes(beatmapHashes, system, rulesetOnlineId);
+            var result = new Dictionary<string, string[]>(valuesByHash.Count, StringComparer.Ordinal);
+
+            foreach (var (hash, values) in valuesByHash)
+            {
+                string[] tags = prominentTagIds(EzSkillTagUtil.FromAxes(system, rulesetOnlineId, values));
+
+                if (tags.Length > 0)
+                    result[hash] = tags;
+            }
+
+            return result;
+        }
+
+        private static string[] prominentTagIds(IReadOnlyList<EzSkillTag> tags)
+            => EzSkillTagUtil.SelectProminent(tags, EzSkillTagUtil.MAX_PROMINENT_TAGS).Select(static tag => tag.Id).ToArray();
+
+        /// <summary>Stored skill-axis tags for one chart.</summary>
+        public IReadOnlyList<EzSkillTag> GetSkillAxisTags(string hash, EzAnalysisSystem system, int rulesetOnlineId)
+        {
+            if (string.IsNullOrEmpty(hash))
+                return Array.Empty<EzSkillTag>();
+
+            var valuesByHash = GetBeatmapSkillAxesForHashes([hash], system, rulesetOnlineId);
+            return valuesByHash.TryGetValue(hash, out var values)
+                ? EzSkillTagUtil.FromAxes(system, rulesetOnlineId, values)
+                : Array.Empty<EzSkillTag>();
+        }
 
         /// <summary>Stored CSI pattern tags for many hashes. L1 rows only.</summary>
         public IReadOnlyDictionary<string, string[]> GetChartSkillTagsForHashes(IEnumerable<string> beatmapHashes)
@@ -501,8 +686,12 @@ namespace osu.Game.EzOsuGame.Analysis
         // public bool TryToggleSongsBranchHidden(string databasePath, out LocalisableString message, out IReadOnlyList<BeatmapSetInfo> nonHideableBeatmapSets)
         //     => analysisDatabase.TryToggleSongsBranchHidden(databasePath, out message, out nonHideableBeatmapSets);
 
-        public bool TryToggleCollectionHidden(Guid collectionId, string collectionName, IEnumerable<string> beatmapMd5Hashes, out LocalisableString message,
-                                              out IReadOnlyList<BeatmapSetInfo> nonHideableBeatmapSets, long lastModifiedUnixMilliseconds = 0)
+        public bool TryToggleCollectionHidden(Guid collectionId,
+                                              string collectionName,
+                                              IEnumerable<string> beatmapMd5Hashes,
+                                              out LocalisableString message,
+                                              out IReadOnlyList<BeatmapSetInfo> nonHideableBeatmapSets,
+                                              long lastModifiedUnixMilliseconds = 0)
             => analysisDatabase.TryToggleCollectionHidden(collectionId, collectionName, beatmapMd5Hashes, out message, out nonHideableBeatmapSets, lastModifiedUnixMilliseconds);
 
         public IReadOnlySet<Guid> GetHiddenCollectionIds()
@@ -511,9 +700,13 @@ namespace osu.Game.EzOsuGame.Analysis
         public IReadOnlyList<EzAnalysisPersistentStore.SongsBranchDescriptor> GetAvailableSongsBranches(IRulesetInfo? rulesetInfo = null, IReadOnlyList<Mod>? mods = null, int maxCount = 0)
             => analysisDatabase.GetAvailableSongsBranches(rulesetInfo, mods, maxCount);
 
-        public Task<EzAnalysisDatabase.SongsBranchBuildResult> CreateAndActivateSongsBranchAsync(IEnumerable<BeatmapInfo> beatmaps, EzAnalysisPersistentStore.SourceCollectionSnapshot? sourceCollection,
-                                                                                                 IRulesetInfo? rulesetInfo, IReadOnlyList<Mod>? mods, bool activateAfterCreate = true,
-                                                                                                 Action<int, int>? progress = null, CancellationToken cancellationToken = default)
+        public Task<EzAnalysisDatabase.SongsBranchBuildResult> CreateAndActivateSongsBranchAsync(IEnumerable<BeatmapInfo> beatmaps,
+                                                                                                 EzAnalysisPersistentStore.SourceCollectionSnapshot? sourceCollection,
+                                                                                                 IRulesetInfo? rulesetInfo,
+                                                                                                 IReadOnlyList<Mod>? mods,
+                                                                                                 bool activateAfterCreate = true,
+                                                                                                 Action<int, int>? progress = null,
+                                                                                                 CancellationToken cancellationToken = default)
             => analysisDatabase.CreateAndActivateSongsBranchAsync(beatmaps, sourceCollection, rulesetInfo, mods, activateAfterCreate, progress, cancellationToken);
 
         private EzAnalysisLiveCache.AnalysisKey keyOf(in EzAnalysisLookupCache lookup)
@@ -688,8 +881,12 @@ namespace osu.Game.EzOsuGame.Analysis
             }
         }
 
-        private void updateBindable(BindableBeatmapEzAnalysis bindable, BeatmapInfo beatmapInfo, IRulesetInfo? rulesetInfo, IEnumerable<Mod>? mods,
-                                    CancellationToken cancellationToken = default, int computationDelay = 0)
+        private void updateBindable(BindableBeatmapEzAnalysis bindable,
+                                    BeatmapInfo beatmapInfo,
+                                    IRulesetInfo? rulesetInfo,
+                                    IEnumerable<Mod>? mods,
+                                    CancellationToken cancellationToken = default,
+                                    int computationDelay = 0)
         {
             GetAnalysisAsync(beatmapInfo, rulesetInfo, mods, cancellationToken, computationDelay)
                 .ContinueWith(task =>
@@ -725,7 +922,10 @@ namespace osu.Game.EzOsuGame.Analysis
                 EzAnalysisPassPerf.RecordPass(succeeded: false);
 
                 if (lookup.Ruleset.Equals(lookup.BeatmapInfo.Ruleset))
-                    Logger.Error(invalidForRuleset, $"[EzAnalysisCache] Failed to convert {lookup.BeatmapInfo.OnlineID} to the beatmap's default ruleset ({lookup.BeatmapInfo.Ruleset}).", Ez2ConfigManager.LOGGER_NAME);
+                {
+                    Logger.Error(invalidForRuleset, $"[EzAnalysisCache] Failed to convert {lookup.BeatmapInfo.OnlineID} to the beatmap's default ruleset ({lookup.BeatmapInfo.Ruleset}).",
+                        Ez2ConfigManager.LOGGER_NAME);
+                }
 
                 return null;
             }
