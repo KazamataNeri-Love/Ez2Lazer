@@ -26,6 +26,8 @@ Android 端以 16 KB 页对齐要求构建原生依赖，避免 Android 16 设�
 
 官方皮肤编辑器和 EzSkinEditor 的元件属性面板可直接展开锚点、原点九宫格，并点按置顶、置底、重置变换或删除，无需长按打开右键菜单。选择最邻近锚点时，原点由编辑器自动管理。
 
+Android 触屏长按不会再模拟鼠标右键；外接物理鼠标的右键点击与拖拽仍可使用。
+
 ### Ruleset 保留
 
 Android 项目当前继续引用 osu! 官方四个 Ruleset：Catch、Mania、Osu、Taiko。Android 衍生线的规划不代表移除或替换其中任何一个。
