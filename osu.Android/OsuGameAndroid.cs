@@ -14,6 +14,7 @@ using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Platform;
 using osu.Game;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Input;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Performance;
 using osu.Game.Screens;
@@ -100,6 +101,8 @@ namespace osu.Android
             base.SetHost(host);
             host.Window.CursorState |= CursorState.Hidden;
         }
+
+        protected override OsuUserInputManager CreateOsuUserInputManager() => new AndroidUserInputManager();
 
         protected override UpdateManager CreateUpdateManager() => new MobileUpdateNotifier();
 
