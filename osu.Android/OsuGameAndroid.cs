@@ -13,6 +13,7 @@ using osu.Framework.Development;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Platform;
 using osu.Game;
+using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Input;
 using osu.Game.Overlays.SkinEditor;
@@ -34,6 +35,9 @@ namespace osu.Android
 
         [Cached(typeof(IMobileNumericControlFactory))]
         private readonly AndroidMobileNumericControlFactory mobileNumericControlFactory = new AndroidMobileNumericControlFactory();
+
+        [Cached(typeof(IMobileScrollbarPolicy))]
+        private readonly AndroidMobileScrollbarPolicy mobileScrollbarPolicy = new AndroidMobileScrollbarPolicy();
 
         [Cached(typeof(ISkinSettingsToolboxExtension))]
         private readonly AndroidSkinSettingsToolboxExtension skinSettingsToolboxExtension = new AndroidSkinSettingsToolboxExtension();
