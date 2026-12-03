@@ -79,6 +79,9 @@ namespace osu.Game.Online.Leaderboards
         [Resolved(canBeNull: true)]
         private OsuGame game { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private IMobileContextMenuTriggerFactory mobileContextMenuTriggerFactory { get; set; }
+
         [Resolved]
         private IAPIProvider api { get; set; }
 
@@ -103,12 +106,42 @@ namespace osu.Game.Online.Leaderboards
         [BackgroundDependencyLoader]
         private void load(IAPIProvider api, OsuColour colour)
         {
+            var menuTrigger = mobileContextMenuTriggerFactory?.CreateTrigger(this, MobileContextMenuTriggerHost.LeaderboardScore);
             var user = Score.User;
             bool isUserFriend = api.LocalUserState.Friends.Any(friend => friend.TargetID == user.OnlineID);
 
             statisticsLabels = GetStatistics(Score).Select(s => new ScoreComponentLabel(s)).ToList();
 
             ClickableAvatar innerAvatar;
+            var scoreAndRank = new List<Drawable>();
+            scoreAndRank.Add(ScoreText = new GlowingSpriteText
+            {
+                TextColour = Color4.White,
+                GlowColour = Color4Extensions.FromHex(@"83ccfa"),
+                Current = scoreManager.GetBindableTotalScoreString(Score),
+                Font = OsuFont.Numeric.With(size: 23),
+                Margin = new MarginPadding { Top = 1 },
+            });
+            scoreAndRank.Add(RankContainer = new Container
+            {
+                Size = new Vector2(40f, 20f),
+                Children = new[]
+                {
+                    scoreRank = new UpdateableRank(Score.Rank)
+                    {
+                        Anchor = Anchor.Centre,
+                        Origin = Anchor.Centre,
+                        Size = new Vector2(40f)
+                    },
+                },
+            });
+
+            if (menuTrigger != null)
+            {
+                menuTrigger.Anchor = Anchor.TopLeft;
+                menuTrigger.Origin = Anchor.TopLeft;
+                scoreAndRank.Add(menuTrigger);
+            }
 
             Children = new Drawable[]
             {
@@ -225,30 +258,7 @@ namespace osu.Game.Online.Leaderboards
                                     Origin = Anchor.TopRight,
                                     Direction = FillDirection.Horizontal,
                                     Spacing = new Vector2(5f, 0f),
-                                    Children = new Drawable[]
-                                    {
-                                        ScoreText = new GlowingSpriteText
-                                        {
-                                            TextColour = Color4.White,
-                                            GlowColour = Color4Extensions.FromHex(@"83ccfa"),
-                                            Current = scoreManager.GetBindableTotalScoreString(Score),
-                                            Font = OsuFont.Numeric.With(size: 23),
-                                            Margin = new MarginPadding { Top = 1 },
-                                        },
-                                        RankContainer = new Container
-                                        {
-                                            Size = new Vector2(40f, 20f),
-                                            Children = new[]
-                                            {
-                                                scoreRank = new UpdateableRank(Score.Rank)
-                                                {
-                                                    Anchor = Anchor.Centre,
-                                                    Origin = Anchor.Centre,
-                                                    Size = new Vector2(40f)
-                                                },
-                                            },
-                                        },
-                                    },
+                                    Children = scoreAndRank,
                                 },
                                 new FillFlowContainer
                                 {
