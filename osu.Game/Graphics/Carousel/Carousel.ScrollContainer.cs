@@ -246,11 +246,16 @@ namespace osu.Game.Graphics.Carousel
 
                 private readonly Drawable box;
 
+                [Resolved(canBeNull: true)]
+                private IMobileScrollbarPolicy? scrollbarPolicy { get; set; }
+
                 private bool capturingMouseDown;
 
-                protected override float MinimumDimSize => SCROLL_BAR_WIDTH * 3;
+                protected override float MinimumDimSize => scrollbarPolicy?.CarouselScrollbarMinimumDimSize ?? SCROLL_BAR_WIDTH * 3;
 
                 private const float expanded_size_ratio = 2;
+                private float touchWidth => scrollbarPolicy?.CarouselScrollbarTouchWidth ?? SCROLL_BAR_WIDTH * expanded_size_ratio;
+                private float visualWidthRatio => (scrollbarPolicy?.CarouselScrollbarVisualWidth ?? SCROLL_BAR_WIDTH) / touchWidth;
 
                 public ScrollBar()
                     : base(Direction.Vertical)
@@ -280,6 +285,8 @@ namespace osu.Game.Graphics.Carousel
                 [BackgroundDependencyLoader(true)]
                 private void load(OverlayColourProvider? colourProvider, OsuColour colours)
                 {
+                    Size = new Vector2(touchWidth, Size.Y);
+                    box.Width = visualWidthRatio;
                     Colour = defaultColour = colours.Gray8;
                     hoverColour = colours.GrayF;
                     highlightColour = colourProvider?.Highlight1 ?? colours.Green;
@@ -287,7 +294,7 @@ namespace osu.Game.Graphics.Carousel
 
                 public override void ResizeTo(float val, int duration = 0, Easing easing = Easing.None)
                 {
-                    this.ResizeTo(new Vector2(SCROLL_BAR_WIDTH * expanded_size_ratio)
+                    this.ResizeTo(new Vector2(touchWidth)
                     {
                         [(int)ScrollDirection] = val
                     }, duration, easing);
@@ -338,9 +345,9 @@ namespace osu.Game.Graphics.Carousel
                         box.FadeColour(defaultColour, 100);
 
                     if (IsHovered || IsDragged)
-                        box.ResizeWidthTo(1, 300, Easing.OutElasticHalf);
+                        box.ResizeWidthTo(visualWidthRatio * expanded_size_ratio, 300, Easing.OutElasticHalf);
                     else
-                        box.ResizeWidthTo(1 / expanded_size_ratio, 200, Easing.OutQuint);
+                        box.ResizeWidthTo(visualWidthRatio, 200, Easing.OutQuint);
                 }
             }
 
