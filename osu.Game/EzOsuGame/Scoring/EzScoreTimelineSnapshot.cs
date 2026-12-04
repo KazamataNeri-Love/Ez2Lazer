@@ -14,6 +14,8 @@ namespace osu.Game.EzOsuGame.Scoring
         public int Combo { get; init; }
         public int HighestCombo { get; init; }
         public int MissCount { get; init; }
+        public int Perfect { get; init; }
+        public int Great { get; init; }
 
         /// <summary>
         /// 构建时记录的 gameplay rate（统计图等使用）。
@@ -37,6 +39,8 @@ namespace osu.Game.EzOsuGame.Scoring
                 Combo = scoreProcessor.Combo.Value,
                 HighestCombo = scoreProcessor.HighestCombo.Value,
                 MissCount = scoreProcessor.Statistics.GetValueOrDefault(HitResult.Miss),
+                Perfect = scoreProcessor.Statistics.GetValueOrDefault(HitResult.Perfect),
+                Great = scoreProcessor.Statistics.GetValueOrDefault(HitResult.Great),
                 GameplayRate = gameplayRate,
             };
         }

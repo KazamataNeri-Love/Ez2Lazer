@@ -319,7 +319,7 @@ namespace osu.Game.EzOsuGame.Scoring
             if (drawable == null)
                 return false;
 
-            if (drawable is EzHUDScoreRaceLeaderboard || drawable is EzHUDScoreCompareBars)
+            if (drawable is EzHUDScoreRaceComponent)
                 return true;
 
             if (drawable is IEnumerable<Drawable> children)
@@ -355,7 +355,7 @@ namespace osu.Game.EzOsuGame.Scoring
         }
 
         internal static bool IsScoreRaceHudType(Type type)
-            => typeof(EzHUDScoreRaceLeaderboard).IsAssignableFrom(type) || typeof(EzHUDScoreCompareBars).IsAssignableFrom(type);
+            => !type.IsAbstract && typeof(EzHUDScoreRaceComponent).IsAssignableFrom(type);
 
         /// <summary>
         /// 当前屏幕的规则集。取屏幕自身的 bindable 值而不订阅它，避免把规则集变化变成新的重扫触发源。

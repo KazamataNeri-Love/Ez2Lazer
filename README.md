@@ -157,6 +157,17 @@ Mania 成绩以 Session 重算后写回 Realm；非 Mania 或无 replay 时回�
 - `osu.Game/EzOsuGame/HUD/EzSpriteText.cs`
 - `osu.Game.Rulesets.Mania/EzMania/Localization/EzHUDManiaStrings.cs`
 
+### Mania HUD：IIDX EX 分数对比柱
+
+`NeriHUDScoreCompareBars` 为 Mania 专属分数对比柱，在 `IIDX_HD` / `LR2_HD` / `Raja_NM` 判定模式下按 `EX = 2 × Perfect + Great` 实时比较当前游玩与 Ghost（其他判定模式保留常规总分比较）。
+
+- 支持跨组件背景层 A / AA / AAA（`ceil(6/7/8 × MaxEX / 9)`）DJ LEVEL 门槛线与颜色透明度调节、柱间距调节以及上下左右四方向增长
+- ScoreRace 开启时复用时间线实时重放 EX 与终态框高，关闭或未注册时自动走分母校验的静态回退
+
+**涉及文件：**
+- `osu.Game.Rulesets.Mania/EzMania/HUD/NeriHUDScoreCompareBars.cs`
+- `osu.Game/EzOsuGame/Scoring/EzScoreRaceService.cs`、`EzScoreTimeline.cs`、`EzScoreTimelineSnapshot.cs`、`EzScoreRaceTimelineScoreProcessor.cs`
+
 ---
 
 ## 四、Mod
