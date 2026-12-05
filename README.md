@@ -319,6 +319,14 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/Rulesets/Configuration/RulesetConfigManager.cs`
 - `osu.Game.Tests/NonVisual/RulesetConfigManagerRawBindableTest.cs`
 
+### 自定义开场音乐
+
+在「设置 → 用户界面 → 主菜单 → 启动动画」下方可自选开场音乐（MP3 / OGG / WAV）。开启后启动动画固定为 Welcome，忽略随机与节日开场；音频复制到数据目录 `EzResources/Intro/` 并只保存相对路径，跨重启生效。文件缺失或无法解码时回退内置 Welcome 音乐；「恢复默认」回到原「启动动画」选择。
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Startup/EzIntroLoader.cs`
+- `osu.Game/EzOsuGame/Overlays/EzIntroMusicSettings.cs`
+
 ### 主菜单 Logo 配色
 
 在「设置 → 用户界面 → Logo 设置」可调整主菜单 Logo。圆形背景支持单色、亚克力、透明与双色垂直渐变，默认渐变为 `#ff66ab → #b6346f`；内部三角形粒子支持关闭、单色与双色渐变，默认渐变为 `#1A2B6B → #3A6BB8`。两者颜色都可独立调整并即时保存。另可隐藏边框、关闭 Logo 音乐缩放抖动、在单色或渐变圆盘上设置透明落日切纹（关闭、静止、从上而下、从下而上；滚动时顶部切纹平滑淡入淡出），以及配置圆形外发光；Synthwave 预设可一键填写金黄到品红渐变、从上而下的切纹与品红光晕、关闭音乐抖动，并保留中心文字和 Logo 贴图选择。以上新设置默认关闭，不改动现有默认值。

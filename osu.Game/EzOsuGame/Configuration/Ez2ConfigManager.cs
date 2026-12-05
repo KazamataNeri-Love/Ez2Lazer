@@ -123,6 +123,8 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.SongSelectSortDirection, SortDirection.Ascending);
             SetDefault(Ez2Setting.BeatmapDetailScoreModFilter, LeaderboardModFilter.None);
             SetDefault(Ez2Setting.HideMainMenuOnlineBanner, false);
+            SetDefault(Ez2Setting.IntroCustomMusicEnabled, false);
+            SetDefault(Ez2Setting.IntroCustomMusicPath, string.Empty);
             SetDefault(Ez2Setting.BackgroundWeatherEffect, WeatherEffect.None);
             SetDefault(Ez2Setting.BackgroundWeatherIntensity, 1.0, 0.0, 1.0, 0.05);
             SetDefault(Ez2Setting.MainMenuWeatherEnabled, true);
@@ -1234,6 +1236,17 @@ namespace osu.Game.EzOsuGame.Configuration
         BeatmapDetailScoreModFilter,
 
         HideMainMenuOnlineBanner,
+
+        /// <summary>
+        /// 是否使用玩家自选的开场音乐。独立于上游启动动画枚举：启用时启动强制走 Welcome，
+        /// 关闭后按原「启动动画」设置运行。
+        /// </summary>
+        IntroCustomMusicEnabled,
+
+        /// <summary>
+        /// 自选开场音乐的路径，相对 <c>EzResources</c>（形如 <c>Intro/xxx.mp3</c>）；空表示未选。
+        /// </summary>
+        IntroCustomMusicPath,
 
         /// <summary>选歌与主界面背景的视觉天气效果。</summary>
         BackgroundWeatherEffect,

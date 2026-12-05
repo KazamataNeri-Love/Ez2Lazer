@@ -728,6 +728,38 @@ namespace osu.Game.EzOsuGame.Localization
         public static readonly EzLocalizationManager.EzLocalisableString SKILL_DATA_STATUS_WAITING_MSD =
             new EzLocalizationManager.EzLocalisableString("其中卡在 Mina", "of which stuck on Mina");
 
+        #region 自定义开场音乐
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_ENABLED =
+            new EzLocalizationManager.EzLocalisableString("自定义开场音乐", "Custom intro music");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_ENABLED_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
+            "开启后启动动画固定为 Welcome，并播放下面选择的音乐，忽略随机与节日开场设置。"
+            + "\n关闭后按「启动动画」运行，自定义音乐不再参与播放。",
+            "When enabled the startup animation is always Welcome and plays the music chosen below, ignoring random and seasonal intros."
+            + "\nWhen disabled the \"Intro sequence\" setting applies and the custom music is not played.");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_FILE =
+            new EzLocalizationManager.EzLocalisableString("开场音乐文件", "Intro music file");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_FILE_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
+            "支持 MP3 / OGG / WAV；选定后复制到游戏数据目录的 EzResources/Intro/ 并只保存相对路径。"
+            + "\n文件缺失或无法解码时回退内置 Welcome 音乐。",
+            "Supports MP3 / OGG / WAV; the file is copied into EzResources/Intro/ under the game data directory and only its relative path is stored."
+            + "\nMissing or undecodable files fall back to the built-in Welcome music.");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_IMPORT_FAILED =
+            new EzLocalizationManager.EzLocalisableString("无法复制所选音频，已保留原有开场设置。", "Could not copy the chosen audio; existing intro settings are unchanged.");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_RESET =
+            new EzLocalizationManager.EzLocalisableString("恢复默认", "Restore defaults");
+
+        public static readonly EzLocalizationManager.EzLocalisableString INTRO_CUSTOM_MUSIC_RESET_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
+            "退出自定义开场并清除所选音乐，恢复「启动动画」里此前的选择；已复制的文件保留在 EzResources/Intro/。",
+            "Leaves the custom intro and clears the chosen music, restoring the previous \"Intro sequence\" choice; copied files stay in EzResources/Intro/.");
+
+        #endregion
+
         #region 机制类
 
         public static readonly EzLocalizationManager.EzLocalisableString EZ_GAME_SETTINGS_HEADER = new EzLocalizationManager.EzLocalisableString("Ez Mania 设置", "Ez Mania Settings");

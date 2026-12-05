@@ -14,14 +14,17 @@ using osu.Framework.Audio.Track;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Audio;
 using osu.Framework.Screens;
 using osu.Framework.Utils;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Database;
-using osu.Game.EzOsuGame.Startup;
 using osu.Game.Extensions;
+using osu.Game.EzOsuGame;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Startup;
 using osu.Game.Localisation;
 using osu.Game.Online.API;
 using osu.Game.Overlays;
@@ -80,6 +83,14 @@ namespace osu.Game.Screens.Menu
 
         [Resolved]
         private MusicController musicController { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private Ez2ConfigManager ezConfig { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private EzResourceStore ezResources { get; set; }
+
+        private DrawableTrack customIntroTrack;
 
         [CanBeNull]
         private readonly Func<OsuScreen> createNextScreen;
@@ -190,6 +201,10 @@ namespace osu.Game.Screens.Menu
             }
 
             AddInternal(new ScrollAdjustsVolume());
+
+            var customTrack = EzIntroMusic.TryLoadTrack(ezConfig, ezResources, audio);
+            if (customTrack != null)
+                AddInternal(customIntroTrack = new DrawableTrack(customTrack));
         }
 
         public override void OnEntering(ScreenTransitionEvent e)
@@ -307,6 +322,12 @@ namespace osu.Game.Screens.Menu
 
         protected void StartTrack()
         {
+            if (customIntroTrack != null)
+            {
+                customIntroTrack.Restart();
+                return;
+            }
+
             var drawableTrack = musicController.CurrentTrack;
 
             if (!UsingThemedIntro)
@@ -333,13 +354,18 @@ namespace osu.Game.Screens.Menu
 
             if (!resuming)
             {
-                // generally this can never be null
-                // an exception is running ruleset tests, where the osu! ruleset may not be present (causing importing the intro to fail).
-                if (initialBeatmap != null)
-                    beatmap.Value = initialBeatmap;
+                if (customIntroTrack != null)
+                    Track = customIntroTrack;
+                else
+                {
+                    // generally this can never be null
+                    // an exception is running ruleset tests, where the osu! ruleset may not be present (causing importing the intro to fail).
+                    if (initialBeatmap != null)
+                        beatmap.Value = initialBeatmap;
 
-                if (beatmap.Value != null)
-                    Track = beatmap.Value.Track;
+                    if (beatmap.Value != null)
+                        Track = beatmap.Value.Track;
+                }
 
                 // ensure the track starts at maximum volume
                 musicController.CurrentTrack.FinishTransforms();
@@ -389,6 +415,8 @@ namespace osu.Game.Screens.Menu
             startupWorkCoordinator?.OnLoadMenu();
 
             beatmap.Return();
+
+            customIntroTrack?.VolumeTo(0, 150).Expire();
 
             DidLoadMenu = true;
             if (nextScreen != null)
