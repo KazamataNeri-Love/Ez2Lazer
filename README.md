@@ -271,6 +271,11 @@ Mod 选择界面新增 **NeriMod** 分类列（橙色标识）。
 - `osu.Game/EzOsuGame/HUD/NeriHUDSpritePlus.cs`
 - `osu.Game.Tests/EzOsuGame/HUD/NeriHUDSpritePlusTest.cs`
 
+### 跨规则集数字血量：NeriHUDHealth
+
+`NeriHUDHealth` 用全局主题的 `combo/number/{digit}` 字形把当前血量显示成 `0–100` 整数，所有规则集通用：`1%` 以下的正值显示 `1`，失败动画期间保持可见并显示 `0`。
+**涉及文件：** `osu.Game/EzOsuGame/HUD/NeriHUDHealth.cs`
+
 ---
 
 ## 六、选歌与 BMS

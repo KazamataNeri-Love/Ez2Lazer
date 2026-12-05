@@ -566,5 +566,7 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly LocalisableString BOUNCE_START_ALPHA_LABEL = new EzLocalizationManager.EzLocalisableString("起始透明度", "Start Alpha");
         public static readonly LocalisableString BOUNCE_START_ALPHA_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("弹出开始时的透明度。", "Alpha at the start of the pop.");
+
+        public static readonly LocalisableString HEALTH_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("数字血量", "Numeric Health");
     }
 }
