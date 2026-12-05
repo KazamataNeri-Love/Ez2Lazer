@@ -350,6 +350,19 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly LocalisableString SCORE_RACE_LEADERBOARD_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("角逐排行榜", "Score Race Leaderboard");
         public static readonly LocalisableString SCORE_COMPARE_BARS_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("分数对比柱", "Score Compare Bars");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BARS_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("IIDX EX 分数对比柱", "IIDX EX Score Compare Bars");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_DIRECTION_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("柱体向上、向下、向左或向右增长", "Bars grow upward, downward, leftward, or rightward.");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_DIRECTION_UPWARD = new EzLocalizationManager.EzLocalisableString("向上", "Upward");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_DIRECTION_DOWNWARD = new EzLocalizationManager.EzLocalisableString("向下", "Downward");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_DIRECTION_LEFTWARD = new EzLocalizationManager.EzLocalisableString("向左", "Leftward");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_DIRECTION_RIGHTWARD = new EzLocalizationManager.EzLocalisableString("向右", "Rightward");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_SPACING_LABEL = new EzLocalizationManager.EzLocalisableString("柱间距", "Bar Spacing");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_BAR_SPACING_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("相邻比较柱之间的像素间距", "Pixel spacing between adjacent comparison bars.");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_THRESHOLD_COLOUR_LABEL = new EzLocalizationManager.EzLocalisableString("门槛线颜色", "Threshold Line Colour");
+        public static readonly LocalisableString IIDX_SCORE_COMPARE_THRESHOLD_COLOUR_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("DJ LEVEL（A / AA / AAA）门槛线与标签的颜色及透明度", "Colour and opacity of DJ LEVEL (A / AA / AAA) threshold lines and labels.");
+        public static readonly LocalisableString IIDX_DJ_LEVEL_A = new EzLocalizationManager.EzLocalisableString("A", "A");
+        public static readonly LocalisableString IIDX_DJ_LEVEL_AA = new EzLocalizationManager.EzLocalisableString("AA", "AA");
+        public static readonly LocalisableString IIDX_DJ_LEVEL_AAA = new EzLocalizationManager.EzLocalisableString("AAA", "AAA");
 
         public static readonly LocalisableString SONG_PROGRESS_SHOW_MISS_MARKERS_LABEL = new EzLocalizationManager.EzLocalisableString("回放时显示 miss 标记", "Show miss markers in replay");
 
