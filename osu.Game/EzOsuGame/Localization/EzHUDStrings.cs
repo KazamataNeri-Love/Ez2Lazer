@@ -568,5 +568,8 @@ namespace osu.Game.EzOsuGame.Localization
         public static readonly LocalisableString BOUNCE_START_ALPHA_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("弹出开始时的透明度。", "Alpha at the start of the pop.");
 
         public static readonly LocalisableString HEALTH_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("数字血量", "Numeric Health");
+
+        public static readonly LocalisableString HEALTH_THEME_LABEL = new EzLocalizationManager.EzLocalisableString("血量主题", "Health Theme");
+        public static readonly LocalisableString HEALTH_THEME_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("选择血量数字的主题字形", "Select the theme glyphs for health digits.");
     }
 }

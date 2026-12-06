@@ -114,6 +114,41 @@ namespace osu.Game.Tests.Visual.EzOsuGame
                 () => health.NumberText.Anchor == Anchor.TopLeft && health.NumberText.Origin == Anchor.TopLeft);
         }
 
+        [Test]
+        public void TestThemeTargetBindingAndSwitch()
+        {
+            AddStep("load in preview", () => loadHealth(useHealthProcessor: false));
+            AddUntilStep("wait for health loaded", () => health.IsLoaded);
+
+            AddAssert("slot is Health", () => ((IEzHudThemeTarget)health).Slot == EzHudThemeSlot.Health);
+            AddAssert("theme target is component ThemeName", () => ((IEzHudThemeTarget)health).Theme == health.ThemeName);
+            AddAssert("default theme synced on load", () => health.NumberText.ThemeName.Value == EzGameThemeNames.DEFAULT);
+
+            AddStep("switch theme", () => health.ThemeName.Value = "Midnight_Run");
+            AddAssert("number text follows component theme", () => health.NumberText.ThemeName.Value == "Midnight_Run");
+
+            AddStep("clear theme", () => health.ThemeName.Value = string.Empty);
+            AddAssert("empty normalised to default", () => health.NumberText.ThemeName.Value == EzGameThemeNames.DEFAULT);
+        }
+
+        [Test]
+        public void TestThemeNameSerialisationRoundTrip()
+        {
+            AddStep("load in preview", () => loadHealth(useHealthProcessor: false));
+            AddUntilStep("wait for health loaded", () => health.IsLoaded);
+
+            AddStep("round-trip with custom theme", () =>
+            {
+                health.ThemeName.Value = "Midnight_Run";
+
+                var info = health.CreateSerialisedInfo();
+                var restored = (NeriHUDHealth)info.CreateInstance();
+
+                Assert.That(restored.ThemeName.Value, Is.EqualTo("Midnight_Run"));
+                Assert.That(((IEzHudThemeTarget)restored).Slot, Is.EqualTo(EzHudThemeSlot.Health));
+            });
+        }
+
         private string getDisplayedText() => health.NumberText.Text.ToString();
 
         private void setHealth(double value)

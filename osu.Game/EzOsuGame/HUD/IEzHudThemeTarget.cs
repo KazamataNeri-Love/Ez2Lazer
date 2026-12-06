@@ -20,5 +20,6 @@ namespace osu.Game.EzOsuGame.HUD
         Judgement,
         Combo,
         EarlyLate,
+        Health,
     }
 }

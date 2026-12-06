@@ -8,7 +8,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
-using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Localization;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Skinning;
@@ -17,25 +17,28 @@ using osuTK;
 namespace osu.Game.EzOsuGame.HUD
 {
     /// <summary>
-    /// 跨规则集数字血量 HUD：复用全局主题的 <c>combo/number/{digit}</c> 字形，把当前血量显示成 0–100 的整数。
+    /// 跨规则集数字血量 HUD：复用皮肤编辑器可选主题的 <c>combo/number/{digit}</c> 字形，把当前血量显示成 0–100 的整数。
     /// 与连击组件完全独立：不参与 Combo 动画、变色与 0 值隐藏，失败动画期间保持可见并显示 0。
     /// </summary>
     [LocalisableDescription(typeof(EzHUDStrings), nameof(EzHUDStrings.HEALTH_COMPONENT_NAME))]
-    public partial class NeriHUDHealth : CompositeDrawable, ISerialisableDrawable
+    public partial class NeriHUDHealth : CompositeDrawable, ISerialisableDrawable, IEzHudThemeTarget
     {
         private const int full_health = 100;
 
         public bool UsesFixedAnchor { get; set; }
 
+        EzHudThemeSlot IEzHudThemeTarget.Slot => EzHudThemeSlot.Health;
+
+        Bindable<string> IEzHudThemeTarget.Theme => ThemeName;
+
         // 皮肤编辑器预览层没有血量处理器，此时固定显示满血。
         [Resolved(canBeNull: true)]
         private HealthProcessor? healthProcessor { get; set; }
 
-        [Resolved]
-        private Ez2ConfigManager ezConfig { get; set; } = null!;
+        [SettingSource(typeof(EzHUDStrings), nameof(EzHUDStrings.HEALTH_THEME_LABEL), nameof(EzHUDStrings.HEALTH_THEME_DESCRIPTION), SettingControlType = typeof(EzSelectorEnumList))]
+        public Bindable<string> ThemeName { get; } = new Bindable<string>(EzSelectorEnumList.DEFAULT_NAME);
 
-        // 两个绑定都按字段持有：局部变量会被回收，绑定随之失效。
-        private Bindable<string> globalThemeName = null!;
+        // 血量绑定按字段持有：局部变量会被回收，绑定随之失效。
         private IBindable<double>? boundHealth;
 
         private readonly Bindable<string> numberThemeName = new Bindable<string>(EzSelectorEnumList.DEFAULT_NAME);
@@ -60,19 +63,16 @@ namespace osu.Game.EzOsuGame.HUD
         /// <summary>测试用：承载数字的内部文本。</summary>
         internal EzSpriteText NumberText => numberText;
 
-        [BackgroundDependencyLoader]
-        private void load()
-        {
-            // EzSpriteText 对全局主题的订阅没带 runOnceImmediately，首帧会停在默认主题；
-            // 这里自己持有主题绑定，进游戏前把子文本同步到当前主题。
-            globalThemeName = ezConfig.GetBindable<string>(Ez2Setting.GameThemeName).GetBoundCopy();
-        }
-
         protected override void LoadComplete()
         {
             base.LoadComplete();
 
-            globalThemeName.BindValueChanged(_ => applyTheme(), true);
+            // 组件级主题单向驱动内部文本；不订阅全局 Ez2Setting.GameThemeName，避免全局切换覆写组件持久化的主题。
+            ThemeName.BindValueChanged(e =>
+            {
+                numberThemeName.Value = EzGameThemeNames.Normalize(e.NewValue);
+                numberText.Invalidate();
+            }, true);
 
             if (healthProcessor == null)
                 return;
@@ -91,11 +91,8 @@ namespace osu.Game.EzOsuGame.HUD
         protected override void Dispose(bool isDisposing)
         {
             boundHealth?.UnbindAll();
-            globalThemeName?.UnbindAll();
             base.Dispose(isDisposing);
         }
-
-        private void applyTheme() => numberThemeName.Value = EzGameThemeNames.Normalize(globalThemeName.Value);
 
         private void applyGlyphScale()
         {

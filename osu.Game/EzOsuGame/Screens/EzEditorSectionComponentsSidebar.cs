@@ -243,6 +243,10 @@ namespace osu.Game.EzOsuGame.Screens
                     populateThemeCards(EzHudThemeSlot.Combo, theme => namedPreview($"GameTheme/{theme}/combo/Title"), shownTheme(EzHudThemeSlot.Combo));
                     break;
 
+                case EzEditorComponentType.Health:
+                    populateHealthThemeCards();
+                    break;
+
                 case EzEditorComponentType.JudgementLine:
                     populateJudgementLineCards();
                     break;
@@ -302,6 +306,22 @@ namespace osu.Game.EzOsuGame.Screens
                     () => preview(theme),
                     () => applyHudTheme(slot, theme),
                     () => shown == theme));
+            }
+        }
+
+        // 血量卡片预览的是连击数字字形 1/2/3，需要三联预览而非单张纹理，走 VisualTextureItem 的内容工厂。
+        private void populateHealthThemeCards()
+        {
+            string shown = shownTheme(EzHudThemeSlot.Health);
+
+            foreach (string theme in EzGameThemeCandidates.CreateCardItems(shown))
+            {
+                cardFlow.Add(new VisualTextureItem(
+                    theme,
+                    () => null,
+                    () => applyHudTheme(EzHudThemeSlot.Health, theme),
+                    () => shown == theme,
+                    () => new LazyHealthNumberSprite(theme)));
             }
         }
 
@@ -414,6 +434,7 @@ namespace osu.Game.EzOsuGame.Screens
             private readonly Func<Texture?> loadPreview;
             private readonly Action onClick;
             private readonly Func<bool> isSelected;
+            private readonly Func<Drawable>? previewContentFactory;
 
             private Box stateBox = null!;
             private OsuSpriteText nameText = null!;
@@ -423,12 +444,14 @@ namespace osu.Game.EzOsuGame.Screens
             private float? appliedStateAlpha;
             private Color4? appliedNameColour;
 
-            public VisualTextureItem(LocalisableString name, Func<Texture?> loadPreview, Action onClick, Func<bool> isSelected)
+            // previewContentFactory 提供自定义预览内容时完全替代单张纹理预览。
+            public VisualTextureItem(LocalisableString name, Func<Texture?> loadPreview, Action onClick, Func<bool> isSelected, Func<Drawable>? previewContentFactory = null)
             {
                 this.name = name;
                 this.loadPreview = loadPreview;
                 this.onClick = onClick;
                 this.isSelected = isSelected;
+                this.previewContentFactory = previewContentFactory;
 
                 Size = new Vector2(item_width, item_height);
                 Masking = true;
@@ -480,7 +503,7 @@ namespace osu.Game.EzOsuGame.Screens
                                         Colour = colourProvider.Background6,
                                     },
                                     previewWrapper = new DelayedLoadUnloadWrapper(
-                                        () => new LazyThumbnailSprite(loadPreview, colourProvider),
+                                        () => previewContentFactory?.Invoke() ?? new LazyThumbnailSprite(loadPreview, colourProvider),
                                         time_before_load,
                                         time_before_unload)
                                     {
@@ -613,6 +636,74 @@ namespace osu.Game.EzOsuGame.Screens
                 // Thumbnail 池按引用计数回收：下树后主动释放，不等 GC。
                 if (isDisposing)
                     texture?.Dispose();
+            }
+        }
+
+        // 血量主题卡片预览：并排展示该主题 combo/number 的 1、2、3 数字字形，全部缺失时回退 "-"。
+        private partial class LazyHealthNumberSprite : CompositeDrawable
+        {
+            private readonly string theme;
+            private readonly List<Texture> textures = new List<Texture>();
+
+            public LazyHealthNumberSprite(string theme)
+            {
+                this.theme = theme;
+                RelativeSizeAxes = Axes.Both;
+            }
+
+            [BackgroundDependencyLoader]
+            private void load(EzResourceStore resources, OverlayColourProvider colourProvider)
+            {
+                foreach (string digit in new[] { "1", "2", "3" })
+                {
+                    Texture? texture = resources.Get($"GameTheme/{theme}/combo/number/{digit}", EzTextureUsage.Thumbnail);
+
+                    if (texture != null)
+                        textures.Add(texture);
+                }
+
+                if (textures.Count > 0)
+                {
+                    var row = new Drawable[textures.Count];
+
+                    for (int i = 0; i < textures.Count; i++)
+                    {
+                        row[i] = new Sprite
+                        {
+                            RelativeSizeAxes = Axes.Both,
+                            FillMode = FillMode.Fit,
+                            Texture = textures[i],
+                        };
+                    }
+
+                    InternalChild = new GridContainer
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Content = new[] { row },
+                    };
+                }
+                else
+                {
+                    InternalChild = new OsuSpriteText
+                    {
+                        Anchor = Anchor.Centre,
+                        Origin = Anchor.Centre,
+                        Text = "-",
+                        Colour = colourProvider.Content1,
+                    };
+                }
+            }
+
+            protected override void Dispose(bool isDisposing)
+            {
+                base.Dispose(isDisposing);
+
+                // 一次卡片加载最多持 3 张 Thumbnail 纹理，全部要逐一释放，否则滚动/切页会泄漏缩略图池。
+                if (isDisposing)
+                {
+                    foreach (Texture texture in textures)
+                        texture.Dispose();
+                }
             }
         }
     }
