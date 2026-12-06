@@ -34,5 +34,8 @@ namespace osu.Game.EzOsuGame.Screens
 
         [LocalisableDescription(typeof(EzSkinStrings), nameof(EzSkinStrings.COMPONENT_TYPE_COLUMN_LIGHT))]
         ColumnLight,
+
+        [LocalisableDescription(typeof(EzSkinStrings), nameof(EzSkinStrings.COMPONENT_TYPE_HEALTH))]
+        Health,
     }
 }

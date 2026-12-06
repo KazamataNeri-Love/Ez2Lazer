@@ -271,6 +271,11 @@ Mod 选择界面新增 **NeriMod** 分类列（橙色标识）。
 - `osu.Game/EzOsuGame/HUD/NeriHUDSpritePlus.cs`
 - `osu.Game.Tests/EzOsuGame/HUD/NeriHUDSpritePlusTest.cs`
 
+### 跨规则集数字血量：NeriHUDHealth
+
+`NeriHUDHealth` 用独立可选主题的 `combo/number/{digit}` 字形把当前血量显示成 `0–100` 整数，所有规则集通用：`1%` 以下的正值显示 `1`，失败动画期间保持可见并显示 `0`。血量主题经组件设置「血量主题」单独挑选，不再跟随全局主题；Ez Pro Skin 侧栏新增 `血量` 标签页，以数字 `1`、`2`、`3` 并排预览各主题字形并一键切换。
+**涉及文件：** `osu.Game/EzOsuGame/HUD/NeriHUDHealth.cs`
+
 ---
 
 ## 六、选歌与 BMS
