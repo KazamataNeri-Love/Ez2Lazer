@@ -40,6 +40,18 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             };
         }
 
+        /// <summary>自定义 MaximumStatistics 的变体；传 <see langword="null"/> 表示存档缺 MaximumStatistics。</summary>
+        private static CourseTrackResult trackWith(int order, long totalScore, double endHealth, (HitResult Result, int Count)[] statistics, (HitResult Result, int Count)[]? maximumStatistics)
+        {
+            var result = track(order, totalScore, endHealth, statistics);
+            result.MaximumStatistics = new Dictionary<HitResult, int>();
+
+            foreach (var (hitResult, count) in maximumStatistics ?? Array.Empty<(HitResult, int)>())
+                result.MaximumStatistics[hitResult] = count;
+
+            return result;
+        }
+
         [Test]
         public void TotalScoreIsSumOfTrackScores()
         {
@@ -83,10 +95,12 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void MixedJudgementsAreWeightedByObjectCount()
         {
-            // 2 Perfect + 1 Meh + 1 Miss：base = 2*305 + 50 = 660，物量 4 → acc = 660 / (4*305)。
+            // 2 Perfect + 1 Meh + 1 Miss：分子 = 2*305 + 50 = 660，MaximumStatistics 对齐实际物量 4 → acc = 660 / (4*305)。
             var run = CourseResultAggregator.Aggregate(createDefinition(), new[]
             {
-                track(1, 100, 1.0, (HitResult.Perfect, 2), (HitResult.Meh, 1), (HitResult.Miss, 1)),
+                trackWith(1, 100, 1.0,
+                    new[] { (HitResult.Perfect, 2), (HitResult.Meh, 1), (HitResult.Miss, 1) },
+                    new (HitResult, int)[] { (HitResult.Perfect, 4) }),
             }, date);
 
             Assert.That(run.Aggregate.OverallAccuracy, Is.EqualTo(660.0 / 1220).Within(1e-9));
@@ -95,7 +109,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             Assert.That(run.Aggregate.Statistics[HitResult.Perfect], Is.EqualTo(2));
             Assert.That(run.Aggregate.Statistics[HitResult.Meh], Is.EqualTo(1));
             Assert.That(run.Aggregate.Statistics[HitResult.Miss], Is.EqualTo(1));
-            Assert.That(run.Aggregate.MaximumStatistics[HitResult.Perfect], Is.EqualTo(20));
+            Assert.That(run.Aggregate.MaximumStatistics[HitResult.Perfect], Is.EqualTo(4));
         }
 
         [TestCase(19, 0, 1, ScoreRank.S)]    // 19*305 / 6100 = 0.95 整，有 Miss → S
@@ -125,6 +139,52 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             }, date);
 
             Assert.That(run.Aggregate.EndHealth, Is.EqualTo(0.3).Within(1e-9));
+        }
+
+        [Test]
+        public void NonAccuracyJudgementsDoNotDragAccuracy()
+        {
+            // IgnoreHit / IgnoreMiss / Poor 不影响准确率：修前会进分母把准度拉到 660/990 ≈ 0.667（D），
+            // 修后分母按 MaximumStatistics 只含 Perfect → acc = 1.0 → X。
+            var run = CourseResultAggregator.Aggregate(createDefinition(), new[]
+            {
+                trackWith(1, 100, 1.0,
+                    new[] { (HitResult.Perfect, 10), (HitResult.IgnoreHit, 5), (HitResult.IgnoreMiss, 3), (HitResult.Poor, 2) },
+                    new (HitResult, int)[] { (HitResult.Perfect, 10), (HitResult.IgnoreHit, 5) }),
+            }, date);
+
+            Assert.That(run.Aggregate.OverallAccuracy, Is.EqualTo(1.0).Within(1e-9));
+            Assert.That(run.Aggregate.Rank, Is.EqualTo(ScoreRank.X));
+        }
+
+        [Test]
+        public void TickDenominatorUsesMaximumStatistics()
+        {
+            // 分子 = 8*305 + 2*30 = 2500；分母 = 10*305 + 2*30 = 3110 → acc ≈ 0.8039 → B。
+            var run = CourseResultAggregator.Aggregate(createDefinition(), new[]
+            {
+                trackWith(1, 100, 1.0,
+                    new[] { (HitResult.Perfect, 8), (HitResult.LargeTickHit, 2) },
+                    new (HitResult, int)[] { (HitResult.Perfect, 10), (HitResult.LargeTickHit, 2) }),
+            }, date);
+
+            Assert.That(run.Aggregate.OverallAccuracy, Is.EqualTo(2500.0 / 3110).Within(1e-9));
+            Assert.That(run.Aggregate.Rank, Is.EqualTo(ScoreRank.B));
+        }
+
+        [Test]
+        public void FallbackDenominatorWithoutMaximumStatistics()
+        {
+            // 无有效 MaximumStatistics：分母回退 = 10（仅准确率物量，IgnoreHit 不计）* 305 → acc = 1.0。
+            var run = CourseResultAggregator.Aggregate(createDefinition(), new[]
+            {
+                trackWith(1, 100, 1.0,
+                    new[] { (HitResult.Perfect, 10), (HitResult.IgnoreHit, 5) },
+                    null),
+            }, date);
+
+            Assert.That(run.Aggregate.OverallAccuracy, Is.EqualTo(1.0).Within(1e-9));
+            Assert.That(run.Aggregate.Rank, Is.EqualTo(ScoreRank.X));
         }
 
         [Test]

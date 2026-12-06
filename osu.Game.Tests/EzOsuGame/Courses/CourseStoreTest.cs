@@ -124,6 +124,27 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         }
 
         [Test]
+        public void BlankAndNullLiteralFilesAreSkipped()
+        {
+            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(BlankAndNullLiteralFilesAreSkipped)}");
+            var store = new CourseStore(storage);
+            store.SaveDefinition(createDefinition(courseId));
+            store.SaveRunResult(new CourseRunResult { CourseId = courseId });
+
+            // 0 字节空文件与字面量 "null" 文件均按损坏处理跳过，不产生随机 Guid 的幽灵对象。
+            string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
+            File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "blank.json"), string.Empty);
+            File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "null-literal.json"), "null");
+            File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "blank.json"), string.Empty);
+            File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "null-literal.json"), "null");
+
+            Assert.That(store.LoadAllDefinitions(), Has.Count.EqualTo(1));
+            Assert.That(store.LoadAllDefinitions().Single().CourseId, Is.EqualTo(courseId));
+            Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
+            Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+        }
+
+        [Test]
         public void FilesArePlacedInDualDirectories()
         {
             using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(FilesArePlacedInDualDirectories)}");

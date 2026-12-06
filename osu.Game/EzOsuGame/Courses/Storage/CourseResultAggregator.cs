@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Game.EzOsuGame.Courses.Models;
+using osu.Game.EzOsuGame.Extensions;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 
@@ -17,8 +18,9 @@ namespace osu.Game.EzOsuGame.Courses.Storage
     /// 拍板口径：
     /// <list type="bullet">
     /// <item><b>总分</b> = 各单曲分数直接求和（无跨曲奖励项）；</item>
-    /// <item><b>总准度</b> = 合并全部曲目判定计数，按 Mania 规则的判定权重（物量加权）统一计算，
-    /// 不按各曲自己的判定档拆算；</item>
+    /// <item><b>总准度</b> = 合并全部曲目判定计数，只取 <see cref="HitResultExtensions.AffectsAccuracy"/>
+    /// 的判定按 Mania 规则权重（物量加权）统一计算，不按各曲自己的判定档拆算；
+    /// 分母优先按 MaximumStatistics 的准确率判定权重汇总，缺 MaximumStatistics 时回退物量 × 满分权重；</item>
     /// <item><b>综合评级</b> = 总准度套用 Mania 评级阈值（0.95/0.90/0.80/0.70）与 S→X 细分；
     /// 使用标准阈值而非用户自定义 S/A 门槛，保证历史成绩聚合结果不随设置漂移；</item>
     /// <item><b>最终余血</b> = 末曲（按 <see cref="CourseTrackResult.Order"/> 排序）的 <c>EndHealth</c>。</item>
@@ -41,7 +43,8 @@ namespace osu.Game.EzOsuGame.Courses.Storage
 
             long totalScore = 0;
             double weightedBase = 0;
-            int judgedCount = 0;
+            int accuracyJudgementCount = 0;
+            long maximumBaseScore = 0;
             var mergedStatistics = new Dictionary<HitResult, int>();
             var mergedMaximumStatistics = new Dictionary<HitResult, int>();
 
@@ -52,13 +55,31 @@ namespace osu.Game.EzOsuGame.Courses.Storage
                 mergeInto(mergedMaximumStatistics, track.MaximumStatistics);
             }
 
+            // 分子只累计影响准确率的判定（IgnoreHit / IgnoreMiss / Poor / 奖励项不参与）。
             foreach (var (result, count) in mergedStatistics)
             {
+                if (!result.AffectsAccuracy())
+                    continue;
+
                 weightedBase += count * (double)baseScoreWeight(result);
-                judgedCount += count;
+                accuracyJudgementCount += count;
             }
 
-            double accuracy = judgedCount > 0 ? weightedBase / (judgedCount * (double)max_base_weight) : 0;
+            // 分母优先按 MaximumStatistics 的准确率判定权重汇总（对齐 ScoreProcessor 的 currentMaximumBaseScore），
+            // 存档缺 MaximumStatistics 时才回退为「准确率物量 × Mania 满分权重」。
+            foreach (var (result, count) in mergedMaximumStatistics)
+            {
+                if (!result.AffectsAccuracy())
+                    continue;
+
+                maximumBaseScore += count * (long)baseScoreWeight(result);
+            }
+
+            double accuracy = maximumBaseScore > 0
+                ? weightedBase / maximumBaseScore
+                : accuracyJudgementCount > 0
+                    ? weightedBase / (accuracyJudgementCount * (double)max_base_weight)
+                    : 0;
 
             var run = new CourseRunResult
             {

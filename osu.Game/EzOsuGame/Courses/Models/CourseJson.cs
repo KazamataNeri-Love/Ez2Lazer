@@ -19,12 +19,17 @@ namespace osu.Game.EzOsuGame.Courses.Models
             Converters = { new JsonStringEnumConverter() },
         };
 
-        public static T Parse<T>(string? json) where T : new()
+        /// <summary>
+        /// 解析存档 JSON；空白内容与反序列化结果为 <see langword="null"/>（如字面量 <c>null</c> 文件）
+        /// 一律抛 <see cref="JsonException"/>，交由调用方按损坏文件跳过记日志，
+        /// 不得静默回退为默认实例产生随机标识的幽灵对象。
+        /// </summary>
+        public static T Parse<T>(string? json)
         {
             if (string.IsNullOrWhiteSpace(json))
-                return new T();
+                throw new JsonException("文件内容为空白。");
 
-            return JsonSerializer.Deserialize<T>(json, options) ?? new T();
+            return JsonSerializer.Deserialize<T>(json, options) ?? throw new JsonException("文件内容反序列化结果为 null。");
         }
 
         public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, options);
