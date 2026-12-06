@@ -151,7 +151,7 @@ namespace osu.Game.Screens.OnlinePlay.DailyChallenge
                                             Text = DailyChallengeStrings.TodaysChallenge,
                                             Margin = new MarginPadding { Horizontal = 10f, Vertical = 5f },
                                             Shear = -OsuGame.SHEAR,
-                                            Font = OsuFont.GetFont(size: 32, weight: FontWeight.Light, typeface: Typeface.TorusAlternate),
+                                            Font = OsuFont.GetFont(size: 32, weight: FontWeight.Light, typeface: Typeface.TitleAlternate),
                                         },
                                     }
                                 },
@@ -177,7 +177,7 @@ namespace osu.Game.Screens.OnlinePlay.DailyChallenge
                                             Text = room.Name.Split(':', StringSplitOptions.TrimEntries).Last(),
                                             Margin = new MarginPadding { Horizontal = 10f, Vertical = 5f },
                                             Shear = -OsuGame.SHEAR,
-                                            Font = OsuFont.GetFont(size: 32, weight: FontWeight.Light, typeface: Typeface.TorusAlternate),
+                                            Font = OsuFont.GetFont(size: 32, weight: FontWeight.Light, typeface: Typeface.TitleAlternate),
                                         },
                                     }
                                 },
@@ -340,7 +340,7 @@ namespace osu.Game.Screens.OnlinePlay.DailyChallenge
             if (config.Get<bool>(OsuSetting.AutomaticallyDownloadMissingBeatmaps))
             {
                 if (!beatmapManager.IsAvailableLocally(beatmap))
-                    beatmapDownloader.Download(beatmap.BeatmapSet!, config.Get<bool>(OsuSetting.PreferNoVideo));
+                    beatmapDownloader.Download(beatmap.BeatmapSet!, isAutomaticDownload: true);
             }
 
             dateWindupSample = audio.Samples.Get(@"DailyChallenge/date-windup");

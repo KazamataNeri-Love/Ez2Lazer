@@ -30,7 +30,7 @@ namespace osu.Game.Screens.Footer
         public const float CORNER_RADIUS = EzUIStyleV1.CORNER_RADIUS_FOOTER;
 
         public const int HEIGHT = EzUIStyleV1.FOOTER_HEIGHT + 2;
-        protected const int BUTTON_WIDTH = 116;
+        public const int BUTTON_WIDTH = 116;
 
         /// <summary>
         /// If this footer button controls the visibility of an overlay, it will be bound to this bindable.
@@ -158,7 +158,7 @@ namespace osu.Game.Screens.Footer
                                     AutoSizeAxes = Axes.Both,
                                     Child = text = new OsuSpriteText
                                     {
-                                        Font = OsuFont.TorusAlternate.With(size: 16),
+                                        Font = OsuFont.TitleAlternate.With(size: 16),
                                         AlwaysPresent = true
                                     }
                                 },
