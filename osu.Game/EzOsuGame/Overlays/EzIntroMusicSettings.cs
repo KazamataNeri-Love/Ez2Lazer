@@ -20,14 +20,12 @@ using osuTK;
 
 namespace osu.Game.EzOsuGame.Overlays
 {
-    /// <summary>「主菜单 → 启动动画」下的自选开场音乐：开关、文件选择与恢复默认。</summary>
     public partial class EzIntroMusicSettings : FillFlowContainer
     {
         private readonly Ez2ConfigManager ezConfig;
         private readonly Storage storage;
         private readonly INotificationOverlay? notifications;
         private readonly Bindable<FileInfo?> selectedFile = new Bindable<FileInfo?>();
-
         public EzIntroMusicSettings(Ez2ConfigManager ezConfig, Storage storage, INotificationOverlay? notifications)
         {
             this.ezConfig = ezConfig;
@@ -46,11 +44,17 @@ namespace osu.Game.EzOsuGame.Overlays
                     HintText = EzSettingsStrings.INTRO_CUSTOM_MUSIC_ENABLED_TOOLTIP,
                     Current = ezConfig.GetBindable<bool>(Ez2Setting.IntroCustomMusicEnabled),
                 }),
-                new FormFileSelector(SupportedExtensions.AUDIO_EXTENSIONS)
+                new Container
                 {
-                    Caption = EzSettingsStrings.INTRO_CUSTOM_MUSIC_FILE,
-                    HintText = EzSettingsStrings.INTRO_CUSTOM_MUSIC_FILE_TOOLTIP,
-                    Current = selectedFile,
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Padding = SettingsPanel.CONTENT_PADDING,
+                    Child = new FormFileSelector(SupportedExtensions.AUDIO_EXTENSIONS)
+                    {
+                        Caption = EzSettingsStrings.INTRO_CUSTOM_MUSIC_FILE,
+                        HintText = EzSettingsStrings.INTRO_CUSTOM_MUSIC_FILE_TOOLTIP,
+                        Current = selectedFile,
+                    },
                 },
                 new SettingsButtonV2
                 {
@@ -63,7 +67,6 @@ namespace osu.Game.EzOsuGame.Overlays
             selectedFile.BindValueChanged(change => { if (change.NewValue != null) ImportFile(change.NewValue); });
         }
 
-        /// <summary>复制音频到 <c>EzResources/Intro/</c> 并写入配置；失败时保留原设置。</summary>
         public bool ImportFile(FileInfo source)
         {
             if (!source.Exists || Array.IndexOf(SupportedExtensions.AUDIO_EXTENSIONS, source.Extension.ToLowerInvariant()) < 0)
@@ -73,10 +76,8 @@ namespace osu.Game.EzOsuGame.Overlays
             {
                 Storage introStorage = storage.GetStorageForDirectory($"{EzModifyPath.RESOURCES_PATH}/{EzIntroMusic.RESOURCE_DIRECTORY}");
                 string fileName = Path.GetFileName(source.Name);
-
-                // 先整份读入再写出：即使目标就是该文件本身也不会截断源文件。
-                using (Stream output = introStorage.GetStream(fileName, FileAccess.Write, FileMode.Create))
-                    output.Write(File.ReadAllBytes(source.FullName));
+                // 参数左到右求值：先取目标路径、再整份读入内存，最后落盘——即使目标就是源文件也不会截断或共享冲突。
+                File.WriteAllBytes(introStorage.GetFullPath(fileName), File.ReadAllBytes(source.FullName));
                 ezConfig.SetValue(Ez2Setting.IntroCustomMusicPath, $"{EzIntroMusic.RESOURCE_DIRECTORY}/{fileName}");
                 ezConfig.SetValue(Ez2Setting.IntroCustomMusicEnabled, true);
                 return true;
@@ -89,7 +90,6 @@ namespace osu.Game.EzOsuGame.Overlays
             }
         }
 
-        /// <summary>退出自定义开场并清除所选音乐，恢复原「启动动画」设置。</summary>
         public void RestoreDefaults()
         {
             ezConfig.SetValue(Ez2Setting.IntroCustomMusicEnabled, false);

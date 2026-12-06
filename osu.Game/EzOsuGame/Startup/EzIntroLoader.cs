@@ -51,6 +51,9 @@ namespace osu.Game.EzOsuGame.Startup
 
                 Track? track = audio.GetTrackStore(resources.Files).Get(path);
 
+                // TrackBass 的时长在音频线程异步填充，Get 返回时恒为 0；先同步触发一次加载再判定可用性。
+                if (track != null && track.Length == 0) track.Seek(0);
+
                 if (track != null && track.Length > 0)
                     return track;
 

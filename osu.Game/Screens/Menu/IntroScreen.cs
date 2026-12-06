@@ -201,7 +201,6 @@ namespace osu.Game.Screens.Menu
             }
 
             AddInternal(new ScrollAdjustsVolume());
-
             var customTrack = EzIntroMusic.TryLoadTrack(ezConfig, ezResources, audio);
             if (customTrack != null)
                 AddInternal(customIntroTrack = new DrawableTrack(customTrack));
@@ -315,7 +314,8 @@ namespace osu.Game.Screens.Menu
         {
             base.OnSuspending(e);
             initialBeatmap = null;
-
+            // 进入主菜单即停自选曲，由上游 MainMenu 兜底续播内置曲，避免双曲叠加。
+            customIntroTrack?.Stop();
             if (!backgroundFaded)
                 FadeInBackground(200);
         }
@@ -323,10 +323,7 @@ namespace osu.Game.Screens.Menu
         protected void StartTrack()
         {
             if (customIntroTrack != null)
-            {
-                customIntroTrack.Restart();
                 return;
-            }
 
             var drawableTrack = musicController.CurrentTrack;
 
@@ -355,7 +352,12 @@ namespace osu.Game.Screens.Menu
             if (!resuming)
             {
                 if (customIntroTrack != null)
+                {
+                    // 自选曲动画期间接管播放；welcome 谱面照常挂租约（音轨不起播），进主菜单由上游 !IsRunning 兜底续播内置曲。
+                    beatmap.Value = initialBeatmap;
                     Track = customIntroTrack;
+                    customIntroTrack.Restart();
+                }
                 else
                 {
                     // generally this can never be null
@@ -415,8 +417,6 @@ namespace osu.Game.Screens.Menu
             startupWorkCoordinator?.OnLoadMenu();
 
             beatmap.Return();
-
-            customIntroTrack?.VolumeTo(0, 150).Expire();
 
             DidLoadMenu = true;
             if (nextScreen != null)
