@@ -76,6 +76,9 @@ namespace osu.Game.EzOsuGame.Localization
         public static readonly LocalisableString COMPONENT_TYPE_COLUMN_LIGHT = new EzLocalizationManager.EzLocalisableString(
             "ColumnLight", "ColumnLight");
 
+        public static readonly LocalisableString COMPONENT_TYPE_HEALTH = new EzLocalizationManager.EzLocalisableString(
+            "血量", "Health");
+
         public static readonly LocalisableString NOTE_SET_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
             "修改EzPro皮肤中的整套note, 含所有note和打击光效。"
             + "\n在本地EzResources/note中，支持自定义子文件夹增减修改, 选项会在重载时重新读取文件夹名称。"

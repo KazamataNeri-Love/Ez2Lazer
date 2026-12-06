@@ -49,9 +49,9 @@ using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.Material;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.EzOsuGame.Performance;
-using osu.Game.EzOsuGame.Playback;
 using osu.Game.EzOsuGame.Scoring;
 using osu.Game.EzOsuGame.Screens.Play;
+using osu.Game.EzOsuGame.Startup;
 using osu.Game.EzOsuGame.Wiki;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
@@ -975,7 +975,7 @@ namespace osu.Game
             return importTask;
         }
 
-        protected virtual Loader CreateLoader() => new Loader();
+        protected virtual Loader CreateLoader() => new EzIntroLoader();
 
         protected virtual UpdateManager CreateUpdateManager() => new UpdateManager();
 
@@ -1597,7 +1597,7 @@ namespace osu.Game
             {
                 LocalisableString message;
 
-                if (entry.Exception != null && SubmitErrorsToSentry)
+                if (entry.Exception != null && sentryLogger?.IsEnabled == true)
                     message = LocalisableString.Interpolate($"{entry.Message.Truncate(256)}\n\n{NotificationsStrings.ErrorAutomaticallyReported}");
                 else
                     message = entry.Message.Truncate(256);

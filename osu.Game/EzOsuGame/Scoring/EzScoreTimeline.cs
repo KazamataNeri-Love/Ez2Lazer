@@ -18,11 +18,14 @@ namespace osu.Game.EzOsuGame.Scoring
 
         public long FinalTotalScore { get; }
 
+        public EzScoreTimelineSnapshot FinalSnapshot { get; }
+
         public EzScoreTimeline(IReadOnlyList<EzScoreTimelineSnapshot> snapshots)
         {
             if (snapshots.Count == 0)
             {
                 this.snapshots = Array.Empty<EzScoreTimelineSnapshot>();
+                FinalSnapshot = EzScoreTimelineSnapshot.Empty;
                 FinalTotalScore = 0;
                 return;
             }
@@ -38,7 +41,8 @@ namespace osu.Game.EzOsuGame.Scoring
                     this.snapshots[i] = snapshots[i];
             }
 
-            FinalTotalScore = this.snapshots[^1].TotalScore;
+            FinalSnapshot = this.snapshots[^1];
+            FinalTotalScore = FinalSnapshot.TotalScore;
         }
 
         // TODO(EZ-SR-TL-021): 动态变速 Mod（GetTrueGameplayRate 随时间变化）下 ghost 可能与玩家时钟不同步。

@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Timing;
@@ -25,6 +26,13 @@ namespace osu.Game.EzOsuGame.Scoring
         public readonly BindableDouble Accuracy = new BindableDouble { MinValue = 0, MaxValue = 1 };
         public readonly BindableInt Combo = new BindableInt();
         public readonly BindableInt MissCount = new BindableInt();
+        public readonly BindableInt Perfect = new BindableInt();
+        public readonly BindableInt Great = new BindableInt();
+
+        /// <summary>
+        /// 在所有 Bindable 字段写入完成后发出的原子快照更新通知，避免订阅单个 Bindable 时读到尚未更新的相邻字段。
+        /// </summary>
+        public event Action<EzScoreTimelineSnapshot>? SnapshotUpdated;
 
         /// <summary>
         /// 暂停感知时钟。由 HUD 注入 <see cref="GameplayClockContainer"/>，
@@ -34,6 +42,7 @@ namespace osu.Game.EzOsuGame.Scoring
 
         private int cachedSnapshotIndex = -1;
         private EzScoreTimelineSnapshot lastSnapshot;
+        private bool hasValidSnapshot;
 
         /// <summary>
         /// 绑定到一个 ghost state。
@@ -82,29 +91,53 @@ namespace osu.Game.EzOsuGame.Scoring
                 return;
             }
 
-            if (snapshotMatches(lastSnapshot, snapshot))
+            if (hasValidSnapshot && snapshotMatches(lastSnapshot, snapshot))
                 return;
 
+            hasValidSnapshot = true;
             lastSnapshot = snapshot;
 
             TotalScore.Value = snapshot.TotalScore;
             Accuracy.Value = snapshot.Accuracy;
             Combo.Value = snapshot.HighestCombo;
             MissCount.Value = snapshot.MissCount;
+            Perfect.Value = snapshot.Perfect;
+            Great.Value = snapshot.Great;
+
+            SnapshotUpdated?.Invoke(snapshot);
         }
 
         private static bool snapshotMatches(EzScoreTimelineSnapshot a, EzScoreTimelineSnapshot b)
             => a.TotalScore == b.TotalScore
                && a.Accuracy == b.Accuracy
                && a.Combo == b.Combo
-               && a.MissCount == b.MissCount;
+               && a.HighestCombo == b.HighestCombo
+               && a.MissCount == b.MissCount
+               && a.Perfect == b.Perfect
+               && a.Great == b.Great;
 
         private void zeroBindables()
         {
+            bool changed = hasValidSnapshot
+                           || TotalScore.Value != 0
+                           || Accuracy.Value != 0
+                           || Combo.Value != 0
+                           || MissCount.Value != 0
+                           || Perfect.Value != 0
+                           || Great.Value != 0;
+
+            hasValidSnapshot = false;
+            lastSnapshot = EzScoreTimelineSnapshot.Empty;
+
             TotalScore.Value = 0;
             Accuracy.Value = 0;
             Combo.Value = 0;
             MissCount.Value = 0;
+            Perfect.Value = 0;
+            Great.Value = 0;
+
+            if (changed)
+                SnapshotUpdated?.Invoke(EzScoreTimelineSnapshot.Empty);
         }
     }
 }

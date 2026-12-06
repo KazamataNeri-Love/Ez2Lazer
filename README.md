@@ -2,7 +2,7 @@
 
 基于 [SK-la/Ez2Lazer](https://github.com/SK-la/Ez2Lazer) 的 `Edge` 分支。上游功能（HUD 体系、Mod、皮肤、Ez Pro、BMS 等）全部保留；本页只记录**本分支相对上游 `skla/master` 的差异**，上游共有的功能请查 [上游 Wiki](https://github.com/SK-la/Ez2Lazer/wiki)。
 
-> 对账基线：2026-11-24 的 `skla/master`（`488471914a`）。上游继续前进后，以 `git diff skla/master Edge` 的实际结果为准。
+> 对账基线：2026-12-03 的 `skla/master`（`7fe7310841`）。上游继续前进后，以 `git diff skla/master Edge` 的实际结果为准。
 
 ---
 
@@ -157,6 +157,17 @@ Mania 成绩以 Session 重算后写回 Realm；非 Mania 或无 replay 时回�
 - `osu.Game/EzOsuGame/HUD/EzSpriteText.cs`
 - `osu.Game.Rulesets.Mania/EzMania/Localization/EzHUDManiaStrings.cs`
 
+### Mania HUD：IIDX EX 分数对比柱
+
+`NeriHUDScoreCompareBars` 为 Mania 专属分数对比柱，在 `IIDX_HD` / `LR2_HD` / `Raja_NM` 判定模式下按 `EX = 2 × Perfect + Great` 实时比较当前游玩与 Ghost（其他判定模式保留常规总分比较）。
+
+- 支持跨组件背景层 A / AA / AAA（`ceil(6/7/8 × MaxEX / 9)`）DJ LEVEL 门槛线与颜色透明度调节、柱间距调节以及上下左右四方向增长
+- ScoreRace 开启时复用时间线实时重放 EX 与终态框高，关闭或未注册时自动走分母校验的静态回退
+
+**涉及文件：**
+- `osu.Game.Rulesets.Mania/EzMania/HUD/NeriHUDScoreCompareBars.cs`
+- `osu.Game/EzOsuGame/Scoring/EzScoreRaceService.cs`、`EzScoreTimeline.cs`、`EzScoreTimelineSnapshot.cs`、`EzScoreRaceTimelineScoreProcessor.cs`
+
 ---
 
 ## 四、Mod
@@ -260,6 +271,11 @@ Mod 选择界面新增 **NeriMod** 分类列（橙色标识）。
 - `osu.Game/EzOsuGame/HUD/NeriHUDSpritePlus.cs`
 - `osu.Game.Tests/EzOsuGame/HUD/NeriHUDSpritePlusTest.cs`
 
+### 跨规则集数字血量：NeriHUDHealth
+
+`NeriHUDHealth` 用独立可选主题的 `combo/number/{digit}` 字形把当前血量显示成 `0–100` 整数，所有规则集通用：`1%` 以下的正值显示 `1`，失败动画期间保持可见并显示 `0`。血量主题经组件设置「血量主题」单独挑选，不再跟随全局主题；Ez Pro Skin 侧栏新增 `血量` 标签页，以数字 `1`、`2`、`3` 并排预览各主题字形并一键切换。
+**涉及文件：** `osu.Game/EzOsuGame/HUD/NeriHUDHealth.cs`
+
 ---
 
 ## 六、选歌与 BMS
@@ -307,6 +323,14 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/Rulesets/Configuration/IRulesetConfigManager.cs`
 - `osu.Game/Rulesets/Configuration/RulesetConfigManager.cs`
 - `osu.Game.Tests/NonVisual/RulesetConfigManagerRawBindableTest.cs`
+
+### 自定义开场音乐
+
+在「设置 → 用户界面 → 主菜单 → 启动动画」下方可自选开场音乐（MP3 / OGG / WAV）。开启后启动动画固定为 Welcome，忽略随机与节日开场；音频复制到数据目录 `EzResources/Intro/` 并只保存相对路径，跨重启生效。文件缺失或无法解码时回退内置 Welcome 音乐；「恢复默认」回到原「启动动画」选择。
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Startup/EzIntroLoader.cs`
+- `osu.Game/EzOsuGame/Overlays/EzIntroMusicSettings.cs`
 
 ### 主菜单 Logo 配色
 
@@ -464,6 +488,8 @@ Set the matching switch back to `false` to return to the NuGet reference.
 
 Self-built copies hide in-game update settings and do not check SK-la/Ez2Lazer Releases for updates.
 
+---
+
 ## Special Thanks
 - [osu!](https://github.com/ppy/osu): The original game and framework.
 - [YuLiangSSS](https://osu.ppy.sh/users/15889644): Contributed many fun mods.
@@ -471,3 +497,18 @@ Self-built copies hide in-game update settings and do not check SK-la/Ez2Lazer R
 - [mania-hub](https://github.com/aleju03/mania-hub): Data display inspiration.
 - [MinaCalc](https://github.com/etternagame/etterna): Skill algorithm.
 - [Syriiin/osu](https://github.com/Syriiin/osu): PP Plus (PPP) difficulty formulas.
+
+---
+
+
+## Beyond the Event Horizon
+
+<img src="https://img.shields.io/badge/Beyond_the_Event_Horizon-Archive-4B0082?style=for-the-badge" />
+
+[//]: # (<img src="https://img.shields.io/badge/Ether_Record-001-8A2BE2?style=flat-square" />)
+
+- Thanks to the ether of [zhyzx35607](https://github.com/zhyzx35607), 
+the light of the EZ Worldline gained exceptionally abundant evolutionary momentum.
+
+
+
