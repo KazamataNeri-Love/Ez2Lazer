@@ -14,14 +14,17 @@ using osu.Framework.Audio.Track;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Audio;
 using osu.Framework.Screens;
 using osu.Framework.Utils;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Database;
-using osu.Game.EzOsuGame.Startup;
 using osu.Game.Extensions;
+using osu.Game.EzOsuGame;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Startup;
 using osu.Game.Localisation;
 using osu.Game.Online.API;
 using osu.Game.Overlays;
@@ -80,6 +83,14 @@ namespace osu.Game.Screens.Menu
 
         [Resolved]
         private MusicController musicController { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private Ez2ConfigManager ezConfig { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private EzResourceStore ezResources { get; set; }
+
+        private DrawableTrack customIntroTrack;
 
         [CanBeNull]
         private readonly Func<OsuScreen> createNextScreen;
@@ -190,6 +201,9 @@ namespace osu.Game.Screens.Menu
             }
 
             AddInternal(new ScrollAdjustsVolume());
+            var customTrack = EzIntroMusic.TryLoadTrack(ezConfig, ezResources, audio);
+            if (customTrack != null)
+                AddInternal(customIntroTrack = new DrawableTrack(customTrack));
         }
 
         public override void OnEntering(ScreenTransitionEvent e)
@@ -300,13 +314,17 @@ namespace osu.Game.Screens.Menu
         {
             base.OnSuspending(e);
             initialBeatmap = null;
-
+            // 进入主菜单即停自选曲，由上游 MainMenu 兜底续播内置曲，避免双曲叠加。
+            customIntroTrack?.Stop();
             if (!backgroundFaded)
                 FadeInBackground(200);
         }
 
         protected void StartTrack()
         {
+            if (customIntroTrack != null)
+                return;
+
             var drawableTrack = musicController.CurrentTrack;
 
             if (!UsingThemedIntro)
@@ -333,13 +351,23 @@ namespace osu.Game.Screens.Menu
 
             if (!resuming)
             {
-                // generally this can never be null
-                // an exception is running ruleset tests, where the osu! ruleset may not be present (causing importing the intro to fail).
-                if (initialBeatmap != null)
+                if (customIntroTrack != null)
+                {
+                    // 自选曲动画期间接管播放；welcome 谱面照常挂租约（音轨不起播），进主菜单由上游 !IsRunning 兜底续播内置曲。
                     beatmap.Value = initialBeatmap;
+                    Track = customIntroTrack;
+                    customIntroTrack.Restart();
+                }
+                else
+                {
+                    // generally this can never be null
+                    // an exception is running ruleset tests, where the osu! ruleset may not be present (causing importing the intro to fail).
+                    if (initialBeatmap != null)
+                        beatmap.Value = initialBeatmap;
 
-                if (beatmap.Value != null)
-                    Track = beatmap.Value.Track;
+                    if (beatmap.Value != null)
+                        Track = beatmap.Value.Track;
+                }
 
                 // ensure the track starts at maximum volume
                 musicController.CurrentTrack.FinishTransforms();
