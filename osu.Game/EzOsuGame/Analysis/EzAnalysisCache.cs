@@ -17,6 +17,7 @@ using osu.Framework.Logging;
 using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.Database;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.HUD;
 using osu.Game.EzOsuGame.LocalProfile;
@@ -42,6 +43,7 @@ namespace osu.Game.EzOsuGame.Analysis
     /// 派发顺序：本会话 store → 即时计算（受 <see cref="Ez2Setting.EzAnalysisRecEnabled"/>）→ 主 SQLite NoMod 切片
     /// （受 <see cref="Ez2Setting.EzAnalysisSqliteEnabled"/>）→ 无结果。
     /// 已存切片只描述本规则集 NoMod 的 kps/KPC，没有轴和 Dan。
+    /// 面板绑定不在调用线程上读切片；已存切片立即调度回填，<c>computationDelay</c> 只约束 live pass。
     /// Rec 关闭时 Sunny 与 KeyPattern 多边形可从已落库轴合成；Rec 开启时 live pass 覆盖它们。有 mod 或换规则集的请求没有已存切片，由即时计算回答。
     /// 标量（星 / PP / 技能星）经 <see cref="ReadVariantValues"/> 按当前选中系统读取，缺失的半侧才回落到基线列。
     /// Realm 写入由启动期 BDSP 或谱面更新期 BeatmapUpdater 发起；本 cache 的计算结果只进入会话缓存。
@@ -82,6 +84,8 @@ namespace osu.Game.EzOsuGame.Analysis
 
         private readonly ThreadedTaskScheduler updateScheduler = new ThreadedTaskScheduler(1, nameof(EzAnalysisCache));
         private readonly WeakList<BindableBeatmapEzAnalysis> trackedBindables = new WeakList<BindableBeatmapEzAnalysis>();
+        private readonly WeakList<BindableBeatmapChartDan> trackedChartDanBindables = new WeakList<BindableBeatmapChartDan>();
+        private readonly WeakList<BindableBeatmapSkillTags> trackedSkillTagBindables = new WeakList<BindableBeatmapSkillTags>();
         private readonly List<CancellationTokenSource> linkedCancellationSources = new List<CancellationTokenSource>();
         private readonly Lock bindableUpdateLock = new Lock();
 
@@ -89,7 +93,9 @@ namespace osu.Game.EzOsuGame.Analysis
         private ModSettingChangeTracker? modSettingChangeTracker;
         private ScheduledDelegate? debouncedModSettingsChange;
 
-        private readonly IBindable<bool> runtimeAnalysisEnabled = new Bindable<bool>();
+        private readonly Bindable<bool> runtimeAnalysisEnabled = new Bindable<bool>();
+        private IBindable<string>? analysisSystemSelection;
+        private EzRadarDisplayMode? skillTagRadarMode;
 
         /// <summary>
         /// The two SunnySR coefficients. Session results are dropped when either changes, because an entry computed
@@ -121,12 +127,15 @@ namespace osu.Game.EzOsuGame.Analysis
         [BackgroundDependencyLoader]
         private void load(Ez2ConfigManager ezConfig)
         {
-            runtimeAnalysisEnabled.BindTo(ezConfig.GetBindable<bool>(Ez2Setting.EzAnalysisRecEnabled));
+            // GetBindable() is a weak copy; BindWith keeps this cache on the config bindable.
+            ezConfig.BindWith(Ez2Setting.EzAnalysisRecEnabled, runtimeAnalysisEnabled);
 
             // A coefficient change makes every held result stale; dropping them costs a recompute of whatever is on
             // screen, the same price the first visit paid.
             ssrTuningBindables.Add(ezConfig.GetBindable<double>(Ez2Setting.SsrRescaleThreshold));
             ssrTuningBindables.Add(ezConfig.GetBindable<double>(Ez2Setting.SsrLnMultiplier));
+
+            analysisSystemSelection = ezConfig.GetBindable<string>(Ez2Setting.AnalysisSystemSelection);
         }
 
         protected override void LoadComplete()
@@ -155,6 +164,11 @@ namespace osu.Game.EzOsuGame.Analysis
             }
 
             currentRuleset.BindValueChanged(_ => Scheduler.AddOnce(updateTrackedBindables));
+
+            analysisSystemSelection?.BindValueChanged(_ => Scheduler.AddOnce(refreshTrackedSkillTags));
+
+            if (skillProvider != null)
+                skillProvider.SongSelectSkillFiltersInvalidated += onSongSelectSkillFiltersInvalidated;
 
             currentMods.BindValueChanged(mods =>
             {
@@ -191,6 +205,27 @@ namespace osu.Game.EzOsuGame.Analysis
                     trackedBindablesRefreshRequired = true;
                 }
 
+                if (newBeatmap is BeatmapInfo replacement)
+                {
+                    foreach (var bindable in trackedChartDanBindables)
+                    {
+                        if (!bindable.Beatmap.Equals(oldBeatmap))
+                            continue;
+
+                        bindable.Beatmap = replacement;
+                        trackedBindablesRefreshRequired = true;
+                    }
+
+                    foreach (var bindable in trackedSkillTagBindables)
+                    {
+                        if (!bindable.Beatmap.Equals(oldBeatmap))
+                            continue;
+
+                        bindable.Beatmap = replacement;
+                        trackedBindablesRefreshRequired = true;
+                    }
+                }
+
                 if (trackedBindablesRefreshRequired)
                     Scheduler.AddOnce(updateTrackedBindables);
             }
@@ -218,12 +253,7 @@ namespace osu.Game.EzOsuGame.Analysis
         {
             var bindable = new BindableBeatmapEzAnalysis(beatmapInfo, cancellationToken);
 
-            // NoMod：仅预填主 SQLite 的 kps/KPC 切片，让首帧就有 KPS；其余数值由 getAnalysisAsync 按同一套派发补齐。
-            if (currentMods.Value.Count == 0
-                && beatmapInfo is BeatmapInfo seedBeatmapInfo
-                && analysisDatabase.TryGetStoredSqliteSlice(seedBeatmapInfo, currentRuleset.Value, out var storedSlice))
-                bindable.Value = overlayPersistedRadars(seedBeatmapInfo, storedSlice, currentRuleset.Value.OnlineID);
-
+            // 不在这里读 SQLite。已存切片由调度器立即回填；computationDelay 只推迟 live pass。
             if (beatmapInfo is BeatmapInfo localBeatmapInfo)
                 updateBindable(bindable, localBeatmapInfo, currentRuleset.Value, currentMods.Value, cancellationToken, computationDelay);
 
@@ -231,6 +261,40 @@ namespace osu.Game.EzOsuGame.Analysis
                 trackedBindables.Add(bindable);
 
             return bindable;
+        }
+
+        public IBindable<EzChartDanVerdict?> GetBindableChartDan(BeatmapInfo beatmap, CancellationToken cancellationToken = default)
+        {
+            var bindable = new BindableBeatmapChartDan(beatmap, cancellationToken);
+
+            if (beatmap.Ruleset.OnlineID != EzLocalProfileConstants.MANIA_RULESET_ID)
+                return bindable;
+
+            lock (bindableUpdateLock)
+                trackedChartDanBindables.Add(bindable);
+
+            updateChartDanBindable(bindable, cancellationToken, SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE);
+            return bindable;
+        }
+
+        public IBindable<EzSkillTag[]> GetBindableSkillTags(BeatmapInfo beatmap, CancellationToken cancellationToken = default)
+        {
+            var bindable = new BindableBeatmapSkillTags(beatmap, cancellationToken);
+
+            lock (bindableUpdateLock)
+                trackedSkillTagBindables.Add(bindable);
+
+            updateSkillTagBindable(bindable, cancellationToken, SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE);
+            return bindable;
+        }
+
+        internal void SetSkillTagRadarMode(EzRadarDisplayMode? mode)
+        {
+            if (skillTagRadarMode == mode)
+                return;
+
+            skillTagRadarMode = mode;
+            Scheduler.AddOnce(refreshTrackedSkillTags);
         }
 
         internal int GetTrackedBindableCount()
@@ -261,7 +325,8 @@ namespace osu.Game.EzOsuGame.Analysis
                                                                 IRulesetInfo? rulesetInfo = null,
                                                                 IEnumerable<Mod>? mods = null,
                                                                 CancellationToken cancellationToken = default,
-                                                                int computationDelay = 0)
+                                                                int computationDelay = 0,
+                                                                bool includeStoredSlice = true)
         {
             rulesetInfo ??= beatmapInfo.Ruleset;
 
@@ -269,17 +334,17 @@ namespace osu.Game.EzOsuGame.Analysis
                 || ((rulesetInfo as RulesetInfo) ?? localBeatmapInfo.Ruleset) is not { } localRulesetInfo)
                 return Task.FromResult<EzAnalysisResult?>(null);
 
-            return resolveAsync(new EzAnalysisLookupCache(localBeatmapInfo, localRulesetInfo, mods), cancellationToken, computationDelay);
+            return resolveAsync(new EzAnalysisLookupCache(localBeatmapInfo, localRulesetInfo, mods), computationDelay, includeStoredSlice, cancellationToken);
         }
 
-        private async Task<EzAnalysisResult?> resolveAsync(EzAnalysisLookupCache lookup, CancellationToken cancellationToken, int computationDelay)
+        private async Task<EzAnalysisResult?> resolveAsync(EzAnalysisLookupCache lookup, int computationDelay, bool includeStoredSlice, CancellationToken cancellationToken)
         {
             var key = keyOf(lookup);
 
             if (liveMetrics.Get(key) is { } cached)
                 return cached;
 
-            if (runtimeAnalysisEnabled.Value)
+            if (UseLivePass)
             {
                 var dynamicAnalysis = await computeIntoStoreAsync(lookup, cancellationToken, computationDelay).ConfigureAwait(false);
 
@@ -287,12 +352,34 @@ namespace osu.Game.EzOsuGame.Analysis
                     return dynamicAnalysis;
             }
 
-            if (analysisDatabase.IsSqliteAnalysisEnabled
-                && EzAnalysisDatabase.CanUseStoredAnalysis(lookup.BeatmapInfo, lookup.Ruleset, lookup.OrderedMods)
-                && analysisDatabase.TryGetStoredSqliteSlice(lookup.BeatmapInfo, lookup.Ruleset, out var storedSlice))
-                return overlayPersistedRadars(lookup.BeatmapInfo, storedSlice, lookup.Ruleset.OnlineID);
+            if (!includeStoredSlice
+                || !analysisDatabase.IsSqliteAnalysisEnabled
+                || !EzAnalysisDatabase.CanUseStoredAnalysis(lookup.BeatmapInfo, lookup.Ruleset, lookup.OrderedMods))
+                return null;
 
-            return null;
+            var sliceLookup = lookup;
+
+            return await readStoredSliceAsync(sliceLookup, cancellationToken).ConfigureAwait(false);
+        }
+
+        // 测试可替换：即时分析开启时，已存切片先回填，live pass 仍等 computationDelay。
+        protected virtual bool UseLivePass => runtimeAnalysisEnabled.Value;
+
+        private Task<EzAnalysisResult?> readStoredSliceAsync(EzAnalysisLookupCache lookup, CancellationToken cancellationToken)
+            => Task.Factory.StartNew(() => readStoredSlice(lookup, cancellationToken),
+                cancellationToken,
+                TaskCreationOptions.HideScheduler | TaskCreationOptions.RunContinuationsAsynchronously,
+                updateScheduler);
+
+        // updateScheduler 上执行：面板绑定不能在更新线程上开 SQLite / Realm。
+        private EzAnalysisResult? readStoredSlice(in EzAnalysisLookupCache lookup, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!analysisDatabase.TryGetStoredSqliteSlice(lookup.BeatmapInfo, lookup.Ruleset, out var storedSlice))
+                return null;
+
+            return overlayPersistedRadars(lookup.BeatmapInfo, storedSlice, lookup.Ruleset.OnlineID);
         }
 
         /// <summary>
@@ -391,6 +478,24 @@ namespace osu.Game.EzOsuGame.Analysis
         {
             chartDan = null;
             return skillProvider != null && skillProvider.TryGetChartDanForUi(beatmapInfo, out chartDan, allowMemoryCompute);
+        }
+
+        public Task<EzChartDanVerdict?> GetChartDanPresentationAsync(BeatmapInfo beatmap, CancellationToken cancellationToken = default)
+        {
+            if (beatmap.Ruleset.OnlineID != EzLocalProfileConstants.MANIA_RULESET_ID)
+                return Task.FromResult<EzChartDanVerdict?>(null);
+
+            var detached = beatmap.Detach();
+
+            return Task.Run(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (!TryGetChartDanForUi(detached, out var persisted, allowMemoryCompute: false) || persisted == null)
+                    return null;
+
+                return persisted.ToPresentationVerdict(detached);
+            }, cancellationToken);
         }
 
         /// <summary>Current-version Realm ChartDan only. Miss when absent.</summary>
@@ -729,7 +834,7 @@ namespace osu.Game.EzOsuGame.Analysis
             return await ComputeValueAsync(lookup, cancellationToken).ConfigureAwait(false);
         }
 
-        protected async Task<EzAnalysisResult?> ComputeValueAsync(EzAnalysisLookupCache lookup, CancellationToken cancellationToken = default)
+        protected virtual async Task<EzAnalysisResult?> ComputeValueAsync(EzAnalysisLookupCache lookup, CancellationToken cancellationToken = default)
         {
             var key = keyOf(lookup);
 
@@ -860,6 +965,20 @@ namespace osu.Game.EzOsuGame.Analysis
                     if (bindable.BeatmapInfo is BeatmapInfo localBeatmapInfo)
                         updateBindable(bindable, localBeatmapInfo, currentRuleset.Value, currentMods.Value, linkedSource.Token);
                 }
+
+                foreach (var bindable in trackedChartDanBindables)
+                {
+                    var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(trackedUpdateCancellationSource.Token, bindable.CancellationToken);
+                    linkedCancellationSources.Add(linkedSource);
+                    updateChartDanBindable(bindable, linkedSource.Token);
+                }
+
+                foreach (var bindable in trackedSkillTagBindables)
+                {
+                    var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(trackedUpdateCancellationSource.Token, bindable.CancellationToken);
+                    linkedCancellationSources.Add(linkedSource);
+                    updateSkillTagBindable(bindable, linkedSource.Token);
+                }
             }
         }
 
@@ -888,20 +1007,177 @@ namespace osu.Game.EzOsuGame.Analysis
                                     CancellationToken cancellationToken = default,
                                     int computationDelay = 0)
         {
-            GetAnalysisAsync(beatmapInfo, rulesetInfo, mods, cancellationToken, computationDelay)
+            // 上一次预览挂在面板令牌上，切 Mod / 规则集不会取消那个令牌。这里单独作废它。
+            int generation = bindable.ReplacePreview();
+            bool hadPriorKps = bindable.Value.KpsList.Count > 0;
+            bindable.FinalPublished = false;
+
+            // Live pass 仍等 computationDelay。这之前先把已落库的 KPS 填上，避免面板先空白。
+            // 预览已经在读切片时，这里不再读第二遍，避免空的 live pass 把同一次查询排进调度器。
+            bool slicePreviewStarted = UseLivePass && publishStoredSlicePreview(bindable, beatmapInfo, rulesetInfo, mods, generation, cancellationToken);
+
+            // 当前请求不能用 NoMod 切片时，已定稿的 NoMod 结果也要清掉，不能留到 live pass 回来。
+            if (!slicePreviewStarted && hadPriorKps
+                && !EzAnalysisDatabase.CanUseStoredAnalysis(beatmapInfo, rulesetInfo ?? beatmapInfo.Ruleset, mods))
+            {
+                bindable.Value = default;
+            }
+
+            GetAnalysisAsync(beatmapInfo, rulesetInfo, mods, cancellationToken, computationDelay, includeStoredSlice: !slicePreviewStarted)
                 .ContinueWith(task =>
                 {
                     Schedule(() =>
                     {
-                        if (cancellationToken.IsCancellationRequested)
+                        if (cancellationToken.IsCancellationRequested || generation != bindable.PreviewGeneration)
                             return;
 
                         EzAnalysisResult? analysis = task.GetResultSafely();
 
                         if (analysis != null)
+                        {
+                            // 挡住迟到的切片，避免 kps-only 结果盖掉已经回来的 live pass。
+                            bindable.FinalPublished = true;
                             bindable.Value = analysis.Value;
+
+                            if (mods is IReadOnlyList<Mod> modList && hasHighDifferenceConversionMods(modList))
+                                refreshSkillTagsForBeatmap(beatmapInfo);
+                        }
                     });
                 }, cancellationToken);
+        }
+
+        private bool publishStoredSlicePreview(BindableBeatmapEzAnalysis bindable,
+                                               BeatmapInfo beatmapInfo,
+                                               IRulesetInfo? rulesetInfo,
+                                               IEnumerable<Mod>? mods,
+                                               int generation,
+                                               CancellationToken cancellationToken)
+        {
+            if (!analysisDatabase.IsSqliteAnalysisEnabled)
+                return false;
+
+            rulesetInfo ??= beatmapInfo.Ruleset;
+
+            if (((rulesetInfo as RulesetInfo) ?? beatmapInfo.Ruleset) is not { } localRuleset)
+                return false;
+
+            if (!EzAnalysisDatabase.CanUseStoredAnalysis(beatmapInfo, localRuleset, mods))
+                return false;
+
+            IReadOnlyList<Mod>? modList = mods as IReadOnlyList<Mod> ?? mods?.ToArray();
+
+            if (TryGet(beatmapInfo, modList) != null)
+                return false;
+
+            var sliceLookup = new EzAnalysisLookupCache(beatmapInfo, localRuleset, mods);
+            var previewToken = bindable.PreviewToken;
+
+            readStoredSliceAsync(sliceLookup, previewToken).ContinueWith(task =>
+            {
+                Schedule(() =>
+                {
+                    if (previewToken.IsCancellationRequested || generation != bindable.PreviewGeneration || bindable.FinalPublished)
+                        return;
+
+                    EzAnalysisResult? slice = task.GetResultSafely();
+
+                    if (slice != null)
+                        bindable.Value = slice.Value;
+                });
+            }, previewToken);
+
+            return true;
+        }
+
+        private void onSongSelectSkillFiltersInvalidated() => Scheduler.AddOnce(refreshTrackedSkillTags);
+
+        private void refreshTrackedSkillTags()
+        {
+            lock (bindableUpdateLock)
+            {
+                foreach (var bindable in trackedSkillTagBindables)
+                {
+                    if (!bindable.CancellationToken.IsCancellationRequested)
+                        updateSkillTagBindable(bindable, bindable.CancellationToken);
+                }
+            }
+        }
+
+        private void refreshSkillTagsForBeatmap(BeatmapInfo beatmap)
+        {
+            lock (bindableUpdateLock)
+            {
+                foreach (var bindable in trackedSkillTagBindables)
+                {
+                    if (bindable.CancellationToken.IsCancellationRequested || !sameBeatmap(bindable.Beatmap, beatmap))
+                        continue;
+
+                    updateSkillTagBindable(bindable, bindable.CancellationToken);
+                }
+            }
+        }
+
+        private static bool sameBeatmap(BeatmapInfo candidate, BeatmapInfo completed)
+        {
+            if (candidate.ID != Guid.Empty && candidate.ID == completed.ID)
+                return true;
+
+            return !string.IsNullOrEmpty(candidate.Hash) && candidate.Hash == completed.Hash;
+        }
+
+        private void updateChartDanBindable(BindableBeatmapChartDan bindable, CancellationToken cancellationToken, int computationDelay = 0)
+        {
+            int generation = ++bindable.Generation;
+
+            chartDanAfterDelay(bindable.Beatmap, cancellationToken, computationDelay).ContinueWith(task =>
+            {
+                Schedule(() =>
+                {
+                    if (generation != bindable.Generation || cancellationToken.IsCancellationRequested)
+                        return;
+
+                    if (task.IsCanceled || task.IsFaulted)
+                        return;
+
+                    bindable.Value = task.GetResultSafely();
+                });
+            }, CancellationToken.None);
+        }
+
+        private async Task<EzChartDanVerdict?> chartDanAfterDelay(BeatmapInfo beatmap, CancellationToken cancellationToken, int computationDelay)
+        {
+            if (computationDelay > 0)
+                await Task.Delay(computationDelay, cancellationToken).ConfigureAwait(false);
+
+            return await GetChartDanPresentationAsync(beatmap, cancellationToken).ConfigureAwait(false);
+        }
+
+        private void updateSkillTagBindable(BindableBeatmapSkillTags bindable, CancellationToken cancellationToken, int computationDelay = 0)
+        {
+            int generation = ++bindable.Generation;
+            var mods = currentMods.Value;
+
+            skillTagsAfterDelay(bindable.Beatmap, mods, cancellationToken, computationDelay).ContinueWith(task =>
+            {
+                Schedule(() =>
+                {
+                    if (generation != bindable.Generation || cancellationToken.IsCancellationRequested)
+                        return;
+
+                    if (task.IsCanceled || task.IsFaulted)
+                        return;
+
+                    bindable.Value = task.GetResultSafely();
+                });
+            }, CancellationToken.None);
+        }
+
+        private async Task<EzSkillTag[]> skillTagsAfterDelay(BeatmapInfo beatmap, IReadOnlyList<Mod> mods, CancellationToken cancellationToken, int computationDelay)
+        {
+            if (computationDelay > 0)
+                await Task.Delay(computationDelay, cancellationToken).ConfigureAwait(false);
+
+            return await GetSkillTagsAsync(beatmap, mods, cancellationToken).ConfigureAwait(false);
         }
 
         private EzAnalysisResult? computeAnalysis(in EzAnalysisLookupCache lookup, CancellationToken cancellationToken = default)
@@ -954,6 +1230,11 @@ namespace osu.Game.EzOsuGame.Analysis
             foreach (var tuning in ssrTuningBindables)
                 tuning.UnbindAll();
 
+            analysisSystemSelection?.UnbindAll();
+
+            if (skillProvider != null)
+                skillProvider.SongSelectSkillFiltersInvalidated -= onSongSelectSkillFiltersInvalidated;
+
             cancelTrackedBindableUpdate();
             trackedUpdateCancellationSource.Dispose();
             updateScheduler.Dispose();
@@ -969,11 +1250,51 @@ namespace osu.Game.EzOsuGame.Analysis
         {
             public IBeatmapInfo BeatmapInfo;
             public readonly CancellationToken CancellationToken;
+            public bool FinalPublished;
+            public int PreviewGeneration { get; private set; }
+            public CancellationToken PreviewToken => previewCancellation?.Token ?? CancellationToken.None;
+
+            private CancellationTokenSource? previewCancellation;
 
             public BindableBeatmapEzAnalysis(IBeatmapInfo beatmapInfo, CancellationToken cancellationToken)
             {
                 BeatmapInfo = beatmapInfo;
                 CancellationToken = cancellationToken;
+            }
+
+            public int ReplacePreview()
+            {
+                previewCancellation?.Cancel();
+                previewCancellation?.Dispose();
+                previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+                return ++PreviewGeneration;
+            }
+        }
+
+        private sealed class BindableBeatmapChartDan : Bindable<EzChartDanVerdict?>
+        {
+            public BeatmapInfo Beatmap;
+            public readonly CancellationToken CancellationToken;
+            public int Generation;
+
+            public BindableBeatmapChartDan(BeatmapInfo beatmap, CancellationToken cancellationToken)
+            {
+                Beatmap = beatmap;
+                CancellationToken = cancellationToken;
+            }
+        }
+
+        private sealed class BindableBeatmapSkillTags : Bindable<EzSkillTag[]>
+        {
+            public BeatmapInfo Beatmap;
+            public readonly CancellationToken CancellationToken;
+            public int Generation;
+
+            public BindableBeatmapSkillTags(BeatmapInfo beatmap, CancellationToken cancellationToken)
+            {
+                Beatmap = beatmap;
+                CancellationToken = cancellationToken;
+                Value = [];
             }
         }
     }

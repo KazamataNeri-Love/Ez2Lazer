@@ -113,7 +113,7 @@ namespace osu.Game.Screens.Select
                     {
                         titleText = new OsuSpriteText
                         {
-                            Font = OsuFont.Style.Heading1.With(typeface: Typeface.TorusAlternate),
+                            Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate),
                         },
                         artistText = new OsuSpriteText
                         {
@@ -175,7 +175,13 @@ namespace osu.Game.Screens.Select
 
             // Choice of background image matches BSS implementation (always uses the lowest `beatmap_id` from the set).
             scheduledBackgroundRetrieval?.Cancel();
-            scheduledBackgroundRetrieval = Scheduler.AddDelayed(s => setBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(s.Beatmaps.MinBy(b => b.OnlineID)), beatmapSet, 50);
+            scheduledBackgroundRetrieval = Scheduler.AddDelayed(s =>
+            {
+                if (Item == null)
+                    return;
+
+                setBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(s.Beatmaps.MinBy(b => b.OnlineID));
+            }, beatmapSet, 50);
 
             titleText.Text = new RomanisableString(beatmapSet.Metadata.TitleUnicode, beatmapSet.Metadata.Title);
             artistText.Text = new RomanisableString(beatmapSet.Metadata.ArtistUnicode, beatmapSet.Metadata.Artist);

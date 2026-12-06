@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
+using osu.Framework.Extensions;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
@@ -15,10 +17,13 @@ using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Localisation;
 using osu.Framework.Threading;
 using osu.Game.Beatmaps;
+using osu.Game.Database;
 using osu.Game.Beatmaps.Drawables;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Skills;
+using osu.Game.EzOsuGame.Skills.Dan;
 using osu.Game.EzOsuGame.Skills.SSR;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.EzOsuGame.UserInterface;
@@ -60,6 +65,15 @@ namespace osu.Game.Screens.Select
         [Resolved]
         private BeatmapDifficultyCache difficultyCache { get; set; } = null!;
 
+        [Resolved]
+        private RealmAccess realm { get; set; } = null!;
+
+        private bool showingStoredBaseline;
+        private bool subscribedToBeatmapInvalidation;
+        private Guid? liveStarBeatmapId;
+        private int storedReloadGeneration;
+        private (Guid Id, double Star, double Pp)? storedOfficialOverride;
+
         #region Ez功能
 
         [Resolved]
@@ -70,14 +84,17 @@ namespace osu.Game.Screens.Select
 
         private FillFlowContainer panelMetaFlow = null!;
         private EzDisplayKps ezDisplayKps = null!;
-        private EzDisplayKpc ezDisplayKpc = null!;
+        // private EzDisplayKpc ezDisplayKpc = null!;
         private EzDisplaySR displaySR = null!;
         private EzDisplayPP displayPP = null!;
         private EzDisplayTag ezDisplayTag = null!;
         private EzDisplaySkillsDan ezDisplaySkillsDan = null!;
 
         private IBindable<EzAnalysisResult>? ezAnalysisBindable;
+        private IBindable<EzChartDanVerdict?>? chartDanBindable;
+        private IBindable<EzSkillTag[]>? skillTagBindable;
         private CancellationTokenSource? ezAnalysisCancellationSource;
+        private bool readoutsWereVisible;
         private Bindable<string>? analysisSystemSelection;
 
         private string? scratchText;
@@ -181,7 +198,7 @@ namespace osu.Game.Screens.Select
                             {
                                 titleText = new OsuSpriteText
                                 {
-                                    Font = OsuFont.Style.Heading2.With(typeface: Typeface.TorusAlternate, weight: FontWeight.Bold),
+                                    Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold),
                                 },
                                 artistText = new OsuSpriteText
                                 {
@@ -278,12 +295,12 @@ namespace osu.Game.Screens.Select
                                             Origin = Anchor.BottomLeft,
                                             Scale = new Vector2(0.875f),
                                         },
-                                        ezDisplayKpc = new EzDisplayKpc
-                                        {
-                                            Anchor = Anchor.CentreLeft,
-                                            Origin = Anchor.CentreLeft,
-                                            Margin = new MarginPadding(0f),
-                                        },
+                                        // ezDisplayKpc = new EzDisplayKpc
+                                        // {
+                                        //     Anchor = Anchor.CentreLeft,
+                                        //     Origin = Anchor.CentreLeft,
+                                        //     Margin = new MarginPadding(0f),
+                                        // },
                                     },
                                 },
                                 ezDisplayTag = new EzDisplayTag
@@ -308,8 +325,12 @@ namespace osu.Game.Screens.Select
             ruleset.BindValueChanged(_ =>
             {
                 scratchText = null;
+                applyPanelKps(EzSongSelectAnalysisDisplay.EMPTY);
                 resetEzDisplay();
                 updateKeyCount();
+
+                if (Item != null)
+                    computeStarRating();
             }, true);
 
             mods.BindValueChanged(onModsChanged, true);
@@ -326,12 +347,74 @@ namespace osu.Game.Screens.Select
             {
                 Expanded.Value = s.NewValue;
             }, true);
+
+            beatmaps.OnInvalidated += onWorkingBeatmapInvalidated;
+            subscribedToBeatmapInvalidation = true;
         }
 
-        private void onModsChanged(ValueChangedEvent<IReadOnlyList<Mod>> _)
+        private void onWorkingBeatmapInvalidated(WorkingBeatmap working)
         {
+            Guid invalidatedId = working.BeatmapInfo.ID;
+
+            Schedule(() =>
+            {
+                if (Item == null || beatmap.ID != invalidatedId)
+                    return;
+
+                reloadStoredOfficial(invalidatedId);
+            });
+        }
+
+        private void reloadStoredOfficial(Guid beatmapId)
+        {
+            int generation = ++storedReloadGeneration;
+
+            Task.Run(() => realm.Run(r =>
+            {
+                var live = r.Find<BeatmapInfo>(beatmapId);
+
+                if (live == null)
+                    return ((double Star, double Pp)?)null;
+
+                return (live.StarRating, live.PerformancePoints);
+            })).ContinueWith(task =>
+            {
+                if (task.IsCanceled || task.IsFaulted)
+                    return;
+
+                var fresh = task.GetResultSafely();
+
+                Schedule(() =>
+                {
+                    if (generation != storedReloadGeneration || fresh == null)
+                        return;
+
+                    if (Item == null || beatmap.ID != beatmapId)
+                        return;
+
+                    storedOfficialOverride = (beatmapId, fresh.Value.Star, fresh.Value.Pp);
+
+                    if (starDifficultyBindable != null)
+                        return;
+
+                    paintStoredBaseline();
+                });
+            }, TaskScheduler.Default);
+        }
+
+        private void onModsChanged(ValueChangedEvent<IReadOnlyList<Mod>> modsChanged)
+        {
+            // 有 Mod 时清掉 NoMod 折线；不可见卡也要清，否则滚回来会经 applyHeldReadouts 画回旧 KPS。
+            if (modsChanged.NewValue?.Count > 0)
+            {
+                scratchText = null;
+                applyPanelKps(EzSongSelectAnalysisDisplay.EMPTY);
+            }
+
             updateKeyCount();
-            ezDisplayTag.RefreshSkillTags();
+
+            if (Item != null)
+                computeStarRating();
         }
 
         protected override void PrepareForUse()
@@ -341,7 +424,13 @@ namespace osu.Game.Screens.Select
             var beatmapSet = beatmap.BeatmapSet!;
 
             scheduledBackgroundRetrieval?.Cancel();
-            scheduledBackgroundRetrieval = Scheduler.AddDelayed(b => beatmapBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(b), beatmap, 50);
+            scheduledBackgroundRetrieval = Scheduler.AddDelayed(b =>
+            {
+                if (Item == null)
+                    return;
+
+                beatmapBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(b);
+            }, beatmap, 50);
 
             titleText.Text = new RomanisableString(beatmap.Metadata.TitleUnicode, beatmap.Metadata.Title);
             artistText.Text = new RomanisableString(beatmap.Metadata.ArtistUnicode, beatmap.Metadata.Artist);
@@ -353,32 +442,31 @@ namespace osu.Game.Screens.Select
             authorText.Text = BeatmapsetsStrings.ShowDetailsMappedBy(beatmap.Metadata.Author.Username);
 
             applyPanelKps(EzSongSelectAnalysisDisplay.EMPTY);
-            lastStarDifficulty = default;
 
             computeStarRating();
             // spreadDisplay.Beatmap.Value = beatmap;
             updateKeyCount();
 
             resetEzDisplay();
-            ezDisplaySkillsDan.Beatmap = beatmap;
-            ezDisplayTag.Beatmap = beatmap;
-            ezDisplayTag.PanelVisible = Item?.IsVisible == true;
+            ezDisplayTag.SetBeatmapMetadata(beatmap);
 
             updateEzDisplay();
 
             computeEzAnalysis();
         }
 
-        /// <summary>
-        /// Paints the Ez star and pp pills: the selected system's values, resolved by the analysis cache.
-        /// </summary>
-        /// <remarks>
-        /// The official difficulty this panel already holds is handed in as the live official half; a
-        /// non-official system ignores it.
-        /// </remarks>
         private void updateEzDisplay()
         {
             var values = ezAnalysisCache.ReadVariantValues(beatmap, mods.Value, EzReadoutValues.Live(lastStarDifficulty));
+
+            // 库存基线缺 PP 时不要拿会话里另一次计算的 PP 来配这颗星。
+            if (showingStoredBaseline
+                && lastStarDifficulty.PerformanceAttributes == null
+                && EzRulesetReadout.Selected(beatmap.Ruleset.OnlineID) is { } readout
+                && EzRulesetReadout.IsOfficial(readout))
+            {
+                values = values with { PerformancePoints = null };
+            }
 
             displaySR.Current.Value = values.SkillStar;
 
@@ -397,13 +485,12 @@ namespace osu.Game.Screens.Select
 
             updateEzDisplay();
 
-            ezDisplayKpc.ManiaSummary = null;
-            ezDisplayKpc.Hide();
+            // ezDisplayKpc.ManiaSummary = null;
+            // ezDisplayKpc.Hide();
         }
 
         protected override void FreeAfterUse()
         {
-            ezDisplayTag.PanelVisible = false;
             base.FreeAfterUse();
 
             scheduledBackgroundRetrieval?.Cancel();
@@ -411,19 +498,20 @@ namespace osu.Game.Screens.Select
             beatmapBackground.Beatmap = null;
             updateButton.BeatmapSet = null;
             localRank.Beatmap = null;
-            starDifficultyBindable = null;
+            clearStarDifficultyBinding();
             lastStarDifficulty = default;
+            storedOfficialOverride = null;
+            storedReloadGeneration++;
             // spreadDisplay.Beatmap.Value = null;
-
-            starDifficultyCancellationSource?.Cancel();
-            starDifficultyCancellationSource?.Dispose();
-            starDifficultyCancellationSource = null;
 
             clearEzAnalysisBinding();
         }
 
         protected override void Dispose(bool isDisposing)
         {
+            if (subscribedToBeatmapInvalidation)
+                beatmaps.OnInvalidated -= onWorkingBeatmapInvalidated;
+
             analysisSystemSelection?.UnbindAll();
             base.Dispose(isDisposing);
         }
@@ -437,16 +525,22 @@ namespace osu.Game.Screens.Select
             ezAnalysisCancellationSource?.Dispose();
             ezAnalysisCancellationSource = null;
 
+            chartDanBindable?.UnbindAll();
+            chartDanBindable = null;
+            skillTagBindable?.UnbindAll();
+            skillTagBindable = null;
+
             if (!resetDisplay)
                 return;
 
-            ezDisplaySkillsDan.Beatmap = null;
-            ezDisplayTag.Beatmap = null;
+            ezDisplaySkillsDan.ApplyChartDan(null);
+            ezDisplayTag.SetBeatmapMetadata(null);
+            ezDisplayTag.SetSkillTags([]);
             scratchText = null;
 
             displaySR.Current.Value = null;
-            ezDisplayKpc.ManiaSummary = null;
-            ezDisplayKpc.Hide();
+            // ezDisplayKpc.ManiaSummary = null;
+            // ezDisplayKpc.Hide();
             applyPanelKps(EzSongSelectAnalysisDisplay.EMPTY);
             displayPP.Current.Value = null;
         }
@@ -456,26 +550,25 @@ namespace osu.Game.Screens.Select
             ezDisplayKps.SetKpsMetrics(metrics);
         }
 
-        private void applyPanelKpc(EzManiaSummary? maniaSummary)
-        {
-            if (maniaSummary?.ColumnCounts.Count > 0)
-            {
-                ezDisplayKpc.ManiaSummary = maniaSummary;
-                ezDisplayKpc.Show();
-            }
-            else
-            {
-                ezDisplayKpc.ManiaSummary = null;
-                ezDisplayKpc.Hide();
-            }
-        }
+        // private void applyPanelKpc(EzManiaSummary? maniaSummary)
+        // {
+        //     if (maniaSummary?.ColumnCounts.Count > 0)
+        //     {
+        //         ezDisplayKpc.ManiaSummary = maniaSummary;
+        //         ezDisplayKpc.Show();
+        //     }
+        //     else
+        //     {
+        //         ezDisplayKpc.ManiaSummary = null;
+        //         ezDisplayKpc.Hide();
+        //     }
+        // }
 
         private void updateKPS(EzAnalysisResult ezAnalysisResult)
         {
-            if (Item == null)
+            if (Item == null || Item.IsVisible != true)
                 return;
 
-            ezDisplayTag.RefreshSkillTagsForAnalysis();
             updateEzDisplay();
 
             if (!EzSongSelectAnalysisDisplay.ShouldApplyPanelKpsUpdate(ezAnalysisResult, mods.Value))
@@ -492,7 +585,7 @@ namespace osu.Game.Screens.Select
             var maniaSummary = metrics.ManiaSummary;
             var columnCounts = maniaSummary?.ColumnCounts;
 
-            applyPanelKpc(maniaSummary);
+            // applyPanelKpc(maniaSummary);
 
             string? scratch = EzBeatmapCalculator.GetScratchFromPrecomputed(columnCounts, metrics.MaxKps);
 
@@ -513,28 +606,97 @@ namespace osu.Game.Screens.Select
 
             ezAnalysisBindable = ezAnalysisCache.GetBindableAnalysis(beatmap, ezAnalysisCancellationSource.Token, SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE);
             ezAnalysisBindable.BindValueChanged(result => updateKPS(result.NewValue), true);
+
+            chartDanBindable = ezAnalysisCache.GetBindableChartDan(beatmap, ezAnalysisCancellationSource.Token);
+            chartDanBindable.BindValueChanged(verdict =>
+            {
+                if (Item?.IsVisible == true)
+                    ezDisplaySkillsDan.ApplyChartDan(verdict.NewValue);
+            }, true);
+
+            skillTagBindable = ezAnalysisCache.GetBindableSkillTags(beatmap, ezAnalysisCancellationSource.Token);
+            skillTagBindable.BindValueChanged(tags =>
+            {
+                if (Item?.IsVisible == true)
+                    ezDisplayTag.SetSkillTags(tags.NewValue);
+            }, true);
         }
 
         private void computeStarRating()
         {
-            starDifficultyBindable?.UnbindAll();
-            starDifficultyBindable = null;
-
-            starDifficultyCancellationSource?.Cancel();
-            starDifficultyCancellationSource?.Dispose();
-            starDifficultyCancellationSource = new CancellationTokenSource();
-
             if (Item == null)
+            {
+                clearStarDifficultyBinding();
                 return;
+            }
+
+            if (EzSongSelectOfficialReadout.ShowsStoredBaseline(beatmap, ruleset.Value, mods.Value))
+            {
+                clearStarDifficultyBinding();
+                paintStoredBaseline();
+                return;
+            }
+
+            showingStoredBaseline = false;
+
+            if (starDifficultyBindable != null && liveStarBeatmapId == beatmap.ID)
+            {
+                var current = starDifficultyBindable.Value;
+
+                if (current.PerformanceAttributes == null && current.Stars <= 0 && lastStarDifficulty.Stars > 0)
+                    applyPanelDifficulty(lastStarDifficulty);
+                else
+                    applyPanelDifficulty(current);
+
+                return;
+            }
+
+            clearStarDifficultyBinding();
+
+            starDifficultyCancellationSource = new CancellationTokenSource();
+            liveStarBeatmapId = beatmap.ID;
 
             starDifficultyBindable = difficultyCache.GetBindableDifficulty(beatmap, starDifficultyCancellationSource.Token, SongSelect.DIFFICULTY_CALCULATION_DEBOUNCE);
+            // 不立刻画种子：那是没有 PP 的 NoMod 星级，会盖住有 Mod 或跨规则集的结果。
             starDifficultyBindable.BindValueChanged(starDifficulty =>
             {
                 if (Item?.IsVisible != true)
                     return;
 
                 applyPanelDifficulty(starDifficulty.NewValue);
-            }, true);
+            });
+        }
+
+        private StarDifficulty storedOfficialDifficulty()
+        {
+            double star = beatmap.StarRating;
+            double pp = beatmap.PerformancePoints;
+
+            if (storedOfficialOverride is { } fresher && fresher.Id == beatmap.ID)
+            {
+                star = fresher.Star;
+                pp = fresher.Pp;
+            }
+
+            return EzSongSelectOfficialReadout.FromColumns(star, pp);
+        }
+
+        private void paintStoredBaseline()
+        {
+            showingStoredBaseline = true;
+            applyPanelDifficulty(storedOfficialDifficulty());
+        }
+
+        private void clearStarDifficultyBinding()
+        {
+            starDifficultyBindable?.UnbindAll();
+            starDifficultyBindable = null;
+            liveStarBeatmapId = null;
+            showingStoredBaseline = false;
+
+            starDifficultyCancellationSource?.Cancel();
+            starDifficultyCancellationSource?.Dispose();
+            starDifficultyCancellationSource = null;
         }
 
         private void applyPanelDifficulty(in StarDifficulty starDifficulty)
@@ -545,27 +707,52 @@ namespace osu.Game.Screens.Select
             updateEzDisplay();
         }
 
+        private void applyHeldReadouts()
+        {
+            // 只画已经算出的结果，不画难度缓存的 NoMod 种子星。
+            if (starDifficultyBindable != null && starDifficultyBindable.Value.DifficultyAttributes != null)
+                applyPanelDifficulty(starDifficultyBindable.Value);
+
+            if (ezAnalysisBindable != null)
+                updateKPS(ezAnalysisBindable.Value);
+
+            if (chartDanBindable != null)
+                ezDisplaySkillsDan.ApplyChartDan(chartDanBindable.Value);
+
+            if (skillTagBindable != null)
+                ezDisplayTag.SetSkillTags(skillTagBindable.Value);
+        }
+
         protected override void Update()
         {
             base.Update();
 
-            bool panelIsVisible = Item?.IsVisible == true;
-            ezDisplayTag.PanelVisible = panelIsVisible;
-
-            if (!panelIsVisible)
+            // Item is cleared as soon as the carousel releases the panel, before the fade returns it to the pool.
+            if (Item == null)
             {
-                starDifficultyCancellationSource?.Cancel();
-                starDifficultyCancellationSource?.Dispose();
-                starDifficultyCancellationSource = null;
+                scheduledBackgroundRetrieval?.Cancel();
+                scheduledBackgroundRetrieval = null;
+
+                clearStarDifficultyBinding();
+                storedReloadGeneration++;
 
                 ezAnalysisCancellationSource?.Cancel();
                 ezAnalysisCancellationSource?.Dispose();
                 ezAnalysisCancellationSource = null;
             }
 
+            bool visible = Item?.IsVisible == true;
+
+            if (visible && !readoutsWereVisible)
+                applyHeldReadouts();
+
+            readoutsWereVisible = visible;
+
             // Dirty hack to make sure we don't take up spacing in parent fill flow when not displaying a rank.
             // I can't find a better way to do this.
-            mainFill.Margin = new MarginPadding { Left = 1 / starRatingDisplay.Scale.X * (localRank.HasRank ? 0 : -3) };
+            float mainFillLeftMargin = 1 / starRatingDisplay.Scale.X * (localRank.HasRank ? 0 : -3);
+            if (mainFill.Margin.Left != mainFillLeftMargin)
+                mainFill.Margin = new MarginPadding { Left = mainFillLeftMargin };
 
             // Ruleset-supplied accent (e.g. BMS lamp colour) wins; otherwise fall back to the
             // standard star-rating colour. spread display keeps the star-rating gradient so the
@@ -577,7 +764,8 @@ namespace osu.Game.Screens.Select
                 ? accentColourProvider?.GetAccentColourFor(beatmap) ?? starColour
                 : starColour;
 
-            AccentColour = diffColour;
+            if (AccentColour != diffColour)
+                AccentColour = diffColour;
         }
 
         private void updateKeyCount()
