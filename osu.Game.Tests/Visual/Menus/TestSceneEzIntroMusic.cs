@@ -6,13 +6,16 @@ using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Audio;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Audio;
+using osu.Framework.Graphics.Cursor;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.EzOsuGame;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.EzOsuGame.Startup;
+using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Overlays;
 using osu.Game.Screens.Menu;
 using osu.Game.Tests.Resources;
@@ -38,6 +41,7 @@ namespace osu.Game.Tests.Visual.Menus
 
         private const string source_file = "intro-source.mp3";
         private const string stored_relative_path = "Intro/intro-source.mp3";
+        private const string restore_relative_path = "Intro/intro-restore.mp3";
 
         protected override bool IntroReliesOnTrack => false;
         protected override IntroScreen CreateScreen() => new IntroWelcome();
@@ -63,6 +67,27 @@ namespace osu.Game.Tests.Visual.Menus
             AddAssert("no custom track loads", () => EzIntroMusic.TryLoadTrack(ezConfig, ezResources, audio) == null);
         }
 
+        [Test]
+        public void TestFileNameRestoredAfterRecreation()
+        {
+            AddStep("stage custom audio", () => stageAudio($"{EzModifyPath.RESOURCES_PATH}/{restore_relative_path}"));
+            AddStep("configure custom intro", () =>
+            {
+                ezConfig.SetValue(Ez2Setting.IntroCustomMusicPath, restore_relative_path);
+                ezConfig.SetValue(Ez2Setting.IntroCustomMusicEnabled, true);
+            });
+            AddStep("create settings", () => Child = new PopoverContainer { RelativeSizeAxes = Axes.Both, Child = settings = new EzIntroMusicSettings(ezConfig, LocalStorage, null) });
+            AddAssert("file selector shows saved file name", () => fileSelector().Current.Value?.Name == Path.GetFileName(restore_relative_path));
+            AddStep("destroy and recreate settings", () => Child = new PopoverContainer { RelativeSizeAxes = Axes.Both, Child = settings = new EzIntroMusicSettings(ezConfig, LocalStorage, null) });
+            AddAssert("file name shown again after recreation", () => fileSelector().Current.Value?.Name == Path.GetFileName(restore_relative_path));
+            AddAssert("relative path kept", () => EzIntroMusic.GetConfiguredPath(ezConfig) == restore_relative_path);
+            AddAssert("audio kept", () => LocalStorage.Exists($"{EzModifyPath.RESOURCES_PATH}/{restore_relative_path}"));
+            AddStep("restore defaults", () => settings.RestoreDefaults());
+            AddAssert("file selector cleared", () => fileSelector().Current.Value == null);
+            AddStep("reset config", () => { ezConfig.SetValue(Ez2Setting.IntroCustomMusicEnabled, false); ezConfig.SetValue(Ez2Setting.IntroCustomMusicPath, string.Empty); });
+        }
+
+        private FormFileSelector fileSelector() => Child.ChildrenOfType<FormFileSelector>().Single();
         [Test]
         public void TestMissingFileFallsBackToBuiltIn()
         {
