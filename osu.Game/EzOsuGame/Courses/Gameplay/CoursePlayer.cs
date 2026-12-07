@@ -81,7 +81,7 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
                 finally
                 {
                     importCompletion = null;
-                    completion.SetResult();
+                    completion.TrySetResult();
                 }
             });
 
@@ -136,7 +136,7 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
             // GameplayState 为 null = 局内加载未完成（谱面缺失 / 损坏等）提前离场，
             // 此时同样按主动退出收尾，防止会话卡死在 LoadingTrack 导致无法重开。
             // 两条收尾路径都触发 ResetSessionAndHealth，防止残血残留到下一局。
-            if (result)
+            if (!result)
             {
                 if (GameplayState is { HasFailed: true, HasPassed: false })
                     coordinator.NotifyTrackFailed();
