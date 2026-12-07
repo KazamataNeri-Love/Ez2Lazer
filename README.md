@@ -352,6 +352,21 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/Screens/Menu/OsuLogo.cs`
 - `osu.Game.Tests/NonVisual/EzMenuLogoParticlesConfigTest.cs`
 
+### 独立 Course（自定义段位）模式
+
+支持自由组合本地 Mania 谱面为固定顺序段位卡组（支持自选组内封面与编辑调序），并在跨曲血量继承机制下连续通关：
+
+- **存储与聚合**：卡组定义与通关总成绩以独立 JSON 文件落盘于数据目录 `EzCourses/`（不触碰单曲本地排行榜与 Realm），通过 `ContentHash` 做卡组版本对齐；总分按单曲求和、总准度按合并判定计数物量加权计算，所有结算面板通过 `CourseScoreInfoHydrator` 内存水合并预填 `PP = 0`（缺曲可安全降级展开）
+- **状态机与跨曲血量**：`CourseCoordinator` / `CourseSession` / `CoursePlayer` 在开局前冻结判定/血槽环境与合法 Mod（硬拦截 NoFail / Autoplay / Cinema / Relax 等禁用 Mod），逐曲继承上一曲末余血、禁用局内 Retry，并在新开局前、全曲通关落盘后、中途 Fail 与主动退出四个节点统一归位血量 `1.0`
+- **专属结算与历史页**：每曲通关弹出 `CourseTrackResultsScreen`（复用单张展开态 `ScorePanel`，展示曲目进度与末余血，底栏仅保留「返回」）；全曲通关及历史查阅共用方案 B+ 总成绩页 `CourseResultsScreen`（顶栏总览条 + 自建保序 `CourseScorePanelContainer` 按 `1..N` 展开每张卡片，旧版本成绩显示「旧版本卡组」徽标，无单曲 Retry）；`CourseHistoryScreen` 按时间倒序列出通关记录
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Courses/Models/`（`CourseDefinition` / `CourseTrackEntry` / `CourseBeatmapSnapshot` / `CourseRunResult` / `CourseTrackResult` / `CourseAggregateStatistics` / `CourseJson`）
+- `osu.Game/EzOsuGame/Courses/Storage/`（`CourseStore` / `CourseContentHash` / `CourseResultAggregator` / `CourseScoreInfoHydrator`）
+- `osu.Game/EzOsuGame/Courses/Gameplay/`（`CourseCoordinator` / `CourseSession` / `CoursePlayer` / `CourseModValidator`）
+- `osu.Game/EzOsuGame/Courses/Screens/`（`CourseTrackResultsScreen` / `CourseResultsScreen` / `CourseHistoryScreen` / `CourseScorePanelContainer`）
+- `osu.Game/Screens/Play/Player.cs`、`osu.Game/Screens/Play/HUD/HealthDisplay.cs`
+
 ---
 
 ## 八、已移除
