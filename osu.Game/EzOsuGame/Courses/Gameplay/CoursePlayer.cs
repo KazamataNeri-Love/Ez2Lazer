@@ -24,6 +24,9 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
         private readonly CourseSession session;
         private readonly CourseCoordinator coordinator;
 
+        /// <summary>后台成绩收集完成后的放行句柄；被丢弃（离场 / 回收）时需放行基类后台任务。</summary>
+        private TaskCompletionSource? importCompletion;
+
         public CoursePlayer(CourseSession session, CourseCoordinator coordinator, PlayerConfiguration? configuration = null)
             : base(configuration)
         {
@@ -59,11 +62,38 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
         /// 拦截常规 Realm 写入：Course 单曲不进本地排行榜、不落存档。
         /// 单曲明细与末余血只回写 Course 会话，供跨曲血量继承与通关聚合。
         /// </summary>
+        /// <remarks>
+        /// 基类经 <c>Task.Run</c> 在后台线程调用本方法；明细收集涉及
+        /// <see cref="HealthProcessor"/> 与 <see cref="CourseSession"/> 的主线程状态，
+        /// 一律 <see cref="Drawable.Schedule"/> 回主线程执行，避免与 Update 线程的读写竞态。
+        /// </remarks>
         protected override Task ImportScore(Score score)
+        {
+            var completion = new TaskCompletionSource();
+            importCompletion = completion;
+
+            Schedule(() =>
+            {
+                try
+                {
+                    collectTrackResult(score);
+                }
+                finally
+                {
+                    importCompletion = null;
+                    completion.SetResult();
+                }
+            });
+
+            return completion.Task;
+        }
+
+        /// <summary>主线程内完成单曲明细收集与会话回写；非通关或会话已不在游玩态时静默丢弃。</summary>
+        private void collectTrackResult(Score score)
         {
             // 失败路径不收集明细：会话即将以 CourseFailed 收尾，也无单曲结算页可展示。
             if (!GameplayState.HasPassed || session.State != CourseSessionState.PlayingTrack)
-                return Task.CompletedTask;
+                return;
 
             var entry = session.CurrentTrackEntry;
 
@@ -83,8 +113,6 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
                 // ScoreInfo 在设置 Mods 时会同步维护 Newtonsoft 形态的 ModsJson（与本地存档解析路径一致）。
                 ModsJson = score.ScoreInfo.ModsJson,
             });
-
-            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -104,15 +132,31 @@ namespace osu.Game.EzOsuGame.Courses.Gameplay
         {
             bool result = base.OnExiting(e);
 
-            // 异常离栈兜底：已通关路径（HasPassed）由单曲结算返回流程收尾，不在此重复报告；
-            // 失败路径回报 CourseFailed；其余（中途退出 / 暂停退出 / 进行中离场）回报 Aborted。
-            // 两条路径都触发 ResetSessionAndHealth，防止残血残留到下一局。
-            if (GameplayState is { HasPassed: false, HasFailed: true })
-                coordinator.NotifyTrackFailed();
-            else if (GameplayState is { HasPassed: false })
-                coordinator.NotifyAborted();
+            // 退出被取消时不收尾：玩家仍在本局。
+            // GameplayState 为 null = 局内加载未完成（谱面缺失 / 损坏等）提前离场，
+            // 此时同样按主动退出收尾，防止会话卡死在 LoadingTrack 导致无法重开。
+            // 两条收尾路径都触发 ResetSessionAndHealth，防止残血残留到下一局。
+            if (result)
+            {
+                if (GameplayState is { HasFailed: true, HasPassed: false })
+                    coordinator.NotifyTrackFailed();
+                else if (GameplayState == null || GameplayState is { HasPassed: false })
+                    coordinator.NotifyAborted();
+            }
 
             return result;
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing)
+            {
+                // 回收会清掉未执行的 Schedule；放行基类后台任务，避免 prepare 任务永久挂起。
+                importCompletion?.TrySetResult();
+                importCompletion = null;
+            }
+
+            base.Dispose(isDisposing);
         }
     }
 }

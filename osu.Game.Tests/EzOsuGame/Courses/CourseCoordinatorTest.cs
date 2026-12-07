@@ -82,8 +82,8 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             Assert.That(session.CarriedHealth, Is.EqualTo(1.0).Within(1e-9));
             Assert.That(session.ContentHash, Is.EqualTo("abc"));
             Assert.That(session.FrozenEnvironment, Is.EqualTo(environment));
-            // 冻结 Mod 与外部请求隔离：不同实例、同 acronym。
-            Assert.That(session.FrozenMods, Is.Not.EqualTo(requested));
+            // 冻结 Mod 与外部请求隔离：不同实例（Mod.Equals 为值语义，须用引用比对）、同 acronym。
+            Assert.That(session.FrozenMods.Single(), Is.Not.SameAs(requested.Single()));
             Assert.That(session.FrozenMods.Single().Acronym, Is.EqualTo(requested.Single().Acronym));
         }
 
@@ -155,6 +155,25 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             coordinator.NotifyTrackPlaying();
 
             Assert.That(coordinator.Session!.State, Is.EqualTo(CourseSessionState.PlayingTrack));
+        }
+
+        [Test]
+        public void AbortedSessionDuringLoadingTrackCanRestart()
+        {
+            // 回归：加载失败离场（未进入游玩即退出）时，会话必须能中止后重开，
+            // 否则卡死在 LoadingTrack，后续所有 BeginSession 报"已有进行中的会话"。
+            var (coordinator, _, _) = createCoordinator();
+            coordinator.BeginSession(createDefinition(), Array.Empty<Mod>());
+            coordinator.RequestStartTrack(0);
+
+            coordinator.NotifyAborted();
+
+            Assert.That(coordinator.Session!.State, Is.EqualTo(CourseSessionState.Aborted));
+            Assert.That(coordinator.Session!.CarriedHealth, Is.EqualTo(1.0).Within(1e-9));
+
+            var reopened = coordinator.BeginSession(createDefinition(), Array.Empty<Mod>());
+
+            Assert.That(reopened.State, Is.EqualTo(CourseSessionState.StageReady));
         }
 
         [Test]
