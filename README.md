@@ -168,6 +168,14 @@ Mania 成绩以 Session 重算后写回 Realm；非 Mania 或无 replay 时回�
 - `osu.Game.Rulesets.Mania/EzMania/HUD/NeriHUDScoreCompareBars.cs`
 - `osu.Game/EzOsuGame/Scoring/EzScoreRaceService.cs`、`EzScoreTimeline.cs`、`EzScoreTimelineSnapshot.cs`、`EzScoreRaceTimelineScoreProcessor.cs`
 
+### Mania 底层 Dan 血量：IIDX 段位扣血表
+
+血量体系新增底层段位开关 `DanHealthMode`（随环境快照经 `.osr` 回放 JSON 原生存储，默认 `false`）：Course（段位）等快照驱动路径开启后，`IIDX_HD` 自动切换 IIDX 段位扣血表（Perfect/Great +0.16%、Good +0.04%、Ok 0、Meh/Bad −1.5%、Miss −2.5%、Poor/KPoor −1.5%），血量 ≤30% 扣血减半与归零 Fail 沿用常规规则；血量图表仿真同步支持，其余血量档暂回退各自常规表。
+
+**涉及文件：**
+- `osu.Game.Rulesets.Mania/EzMania/Helper/HealthModeHelper.cs`、`osu.Game.Rulesets.Mania/Scoring/ManiaHealthProcessor.cs`、`osu.Game.Rulesets.Mania/EzMania/Statistics/EzScoreGraphMania.cs`
+- `osu.Game/EzOsuGame/Scoring/GameplayEnvironment.cs`、`IGameplayEnvironment.cs`、`EzReplaySession.cs`
+
 ---
 
 ## 四、Mod
