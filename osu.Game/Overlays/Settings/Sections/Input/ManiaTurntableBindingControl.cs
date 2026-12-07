@@ -29,8 +29,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
         private readonly Dictionary<(string device, int axis), float> lastValues = new Dictionary<(string, int), float>();
         private readonly Dictionary<(string device, int axis), float> travelled = new Dictionary<(string, int), float>();
 
-        private SettingsButtonV2 bindingButton = null!;
-        private SettingsButtonV2 clearButton = null!;
+        private readonly SettingsButtonV2 bindingButton;
+        private readonly SettingsButtonV2 clearButton;
 
         private ScratchAxisDeviceTracker tracker = null!;
         private ManiaTurntableBindingStore bindings = null!;
@@ -38,15 +38,10 @@ namespace osu.Game.Overlays.Settings.Sections.Input
         private readonly Bindable<bool> isDefault = new BindableBool(true);
         private (string device, int axis, string name, float travel)? bestCandidate;
         private bool listening;
-        private bool matchingFilter;
 
         public IEnumerable<LocalisableString> FilterTerms => new LocalisableString[] { "turntable", "scratch", "axis", "转盘" };
 
-        public bool MatchingFilter
-        {
-            get => matchingFilter;
-            set => matchingFilter = value;
-        }
+        public bool MatchingFilter { get; set; }
 
         public bool FilteringActive { get; set; }
 
@@ -115,17 +110,12 @@ namespace osu.Game.Overlays.Settings.Sections.Input
 
         protected override void Dispose(bool isDisposing)
         {
-            if (isDisposing)
-            {
-                if (tracker != null)
-                    tracker.AxisMoved -= onAxisMoved;
+            if (!IsLoaded)
+                return;
 
-                if (bindings != null)
-                    bindings.BindingsChanged -= refresh;
-
-                if (scratchAxisEnabled != null)
-                    scratchAxisEnabled.ValueChanged -= onScratchAxisEnabledChanged;
-            }
+            tracker.AxisMoved -= onAxisMoved;
+            bindings.BindingsChanged -= refresh;
+            scratchAxisEnabled.ValueChanged -= onScratchAxisEnabledChanged;
 
             base.Dispose(isDisposing);
         }
@@ -226,9 +216,6 @@ namespace osu.Game.Overlays.Settings.Sections.Input
 
         private void refresh()
         {
-            if (bindingButton == null || bindings == null)
-                return;
-
             if (listening)
             {
                 bindingButton.Text = EzSettingsStrings.MANIA_TURNTABLE_BINDING_LISTENING;
