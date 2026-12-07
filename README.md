@@ -364,7 +364,7 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/EzOsuGame/Courses/Models/`（`CourseDefinition` / `CourseTrackEntry` / `CourseBeatmapSnapshot` / `CourseRunResult` / `CourseTrackResult` / `CourseAggregateStatistics` / `CourseJson`）
 - `osu.Game/EzOsuGame/Courses/Storage/`（`CourseStore` / `CourseContentHash` / `CourseResultAggregator` / `CourseScoreInfoHydrator`）
 - `osu.Game/EzOsuGame/Courses/Gameplay/`（`CourseCoordinator` / `CourseSession` / `CoursePlayer` / `CourseModValidator`）
-- `osu.Game/EzOsuGame/Courses/Screens/`（`CourseTrackResultsScreen` / `CourseResultsScreen` / `CourseHistoryScreen` / `CourseScorePanelContainer`）
+- `osu.Game/EzOsuGame/Courses/Screens/`（`CourseSelectScreen` / `CourseBuilderScreen` / `CourseStageScreen` / `CourseTrackResultsScreen` / `CourseResultsScreen` / `CourseHistoryScreen` / `CourseScorePanelContainer`）
 - `osu.Game/Screens/Play/Player.cs`、`osu.Game/Screens/Play/HUD/HealthDisplay.cs`
 
 ---
