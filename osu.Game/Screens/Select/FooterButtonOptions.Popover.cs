@@ -40,6 +40,9 @@ namespace osu.Game.Screens.Select
             public ISongSelect? SongSelect { get; init; }
             public required OverlayColourProvider ColourProvider { get; init; }
 
+            [Resolved(canBeNull: true)]
+            private IMobileSongSelectOptionsExtension? mobileOptionsExtension { get; set; }
+
             public Popover(FooterButtonOptions footerButton, BeatmapInfo beatmap)
             {
                 this.footerButton = footerButton;
@@ -65,15 +68,22 @@ namespace osu.Game.Screens.Select
                 addHeader(SongSelectStrings.ForAllDifficulties, beatmap.BeatmapSet.ToString());
                 addButton(Resources.Localisation.Web.CommonStrings.ButtonsDelete, FontAwesome.Solid.Trash, () => SongSelect?.Delete(beatmap.BeatmapSet), colours.Red1);
 
+                if (mobileOptionsExtension?.ShowRestoreAllHidden == true && beatmap.BeatmapSet.Beatmaps.Any(b => b.Hidden))
+                    addButton(SongSelectStrings.RestoreAllHidden, FontAwesome.Solid.Undo, () => SongSelect?.RestoreAllHidden(beatmap.BeatmapSet));
+
                 addHeader(SongSelectStrings.ForSelectedDifficulty, beatmap.DifficultyName);
 
                 if (SongSelect == null) return;
 
                 foreach (OsuMenuItem item in SongSelect.GetForwardActions(beatmap))
                 {
-                    // We can't display menus with child items here, so just ignore them.
                     if (item.Items.Any())
+                    {
+                        if (mobileOptionsExtension != null)
+                            buttonFlow.Add(mobileOptionsExtension.CreateSubmenuButton(item, ColourProvider));
+
                         continue;
+                    }
 
                     if (item is OsuMenuItemSpacer)
                     {
