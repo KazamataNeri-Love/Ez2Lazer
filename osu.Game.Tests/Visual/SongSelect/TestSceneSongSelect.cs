@@ -663,8 +663,11 @@ namespace osu.Game.Tests.Visual.SongSelect
             }, () => Is.True);
             AddAssert("submenu drawable added in traversal order", () =>
             {
-                IReadOnlyList<Drawable> children = popover.ChildrenOfType<FillFlowContainer>().Single().Children;
-                int submenuIndex = children.ToList().IndexOf(extension.SubmenuButton!);
+                if (extension.SubmenuButton?.Parent is not FillFlowContainer buttonFlow)
+                    return false;
+
+                IReadOnlyList<Drawable> children = buttonFlow.Children;
+                int submenuIndex = children.ToList().IndexOf(extension.SubmenuButton);
                 return submenuIndex >= 0 && children.Skip(submenuIndex + 1).OfType<OsuButton>().FirstOrDefault()?.Text == SongSelectStrings.MarkAsPlayed;
             }, () => Is.True);
             AddAssert("restore option remains disabled by policy", () => !popover.ChildrenOfType<OsuButton>().Any(button => button.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
