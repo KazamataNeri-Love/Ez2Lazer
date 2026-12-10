@@ -44,6 +44,21 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
+        public void TestHorizontalSelectorRemovesLeftRailAndReservesItsHeight()
+        {
+            const float selector_height = 56;
+            var window = new Vector2(1024, 768);
+
+            var vertical = EzSkinEditorSceneSizing.ComputeSceneRect(window, toolbar_height, left_rail, 326);
+            var horizontal = EzSkinEditorSceneSizing.ComputeSceneRect(window, toolbar_height + selector_height, 0, 326);
+
+            Assert.That(horizontal.Left, Is.GreaterThanOrEqualTo(0));
+            Assert.That(horizontal.Right, Is.LessThanOrEqualTo(1 - 326 / window.X + 1e-4f));
+            Assert.That(horizontal.Top, Is.GreaterThanOrEqualTo((toolbar_height + selector_height + EzSkinEditorSceneSizing.PADDING) / window.Y - 1e-4f));
+            Assert.That(horizontal.Width, Is.GreaterThan(vertical.Width));
+        }
+
+        [Test]
         public void TestSceneCentredBetweenRails()
         {
             // 高度受限时（左右留白相等）场景应在左右栏之间水平居中。

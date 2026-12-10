@@ -11,9 +11,9 @@ using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
-using osu.Framework.Graphics.Imaging;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
+using osu.Framework.Graphics.Imaging;
 using osu.Framework.Input;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
@@ -111,6 +111,9 @@ namespace osu.Game.EzOsuGame.Edit
         [Resolved(canBeNull: true)]
         private SkinEditorOverlay? skinEditorOverlay { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private IEzSkinEditorLayoutPolicy? layoutPolicy { get; set; }
+
         [Resolved]
         private MusicController musicController { get; set; } = null!;
 
@@ -133,6 +136,7 @@ namespace osu.Game.EzOsuGame.Edit
         private EzSkinEditorMenuBar menuBar = null!;
         private EzSkinEditorSceneBar sceneBar = null!;
         private EzSkinEditorSceneRail sceneRail = null!;
+        private IEzSkinEditorSceneSelector sceneSelector = null!;
         private EzSkinEditorSidebar sidebar = null!;
         private EzPlaybackBar playbackBar = null!;
         private EzSkinEditorComponentPickerWindow componentPicker = null!;
@@ -204,7 +208,10 @@ namespace osu.Game.EzOsuGame.Edit
         /// Space the left secondary-scene rail always reserves. Drives the plugged scene rect the same
         /// way the sidebar's reserved width does, but is fixed since the rail never collapses.
         /// </summary>
-        internal float SceneRailReservedWidth => EzVerticalRail.WIDTH;
+        internal float SceneRailReservedWidth => layoutPolicy?.UseHorizontalSceneSelector == true ? 0 : EzVerticalRail.WIDTH;
+
+        internal float TopChromeReservedHeight => EzSkinEditorSceneBar.HEIGHT + global::osu.Game.Overlays.SkinEditor.SkinEditor.MENU_HEIGHT
+                                                  + (layoutPolicy?.UseHorizontalSceneSelector == true ? layoutPolicy.HorizontalSceneSelectorHeight : 0);
 
         /// <summary>
         /// Per-skin skin.ini session. Skin-layer only.
@@ -340,6 +347,35 @@ namespace osu.Game.EzOsuGame.Edit
                 ExportNotePreview = exportNotePreview,
             });
 
+            bool useHorizontalSceneSelector = layoutPolicy?.UseHorizontalSceneSelector == true;
+            Drawable? horizontalSceneSelector = null;
+
+            if (useHorizontalSceneSelector)
+            {
+                horizontalSceneSelector = layoutPolicy!.CreateHorizontalSceneSelector(out sceneSelector);
+                horizontalSceneSelector.RelativeSizeAxes = Axes.X;
+                horizontalSceneSelector.Height = layoutPolicy.HorizontalSceneSelectorHeight;
+                horizontalSceneSelector.Depth = -1;
+            }
+            else
+            {
+                sceneRail = new EzSkinEditorSceneRail();
+                sceneSelector = sceneRail;
+            }
+
+            var sceneBarDrawable = sceneBar = new EzSkinEditorSceneBar
+            {
+                RelativeSizeAxes = Axes.X,
+                // In front of the workspace row so a scrolling sidebar cannot paint over these controls.
+                Depth = -1,
+                GroupRequested = requestSceneGroup,
+                OpenOfficialHudEditorRequested = () => OpenOfficialHudEditor?.Invoke(),
+            };
+
+            var sceneHeaderRows = useHorizontalSceneSelector
+                ? new Drawable[][] { new[] { sceneBarDrawable }, new[] { horizontalSceneSelector! } }
+                : new Drawable[][] { new[] { sceneBarDrawable } };
+
             InternalChildren = new Drawable[]
             {
                 new OsuContextMenuContainer
@@ -450,13 +486,14 @@ namespace osu.Game.EzOsuGame.Edit
                                 },
                                 new Drawable[]
                                 {
-                                    sceneBar = new EzSkinEditorSceneBar
+                                    new GridContainer
                                     {
                                         RelativeSizeAxes = Axes.X,
-                                        // In front of the workspace row so a scrolling sidebar cannot paint over these controls.
-                                        Depth = -1,
-                                        GroupRequested = requestSceneGroup,
-                                        OpenOfficialHudEditorRequested = () => OpenOfficialHudEditor?.Invoke(),
+                                        AutoSizeAxes = Axes.Y,
+                                        RowDimensions = useHorizontalSceneSelector
+                                            ? new[] { new Dimension(GridSizeMode.AutoSize), new Dimension(GridSizeMode.Absolute, layoutPolicy!.HorizontalSceneSelectorHeight) }
+                                            : new[] { new Dimension(GridSizeMode.AutoSize) },
+                                        Content = sceneHeaderRows,
                                     },
                                 },
                                 new Drawable[]
@@ -479,7 +516,7 @@ namespace osu.Game.EzOsuGame.Edit
                                                 {
                                                     new Drawable[]
                                                     {
-                                                        sceneRail = new EzSkinEditorSceneRail(),
+                                                        sceneRail,
                                                         // 游玩洞：下层 ScreenContainer 经 SetCustomRect 缩进此处；本层只叠 HUD 蓝图。
                                                         gameplayHole = new Container
                                                         {
@@ -531,7 +568,7 @@ namespace osu.Game.EzOsuGame.Edit
             hudLayer.LayoutWritten += onLayoutWritten;
             SkinEditorProviderResolver.EnsureDefaultProviderRegistered();
             beatmapPicker = new EzSkinEditorBeatmapPicker(realm, beatmapManager);
-            sceneRail.CurrentScene.BindTo(sceneBar.CurrentScene);
+            sceneSelector.CurrentScene.BindTo(sceneBar.CurrentScene);
             sceneBar.CurrentScene.BindValueChanged(onSceneChanged, true);
             skinManager.CurrentSkin.BindValueChanged(onCurrentSkinChanged);
             PreviewState.LoopBeatmap.BindValueChanged(_ => refreshScene());
@@ -939,12 +976,12 @@ namespace osu.Game.EzOsuGame.Edit
         /// <summary>
         /// 由外部告知某场景当前是否可进入（结算场景只在结算屏存在）。
         /// </summary>
-        public void SetSceneAvailable(EzEditorSceneType scene, bool available) => sceneRail.SetSceneVisible(scene, available);
+        public void SetSceneAvailable(EzEditorSceneType scene, bool available) => sceneSelector.SetSceneVisible(scene, available);
 
         private void ensureSkinSpecificSceneVisibility()
         {
             // 左栏 SkinSpecific 为占位壳，按钮已隐藏；专用设置在 Appearance 侧栏「皮肤专用」栏。
-            sceneRail.SetSceneVisible(EzEditorSceneType.SkinSpecific, false);
+            sceneSelector.SetSceneVisible(EzEditorSceneType.SkinSpecific, false);
         }
 
         private static bool usesLegacySkinFolder(Live<SkinInfo> live) =>
@@ -1011,7 +1048,7 @@ namespace osu.Game.EzOsuGame.Edit
                     SkinIniSession.Discard();
 
                 SkinIniSession.LoadFromSkin(currentSkin);
-                sceneRail.SetSceneVisible(EzEditorSceneType.SkinIni, false);
+                sceneSelector.SetSceneVisible(EzEditorSceneType.SkinIni, false);
 
                 if (sceneBar.CurrentScene.Value == EzEditorSceneType.SkinIni)
                     sceneBar.CurrentScene.Value = EzEditorSceneType.Appearance;
@@ -1019,7 +1056,7 @@ namespace osu.Game.EzOsuGame.Edit
                 return;
             }
 
-            sceneRail.SetSceneVisible(EzEditorSceneType.SkinIni, true);
+            sceneSelector.SetSceneVisible(EzEditorSceneType.SkinIni, true);
 
             Guid currentSkinId = currentSkin.ID;
 
