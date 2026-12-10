@@ -7,7 +7,9 @@ using System.Linq;
 using System.Text.Json;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Bindables;
 using osu.Framework.Extensions;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.UserInterface;
@@ -272,6 +274,72 @@ namespace osu.Game.Tests.Visual.Edit
             editorScreen.Activate();
         }
 
+        private void loadScreen(TestLayoutPolicy policy)
+        {
+            editorScreen = new EzSkinEditorScreen
+            {
+                RelativeSizeAxes = Axes.Both,
+                RequestClose = () => editorScreen.Expire(),
+            };
+            Child = new LayoutPolicyHost(policy, editorScreen)
+            {
+                RelativeSizeAxes = Axes.Both,
+            };
+            editorScreen.Activate();
+        }
+
+        private partial class LayoutPolicyHost : Container
+        {
+            [Cached(typeof(IEzSkinEditorLayoutPolicy))]
+            private readonly IEzSkinEditorLayoutPolicy policy;
+
+            public LayoutPolicyHost(IEzSkinEditorLayoutPolicy policy, Drawable child)
+            {
+                this.policy = policy;
+                Child = child;
+            }
+        }
+
+        private class TestLayoutPolicy : IEzSkinEditorLayoutPolicy
+        {
+            public bool UseHorizontalSceneSelector => true;
+
+            public float HorizontalSceneSelectorHeight => 56;
+
+            public TestSceneSelectorDrawable? SelectorDrawable { get; private set; }
+
+            public TestSceneSelector? Selector { get; private set; }
+
+            public Drawable CreateHorizontalSceneSelector(out IEzSkinEditorSceneSelector selector)
+            {
+                selector = Selector = new TestSceneSelector();
+                return SelectorDrawable = new TestSceneSelectorDrawable
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = HorizontalSceneSelectorHeight,
+                };
+            }
+        }
+
+        private class TestSceneSelector : IEzSkinEditorSceneSelector
+        {
+            public Bindable<EzEditorSceneType> CurrentScene { get; } = new Bindable<EzEditorSceneType>();
+
+            public EzEditorSceneType? LastScene { get; private set; }
+
+            public bool? LastVisible { get; private set; }
+
+            public void SetSceneVisible(EzEditorSceneType scene, bool visible)
+            {
+                LastScene = scene;
+                LastVisible = visible;
+            }
+        }
+
+        private partial class TestSceneSelectorDrawable : Container
+        {
+        }
+
         private void waitForScreenLoaded() => AddUntilStep("wait for workspace load", () => editorScreen.IsLoaded);
 
         private void switchScene(EzEditorSceneType scene) => AddStep($"switch to {scene}", () => editorScreen.CurrentScene.Value = scene);
@@ -318,6 +386,7 @@ namespace osu.Game.Tests.Visual.Edit
                 EzSkinEditorSceneRegistry.All[0].SceneType == EzEditorSceneType.SongSelectHud);
             AddUntilStep("secondary scene rail visible", () =>
                 editorScreen.ChildrenOfType<EzSkinEditorSceneRail>().SingleOrDefault() is { Alpha: > 0, DrawHeight: > 1, DrawWidth: > 1 });
+            AddAssert("default layout reserves the vertical scene rail", () => editorScreen.SceneRailReservedWidth == EzVerticalRail.WIDTH);
             AddAssert("scene bar lists both groups", () =>
             {
                 string[] texts = editorScreen.ChildrenOfType<EzSkinEditorSceneBar>().Single()
@@ -328,6 +397,34 @@ namespace osu.Game.Tests.Visual.Edit
                 return texts.Contains(EzEditorStrings.SCENE_GROUP_SONG_SELECT.ToString())
                        && texts.Contains(EzEditorStrings.SCENE_GROUP_GAMEPLAY.ToString());
             });
+        }
+
+        [Test]
+        public void TestHorizontalSceneSelectorPolicy()
+        {
+            var policy = new TestLayoutPolicy();
+            AddStep("load screen with horizontal selector policy", () => loadScreen(policy));
+            waitForScreenLoaded();
+
+            AddUntilStep("horizontal selector is laid out", () => policy.SelectorDrawable is { DrawWidth: > 1, DrawHeight: > 1 });
+            AddAssert("horizontal selector follows scene bar", () =>
+            {
+                var sceneBar = editorScreen.ChildrenOfType<EzSkinEditorSceneBar>().Single();
+                return policy.SelectorDrawable!.ScreenSpaceDrawQuad.TopLeft.Y >= sceneBar.ScreenSpaceDrawQuad.BottomLeft.Y - 1;
+            });
+            AddAssert("horizontal layout omits vertical scene rail", () => !editorScreen.ChildrenOfType<EzSkinEditorSceneRail>().Any());
+            AddAssert("horizontal layout reserves top chrome", () =>
+                editorScreen.TopChromeReservedHeight == EzSkinEditorSceneBar.HEIGHT
+                                                        + global::osu.Game.Overlays.SkinEditor.SkinEditor.MENU_HEIGHT
+                                                        + policy.HorizontalSceneSelectorHeight);
+            AddAssert("horizontal layout reserves no left rail", () => editorScreen.SceneRailReservedWidth == 0);
+
+            AddStep("switch scene through scene bar", () => editorScreen.CurrentScene.Value = EzEditorSceneType.Note);
+            AddUntilStep("horizontal selector tracks scene", () => policy.Selector!.CurrentScene.Value == EzEditorSceneType.Note);
+
+            AddStep("hide scene through workspace", () => editorScreen.SetSceneAvailable(EzEditorSceneType.Note, false));
+            AddAssert("horizontal selector receives visibility update", () =>
+                policy.Selector!.LastScene == EzEditorSceneType.Note && policy.Selector.LastVisible == false);
         }
 
         [Test]
