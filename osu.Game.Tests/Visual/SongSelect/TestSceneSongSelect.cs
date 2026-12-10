@@ -5,14 +5,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using osu.Framework.Allocation;
 using osu.Framework.Extensions;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.Graphics.UserInterface;
 using osu.Game.Graphics.UserInterfaceV2;
+using osu.Game.Localisation;
 using osu.Game.Online.API;
+using osu.Game.Overlays;
 using osu.Game.Overlays.Dialog;
 using osu.Game.Overlays.Mods;
 using osu.Game.Rulesets.Mods;
@@ -622,6 +627,126 @@ namespace osu.Game.Tests.Visual.SongSelect
 
             AddStep("click", () => this.ChildrenOfType<FooterButtonOptions>().Single().TriggerClick());
             AddUntilStep("popover displayed", () => this.ChildrenOfType<FooterButtonOptions.Popover>().Any(p => p.IsPresent));
+            AddAssert("restore all hidden is not shown", () => !this.ChildrenOfType<FooterButtonOptions.Popover>().Single().ChildrenOfType<OsuButton>().Any(b => b.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
+            AddAssert("collections submenu is not shown", () => !this.ChildrenOfType<FooterButtonOptions.Popover>().Single().ChildrenOfType<OsuButton>().Any(b => b.Text == CommonStrings.Collections), () => Is.True);
+        }
+
+        [Test]
+        public void TestFooterOptionsMobileExtensionCreatesSubmenu()
+        {
+            LoadSongSelect();
+            ImportBeatmapForRuleset(0);
+
+            BeatmapInfo beatmap = null!;
+            FooterButtonOptions.Popover popover = null!;
+            var extension = new TestMobileSongSelectOptionsExtension(showRestoreAllHidden: false);
+            var colourProvider = new OverlayColourProvider(OverlayColourScheme.Purple);
+
+            AddStep("create mobile options popover", () =>
+            {
+                beatmap = Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.First();
+                popover = new FooterButtonOptions.Popover(this.ChildrenOfType<FooterButtonOptions>().Single(), beatmap)
+                {
+                    SongSelect = SongSelect,
+                    ColourProvider = colourProvider,
+                };
+
+                Add(new MobileOptionsExtensionDependencyHost(popover, extension));
+            });
+
+            AddUntilStep("mobile options popover loaded", () => popover.IsLoaded);
+            AddAssert("original submenu and colour provider delegated", () =>
+            {
+                return extension.SubmenuItem?.Text.Value == CommonStrings.Collections
+                       && extension.SubmenuItem.Items.Any()
+                       && ReferenceEquals(extension.ColourProvider, colourProvider);
+            }, () => Is.True);
+            AddAssert("submenu drawable added in traversal order", () =>
+            {
+                IReadOnlyList<Drawable> children = popover.ChildrenOfType<FillFlowContainer>().Single().Children;
+                int submenuIndex = children.ToList().IndexOf(extension.SubmenuButton!);
+                return submenuIndex >= 0 && children.Skip(submenuIndex + 1).OfType<OsuButton>().FirstOrDefault()?.Text == SongSelectStrings.MarkAsPlayed;
+            }, () => Is.True);
+            AddAssert("restore option remains disabled by policy", () => !popover.ChildrenOfType<OsuButton>().Any(button => button.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
+        }
+
+        [Test]
+        public void TestFooterOptionsMobileExtensionRestoresHiddenDifficulties()
+        {
+            LoadSongSelect();
+            ImportBeatmapForRuleset(0);
+
+            FooterButtonOptions.Popover popover = null!;
+            var extension = new TestMobileSongSelectOptionsExtension(showRestoreAllHidden: true);
+
+            AddStep("hide one difficulty", () => Beatmaps.Hide(Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.First()));
+            AddStep("create mobile options popover", () =>
+            {
+                BeatmapInfo hiddenBeatmap = Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.Single(beatmap => beatmap.Hidden);
+                popover = new FooterButtonOptions.Popover(this.ChildrenOfType<FooterButtonOptions>().Single(), hiddenBeatmap)
+                {
+                    SongSelect = SongSelect,
+                    ColourProvider = new OverlayColourProvider(OverlayColourScheme.Purple),
+                };
+
+                Add(new MobileOptionsExtensionDependencyHost(popover, extension));
+            });
+
+            AddUntilStep("mobile options popover loaded", () => popover.IsLoaded);
+            AddAssert("restore all hidden is shown", () => popover.ChildrenOfType<OsuButton>().Any(button => button.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
+            AddStep("restore all hidden", () => popover.ChildrenOfType<OsuButton>().Single(button => button.Text == SongSelectStrings.RestoreAllHidden).TriggerClick());
+            AddAssert("all difficulties are visible", () => Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.All(beatmap => !beatmap.Hidden), () => Is.True);
+        }
+
+        [Test]
+        public void TestFooterOptionsMobileExtensionDoesNotRestoreWhenNoDifficultyIsHidden()
+        {
+            LoadSongSelect();
+            ImportBeatmapForRuleset(0);
+
+            FooterButtonOptions.Popover popover = null!;
+            var extension = new TestMobileSongSelectOptionsExtension(showRestoreAllHidden: true);
+
+            AddStep("create mobile options popover", () =>
+            {
+                BeatmapInfo beatmap = Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.First();
+                popover = new FooterButtonOptions.Popover(this.ChildrenOfType<FooterButtonOptions>().Single(), beatmap)
+                {
+                    SongSelect = SongSelect,
+                    ColourProvider = new OverlayColourProvider(OverlayColourScheme.Purple),
+                };
+
+                Add(new MobileOptionsExtensionDependencyHost(popover, extension));
+            });
+
+            AddUntilStep("mobile options popover loaded", () => popover.IsLoaded);
+            AddAssert("restore all hidden is not shown", () => !popover.ChildrenOfType<OsuButton>().Any(button => button.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
+        }
+
+        [Test]
+        public void TestFooterOptionsMobileExtensionDoesNotRestoreWhenDisabled()
+        {
+            LoadSongSelect();
+            ImportBeatmapForRuleset(0);
+
+            FooterButtonOptions.Popover popover = null!;
+            var extension = new TestMobileSongSelectOptionsExtension(showRestoreAllHidden: false);
+
+            AddStep("hide one difficulty", () => Beatmaps.Hide(Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.First()));
+            AddStep("create mobile options popover", () =>
+            {
+                BeatmapInfo hiddenBeatmap = Beatmaps.GetAllUsableBeatmapSets().Single().Beatmaps.Single(beatmap => beatmap.Hidden);
+                popover = new FooterButtonOptions.Popover(this.ChildrenOfType<FooterButtonOptions>().Single(), hiddenBeatmap)
+                {
+                    SongSelect = SongSelect,
+                    ColourProvider = new OverlayColourProvider(OverlayColourScheme.Purple),
+                };
+
+                Add(new MobileOptionsExtensionDependencyHost(popover, extension));
+            });
+
+            AddUntilStep("mobile options popover loaded", () => popover.IsLoaded);
+            AddAssert("restore all hidden is not shown", () => !popover.ChildrenOfType<OsuButton>().Any(button => button.Text == SongSelectStrings.RestoreAllHidden), () => Is.True);
         }
 
         [Test]
@@ -728,6 +853,39 @@ namespace osu.Game.Tests.Visual.SongSelect
                 Beatmap.Value.BeatmapInfo.ID != firstBeatmap!.ID);
 
             AddUntilStep("wait for return to song select", () => SongSelect.IsCurrentScreen());
+        }
+
+        private class TestMobileSongSelectOptionsExtension : IMobileSongSelectOptionsExtension
+        {
+            public bool ShowRestoreAllHidden { get; }
+
+            public OsuMenuItem? SubmenuItem { get; private set; }
+            public OverlayColourProvider? ColourProvider { get; private set; }
+            public Drawable? SubmenuButton { get; private set; }
+
+            public TestMobileSongSelectOptionsExtension(bool showRestoreAllHidden)
+            {
+                ShowRestoreAllHidden = showRestoreAllHidden;
+            }
+
+            public Drawable CreateSubmenuButton(OsuMenuItem submenuItem, OverlayColourProvider colourProvider)
+            {
+                SubmenuItem = submenuItem;
+                ColourProvider = colourProvider;
+                return SubmenuButton = new Container { Name = "mobile options submenu" };
+            }
+        }
+
+        private partial class MobileOptionsExtensionDependencyHost : Container
+        {
+            [Cached(typeof(IMobileSongSelectOptionsExtension))]
+            private readonly IMobileSongSelectOptionsExtension extension;
+
+            public MobileOptionsExtensionDependencyHost(Drawable child, IMobileSongSelectOptionsExtension extension)
+            {
+                this.extension = extension;
+                Child = child;
+            }
         }
 
         #endregion
