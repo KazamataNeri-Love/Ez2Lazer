@@ -232,16 +232,20 @@ namespace osu.Game.Tests.Visual.Beatmaps
             => createContent(colourScheme, testCases.Select(creationFunc).ToArray());
 
         private Drawable createContent(OverlayColourScheme colourScheme, Drawable[] cards)
+            => createContent(colourScheme, cards, null);
+
+        private Drawable createContent(OverlayColourScheme colourScheme, Drawable[] cards, IMobileBeatmapCardPolicy mobileCardPolicy)
         {
             var colourProvider = new OverlayColourProvider(colourScheme);
+            var cachedDependencies = new List<(Type, object)> { (typeof(OverlayColourProvider), colourProvider) };
+
+            if (mobileCardPolicy != null)
+                cachedDependencies.Add((typeof(IMobileBeatmapCardPolicy), mobileCardPolicy));
 
             return new DependencyProvidingContainer
             {
                 RelativeSizeAxes = Axes.Both,
-                CachedDependencies = new (Type, object)[]
-                {
-                    (typeof(OverlayColourProvider), colourProvider)
-                },
+                CachedDependencies = cachedDependencies.ToArray(),
                 Children = new Drawable[]
                 {
                     new Box
@@ -316,6 +320,101 @@ namespace osu.Game.Tests.Visual.Beatmaps
             BeatmapCardNormal firstCard() => this.ChildrenOfType<BeatmapCardNormal>().First();
         }
 
+        [TestCase(BeatmapCardSize.Normal)]
+        [TestCase(BeatmapCardSize.Extra)]
+        [TestCase(BeatmapCardSize.Nano)]
+        public void TestMobilePolicyTogglesCardExpansion(BeatmapCardSize size)
+        {
+            var policy = new TestMobileBeatmapCardPolicy();
+            BeatmapCard card = null;
+            bool actionInvoked = false;
+
+            AddStep("create mobile card", () =>
+            {
+                card = BeatmapCard.Create(testCases[0], size);
+                card.Action = () => actionInvoked = true;
+                Child = createContent(OverlayColourScheme.Blue, new[] { card }, policy);
+            });
+
+            AddUntilStep("wait for card load", () => card.IsLoaded);
+            AddAssert("mobile policy enables tap expansion", () => !card.Expanded.Disabled);
+            AddStep("tap card body", () =>
+            {
+                InputManager.MoveMouseTo(card.ScreenSpaceDrawQuad.Centre);
+                InputManager.Click(MouseButton.Left);
+            });
+            AddUntilStep("card expands", () => card.Expanded.Value);
+            AddAssert("policy tracks expanded card", () => ReferenceEquals(policy.ExpandedCard, card));
+            AddAssert("mobile side button area expands to policy width", () =>
+            {
+                var buttonArea = card.ChildrenOfType<osu.Framework.Graphics.Containers.Container>().Single(container => container.Name == "Right (button) area");
+                return buttonArea.Width == policy.ButtonsExpandedWidth;
+            });
+
+            AddStep("move pointer away", () => InputManager.MoveMouseTo(Vector2.Zero));
+            AddWaitStep("wait past hover collapse delay", 200);
+            AddAssert("tap-expanded card stays open when hover is lost", () => card.Expanded.Value);
+
+            AddStep("tap card body again", () =>
+            {
+                InputManager.MoveMouseTo(card.ScreenSpaceDrawQuad.Centre);
+                InputManager.Click(MouseButton.Left);
+            });
+            AddUntilStep("card collapses", () => !card.Expanded.Value);
+            AddAssert("policy releases collapsed card", () => policy.ExpandedCard == null);
+            AddAssert("default action was not invoked", () => !actionInvoked);
+
+            AddStep("expand before disposing card", () =>
+            {
+                InputManager.MoveMouseTo(card.ScreenSpaceDrawQuad.Centre);
+                InputManager.Click(MouseButton.Left);
+            });
+            AddUntilStep("card re-expands", () => card.Expanded.Value);
+            AddStep("remove expanded card", () => card.Expire());
+            AddUntilStep("disposed card is released by policy", () => policy.ExpandedCard == null);
+        }
+
+        [Test]
+        public void TestMobilePolicyDoesNotInterceptPlayButton()
+        {
+            var policy = new TestMobileBeatmapCardPolicy();
+            BeatmapCardNormal card = null;
+
+            AddStep("create mobile normal card", () =>
+            {
+                card = new BeatmapCardNormal(testCases[0]);
+                Child = createContent(OverlayColourScheme.Blue, new[] { card }, policy);
+            });
+
+            AddUntilStep("wait for play button", () => card.IsLoaded && card.ChildrenOfType<PlayButton>().Any());
+            AddStep("tap play button", () =>
+            {
+                InputManager.MoveMouseTo(card.ChildrenOfType<PlayButton>().Single());
+                InputManager.Click(MouseButton.Left);
+            });
+            AddAssert("play button handled its own tap", () => card.ChildrenOfType<PlayButton>().Single().Playing.Value);
+            AddAssert("card itself did not expand", () => !card.Expanded.Value);
+            AddAssert("policy was not notified", () => policy.ExpandedCard == null);
+        }
+
+        [Test]
+        public void TestNanoExpansionRemainsDisabledWithoutMobilePolicy()
+        {
+            BeatmapCardNano card = null;
+
+            AddStep("create default nano card", () =>
+            {
+                card = new BeatmapCardNano(testCases[0]);
+                Child = createContent(OverlayColourScheme.Blue, new[] { card });
+            });
+
+            AddUntilStep("wait for nano load", () => card.IsLoaded);
+            AddAssert("nano expansion is disabled on desktop", () => card.Expanded.Disabled);
+            AddStep("hover nano card", () => InputManager.MoveMouseTo(card));
+            AddWaitStep("wait for hover expansion", 200);
+            AddAssert("nano stays collapsed without policy", () => !card.Expanded.Value);
+        }
+
         [Test]
         public void TestPlayButtonByTouchInput()
         {
@@ -331,6 +430,31 @@ namespace osu.Game.Tests.Visual.Beatmaps
             AddAssert("first card is playing", () => firstCard().ChildrenOfType<PlayButton>().Single().Playing.Value);
 
             BeatmapCardNormal firstCard() => this.ChildrenOfType<BeatmapCardNormal>().First();
+        }
+
+        private class TestMobileBeatmapCardPolicy : IMobileBeatmapCardPolicy
+        {
+            public bool UseTapToToggleExpansion => true;
+
+            public float ButtonsExpandedWidth => 40;
+
+            public BeatmapCard ExpandedCard { get; private set; }
+
+            public void NotifyExpanded(BeatmapCard card)
+            {
+                if (ExpandedCard != null && !ReferenceEquals(ExpandedCard, card))
+                    ExpandedCard.CollapseExpanded();
+
+                ExpandedCard = card;
+            }
+
+            public void NotifyCollapsed(BeatmapCard card)
+            {
+                if (ReferenceEquals(ExpandedCard, card))
+                    ExpandedCard = null;
+            }
+
+            public void CollapseCurrent() => ExpandedCard?.CollapseExpanded();
         }
 
         [Test]
