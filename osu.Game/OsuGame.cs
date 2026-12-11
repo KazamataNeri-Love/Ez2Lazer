@@ -1043,14 +1043,19 @@ namespace osu.Game
 
         public void PerformFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens = null)
         {
+            performFromScreen(action, validScreens, null);
+        }
+
+        private void performFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens, Action onCancelled)
+        {
             performFromMainMenuTask?.Cancel();
-            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen));
+            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen, onCancelled));
         }
 
         public override void AttemptExit()
         {
             // The main menu exit implementation gives the user a chance to interrupt the exit process if needed.
-            PerformFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) });
+            performFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) }, SoftRestartPending ? new Action(CancelSoftRestart) : null);
         }
 
         /// <summary>
@@ -1101,6 +1106,7 @@ namespace osu.Game
                 { FrameworkSetting.VolumeMusic, 0.6 },
                 { FrameworkSetting.VolumeEffect, 0.6 },
                 { FrameworkSetting.AudioUseExperimentalWasapi, false }, // Ez2Lazer 默认使用传统音频，针对 ASIO / BASS 设备调优
+                { FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.RGBAGlyph },
             };
         }
 
@@ -1518,20 +1524,6 @@ namespace osu.Game
             // Hitsound volume should be set to the same user setting that they previously had for effect volume.
             if (combined < 20261117 && LocalConfig.Get<double>(OsuSetting.HitsoundVolume) == 0.6)
                 LocalConfig.SetValue(OsuSetting.HitsoundVolume, frameworkConfig.Get<double>(FrameworkSetting.VolumeEffect));
-
-            if (combined < 20261203)
-            {
-                // Skins with no author got assigned the "Unknown" author in their .ini file.
-                // Turns out we don't really want this.
-                foreach (var skin in SkinManager.GetAllUsableSkins())
-                {
-                    if (skin.Value.Protected)
-                        continue;
-
-                    if (skin.Value.Creator == "Unknown")
-                        SkinManager.UpdateMetadata(skin, s => s.Creator = string.Empty);
-                }
-            }
         }
 
         private void handleBackButton()

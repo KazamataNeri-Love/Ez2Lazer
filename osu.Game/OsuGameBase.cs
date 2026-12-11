@@ -267,6 +267,7 @@ namespace osu.Game
         private Bindable<FrameSync> ezUpdateFrameLimiter = null!;
         private Bindable<FrameSync> ezDrawFrameLimiter = null!;
         private Bindable<double> ezBaseFrameLimiter = null!;
+        private Bindable<ExecutionMode> ezExecutionMode = null!;
         private bool ezFrameLimiterDisplayModeBound;
 
         private Bindable<bool> ezAnalysisSqliteEnabled = null!;
@@ -768,6 +769,7 @@ namespace osu.Game
                 ? new DevelopmentOsuConfigManager(Storage)
                 : new OsuConfigManager(Storage);
 
+            host.ExternalFrameRateLimitControl = true;
             host.ExceptionThrown += onExceptionThrown;
         }
 
@@ -776,10 +778,12 @@ namespace osu.Game
             ezUpdateFrameLimiter = ezConfig.GetBindable<FrameSync>(Ez2Setting.UpdateFrameLimiter);
             ezDrawFrameLimiter = frameworkConfig.GetBindable<FrameSync>(FrameworkSetting.FrameSync);
             ezBaseFrameLimiter = ezConfig.GetBindable<double>(Ez2Setting.FrameLimiterBase);
+            ezExecutionMode = frameworkConfig.GetBindable<ExecutionMode>(FrameworkSetting.ExecutionMode);
 
             ezUpdateFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
             ezDrawFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
             ezBaseFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
+            ezExecutionMode.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
 
             ensureFrameLimiterDisplayModeBinding();
         }
@@ -808,6 +812,48 @@ namespace osu.Game
         }
 
         #region Exit handling
+
+        /// <summary>
+        /// Whether a confirmed in-process restart was requested for this game instance.
+        /// </summary>
+        public bool SoftRestartConfirmed { get; private set; }
+
+        /// <summary>
+        /// Whether an in-process restart is currently waiting for the normal exit confirmation flow.
+        /// </summary>
+        public bool SoftRestartPending { get; private set; }
+
+        /// <summary>
+        /// Starts the normal exit flow with the intent to restart the game in-process.
+        /// </summary>
+        public void RequestSoftRestart()
+        {
+            if (SoftRestartPending || SoftRestartConfirmed)
+                return;
+
+            SoftRestartPending = true;
+            AttemptExit();
+        }
+
+        /// <summary>
+        /// Confirms the pending in-process restart.
+        /// </summary>
+        public void ConfirmSoftRestart()
+        {
+            if (!SoftRestartPending)
+                return;
+
+            SoftRestartPending = false;
+            SoftRestartConfirmed = true;
+        }
+
+        /// <summary>
+        /// Cancels a pending in-process restart.
+        /// </summary>
+        public void CancelSoftRestart()
+        {
+            SoftRestartPending = false;
+        }
 
         /// <summary>
         /// Use to programatically exit the game as if the user was triggering via alt-f4.

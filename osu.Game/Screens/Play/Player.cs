@@ -30,6 +30,7 @@ using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Background;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Identity;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.Performance;
 using osu.Game.EzOsuGame.Scoring;
@@ -46,19 +47,23 @@ using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI;
 using osu.Game.Rulesets.UI.Scrolling;
-using osu.Game.Screens.Backgrounds;
 using osu.Game.Scoring;
+using osu.Game.Screens.Backgrounds;
 using osu.Game.Screens.Ranking;
 using osu.Game.Skinning;
 using osu.Game.Users;
 using osu.Game.Utils;
 using osuTK.Graphics;
+using AtmosphereEffectContainer = osu.Framework.Graphics.Containers.WeatherEffectContainer;
+using AtmosphereEffectScope = osu.Framework.Graphics.Containers.WeatherEffectScope;
 
 namespace osu.Game.Screens.Play
 {
     [Cached]
     public abstract partial class Player : ScreenWithBeatmapBackground, ISamplePlaybackDisabler, ILocalUserPlayInfo
     {
+        internal override BackgroundAtmosphereUsage AtmosphereUsage => BackgroundAtmosphereUsage.Gameplay;
+
         /// <summary>
         /// The delay upon completion of the beatmap before displaying the results screen.
         /// </summary>
@@ -106,8 +111,8 @@ namespace osu.Game.Screens.Play
 
         private readonly Bindable<bool> samplePlaybackDisabled = new Bindable<bool>();
 
-        private WeatherEffectContainer playfieldWeatherContainer;
-        private WeatherEffectSettingsBinding playfieldWeatherSettings;
+        private AtmosphereEffectContainer playfieldAtmosphereContainer;
+        private AtmosphereEffectSettingsBinding playfieldAtmosphereSettings;
 
         /// <summary>
         /// Whether gameplay should pause when the game window focus is lost.
@@ -334,7 +339,7 @@ namespace osu.Game.Screens.Play
         }
 
         [BackgroundDependencyLoader(true)]
-        private void load(OsuConfigManager config, OsuGameBase game, CancellationToken cancellationToken, Ez2ConfigManager ez2Config)
+        private void load(OsuConfigManager config, OsuGameBase game, CancellationToken cancellationToken, Ez2ConfigManager ez2Config, EzConfigStore configStore)
         {
             var gameplayMods = Mods.Value.Select(m => m.DeepClone()).ToArray();
 
@@ -478,12 +483,10 @@ namespace osu.Game.Screens.Play
                 },
             });
 
-            playfieldWeatherSettings = new WeatherEffectSettingsBinding(
-                playfieldWeatherContainer,
-                ez2Config,
-                Ez2Setting.PlayfieldWeatherEffect,
-                Ez2Setting.PlayfieldWeatherIntensity,
-                Ez2Setting.PlayfieldWeatherAnimationSpeed);
+            playfieldAtmosphereSettings = new AtmosphereEffectSettingsBinding(
+                playfieldAtmosphereContainer,
+                configStore.Atmosphere,
+                AtmosphereConfigScope.Playfield);
 
             if (cancellationToken.IsCancellationRequested)
                 return;
@@ -635,10 +638,10 @@ namespace osu.Game.Screens.Play
         {
             Children = new Drawable[]
             {
-                playfieldWeatherContainer = new WeatherEffectContainer
+                playfieldAtmosphereContainer = new AtmosphereEffectContainer
                 {
                     RelativeSizeAxes = Axes.Both,
-                    Scope = WeatherEffectScope.Gameplay,
+                    Scope = AtmosphereEffectScope.Gameplay,
                     IsGameplay = true,
                     Child = DrawableRuleset.With(r =>
                         r.FrameStableComponents.Children = new Drawable[]
@@ -952,7 +955,7 @@ namespace osu.Game.Screens.Play
         {
             if (isDisposing)
             {
-                playfieldWeatherSettings?.Dispose();
+                playfieldAtmosphereSettings?.Dispose();
 
                 LatencyTracker?.Dispose();
                 LatencyTracker = null;

@@ -116,14 +116,16 @@ namespace osu.Game.EzOsuGame.Audio
         {
             if (!EnabledBindable.Value && !ignoreEnabled)
             {
-                prepareTrackLoop(beatmap);
+                var playable = EzPlayableBeatmapCache.GetShared(beatmap, beatmap.BeatmapInfo.Ruleset);
+                prepareTrackLoop(beatmap, playable);
                 return false;
             }
 
             StopPreview();
             currentBeatmap = beatmap;
             currentTrack = prepareTrack(beatmap);
-            prepareTrackLoop(beatmap);
+            var playableBeatmapForLoop = EzPlayableBeatmapCache.GetShared(beatmap, beatmap.BeatmapInfo.Ruleset);
+            prepareTrackLoop(beatmap, playableBeatmapForLoop);
             previewStoryboardCarriesMusic = StoryboardSampleInfoExtensions.CarriesBackgroundMusicIn(beatmap);
             previewStoryboardIsNoteAudio = StoryboardSampleInfoExtensions.IsNoteAudioIn(beatmap.BeatmapInfo.Ruleset);
             previewMainAudioAvailable = currentTrack is not null and not TrackVirtual;
@@ -133,7 +135,7 @@ namespace osu.Game.EzOsuGame.Audio
 
             playback.ResetPlaybackProgress();
 
-            var playableBeatmap = EzPlayableBeatmapCache.GetShared(beatmap, beatmap.BeatmapInfo.Ruleset);
+            var playableBeatmap = playableBeatmapForLoop;
             previewHitSoundsEnabled = fastCheckShouldPreviewHitSounds(beatmap, hitsound_threshold) || hasUnregisteredKeysoundSamples(beatmap, playableBeatmap);
             previewStoryboardEnabled = hasStoryboardSamples(beatmap.Storyboard);
 
@@ -148,11 +150,17 @@ namespace osu.Game.EzOsuGame.Audio
             return true;
         }
 
-        private void prepareTrackLoop(IWorkingBeatmap beatmap)
+        private void prepareTrackLoop(IWorkingBeatmap beatmap, IBeatmap playableBeatmap)
         {
             beatmap.PrepareTrackForPreview(true);
             var track = beatmap.Track;
-            if (track is TrackVirtual || track.Length - track.RestartPoint > minimum_track_loop_length_ms)
+            if (track is TrackVirtual)
+                return;
+
+            if (shouldTreatMainAudioAsOneShot(beatmap, track.Length, playableBeatmap))
+                return;
+
+            if (track.Length - track.RestartPoint > minimum_track_loop_length_ms)
                 return;
 
             double start = track.Length * 0.4;
@@ -346,15 +354,17 @@ namespace osu.Game.EzOsuGame.Audio
                     previewHitSoundsEnabled ? sampleScheduler.LongestHitTime : 0,
                     previewStoryboardEnabled ? sampleScheduler.LongestStoryboardTime : 0);
 
+                double effectivePreviewEndTime = Math.Max(longestEventTime, getEffectivePreviewEndTime(beatmap, playableBeatmap));
                 double mainAudioEndTime = previewMainAudioAvailable ? trackTimelineEndTime : 0;
 
-                playback.PreviewEndTime = Math.Max(trackTimelineEndTime, longestEventTime);
+                playback.PreviewEndTime = Math.Max(trackTimelineEndTime, effectivePreviewEndTime);
 
                 if (playback.PreviewEndTime <= playback.PreviewStartTime)
                     playback.PreviewEndTime = Math.Max(trackTimelineEndTime, playback.PreviewStartTime + 1);
 
                 playback.TrackLoopLength = Math.Max(1, trackTimelineEndTime - (currentTrack?.RestartPoint ?? playback.PreviewStartTime));
-                playback.ShortBgmOneShotMode = previewMainAudioAvailable && mainAudioEndTime + tick_ms < playback.PreviewEndTime;
+                playback.ShortBgmOneShotMode = previewMainAudioAvailable
+                                               && shouldTreatMainAudioAsOneShot(beatmap, mainAudioEndTime, playableBeatmap);
                 playback.ResetPlaybackProgress();
                 playback.ResetLogicalClock(resumeStartTime, Time.Current);
 
@@ -576,8 +586,13 @@ namespace osu.Game.EzOsuGame.Audio
                     playback.TrackPausedExternally = true;
                 }
 
-                if (!previewMainAudioAvailable)
-                    playback.LastLogicalClockTime = Time.Current;
+                if (!previewMainAudioAvailable || playback.ShortBgmOneShotMode)
+                {
+                    advanceLogicalClock();
+                    schedulePreviewEventsAt(playback.LogicalClockTime);
+                    playback.LastTrackTime = physicalTime;
+                    return;
+                }
 
                 playback.LastTrackTime = physicalTime;
                 return;
@@ -585,11 +600,7 @@ namespace osu.Game.EzOsuGame.Audio
 
             playback.TrackPausedExternally = false;
 
-            double schedulerTime = Time.Current;
-            double elapsed = Math.Max(0, schedulerTime - playback.LastLogicalClockTime);
-
-            playback.LastLogicalClockTime = schedulerTime;
-            playback.LogicalClockTime += elapsed;
+            advanceLogicalClock();
 
             double logicalTime;
 
@@ -618,6 +629,20 @@ namespace osu.Game.EzOsuGame.Audio
                 logicalTime = playback.LogicalClockTime;
             }
 
+            schedulePreviewEventsAt(logicalTime);
+            playback.LastTrackTime = physicalTime;
+        }
+
+        private void advanceLogicalClock()
+        {
+            double schedulerTime = Time.Current;
+            double elapsed = Math.Max(0, schedulerTime - playback.LastLogicalClockTime);
+            playback.LastLogicalClockTime = schedulerTime;
+            playback.LogicalClockTime += elapsed;
+        }
+
+        private void schedulePreviewEventsAt(double logicalTime)
+        {
             if (logicalTime > playback.PreviewEndTime + tick_ms)
             {
                 restartPreviewCycle();
@@ -634,7 +659,6 @@ namespace osu.Game.EzOsuGame.Audio
                 processScheduledEvents(sampleScheduler.ScheduledStoryboardSamples, ref sampleScheduler.NextStoryboardSampleIndex, logicalTime, triggerStoryboardSampleAction);
 
             cleanupInactiveChannels();
-            playback.LastTrackTime = physicalTime;
         }
 
         private void processScheduledEvents<T>(List<T> list, ref int nextIndex, double logicalTime, Action<T> trigger)
@@ -751,6 +775,7 @@ namespace osu.Game.EzOsuGame.Audio
 
             // PreviewStartTime 已是循环点（from-start 时为 0），与主轨 RestartPoint 保持一致。
             currentTrack.Volume.Value = 1f;
+            currentTrack.Looping = true;
             currentTrack.Seek(playback.PreviewStartTime);
         }
 
@@ -1138,20 +1163,33 @@ namespace osu.Game.EzOsuGame.Audio
             return beatmapTrack;
         }
 
-        private double getVirtualTimelineLength(IWorkingBeatmap beatmap)
+        private double getEffectivePreviewEndTime(IWorkingBeatmap beatmap, IBeatmap playableBeatmap)
         {
             double previewTime = Math.Max(0, PreviewFromStart
                 ? 0
                 : OverridePreviewStartTime ?? beatmap.BeatmapInfo.Metadata.PreviewTime);
             double mappedEndTime = 0;
 
-            if (beatmap.Beatmap.HitObjects.Any())
-                mappedEndTime = beatmap.Beatmap.GetLastObjectTime();
+            if (playableBeatmap.HitObjects.Any())
+                mappedEndTime = playableBeatmap.GetLastObjectTime();
             else if (beatmap.BeatmapInfo.Length > 0)
                 mappedEndTime = previewTime + beatmap.BeatmapInfo.Length;
 
             double storyboardEndTime = beatmap.Storyboard?.LatestEventTime ?? 0;
-            double lastRelevantTime = Math.Max(previewTime, Math.Max(mappedEndTime, storyboardEndTime));
+            return Math.Max(previewTime, Math.Max(mappedEndTime, storyboardEndTime));
+        }
+
+        private bool shouldTreatMainAudioAsOneShot(IWorkingBeatmap beatmap, double mainAudioLengthMs, IBeatmap playableBeatmap)
+            => mainAudioLengthMs > 0 && mainAudioLengthMs + tick_ms < getEffectivePreviewEndTime(beatmap, playableBeatmap);
+
+        private double getVirtualTimelineLength(IWorkingBeatmap beatmap)
+        {
+            double previewTime = Math.Max(0, PreviewFromStart
+                ? 0
+                : OverridePreviewStartTime ?? beatmap.BeatmapInfo.Metadata.PreviewTime);
+            var playableBeatmap = EzPlayableBeatmapCache.GetShared(beatmap, beatmap.BeatmapInfo.Ruleset);
+            double lastRelevantTime = getEffectivePreviewEndTime(beatmap, playableBeatmap);
+            lastRelevantTime = Math.Max(previewTime, lastRelevantTime);
 
             double beatLength = beatmap.Beatmap.ControlPointInfo.TimingPointAt(lastRelevantTime).BeatLength;
 

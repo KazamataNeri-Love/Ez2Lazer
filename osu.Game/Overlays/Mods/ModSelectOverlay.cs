@@ -560,8 +560,10 @@ namespace osu.Game.Overlays.Mods
                     // Still play sound effects for off-screen columns up to a certain point.
                     if (columnNumber > 5 && !column.Active.Value) return;
 
+                    if (column.Parent is not { } sampleParent) return;
+
                     // use X position of the column on screen as a basis for panning the sample
-                    float balance = parent.BoundingBox.Centre.X / RelativeToAbsoluteFactor.X;
+                    float balance = sampleParent.BoundingBox.Centre.X / RelativeToAbsoluteFactor.X;
 
                     // dip frequency and ramp volume of sample over the first 5 displayed columns
                     float progress = Math.Min(1, columnNumber / 5f);

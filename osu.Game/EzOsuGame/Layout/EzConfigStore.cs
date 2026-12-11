@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
+using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit.Settings;
 using osu.Game.EzOsuGame.Input;
 using osu.Game.EzOsuGame.Mods;
@@ -34,9 +35,12 @@ namespace osu.Game.EzOsuGame.Layout
         private readonly Lock saveLock = new Lock();
         private int lastPreviewSave;
         private int lastBeatmapEditorSave;
+        private int lastAtmosphereSave;
         private bool suppressSave;
 
         public EzPreviewManiaSettings PreviewManiaSettings { get; }
+
+        public AtmosphereConfig Atmosphere { get; }
 
         public BeatmapEditorSettings BeatmapEditor { get; }
 
@@ -52,10 +56,12 @@ namespace osu.Game.EzOsuGame.Layout
             ManiaTurntableBindings = new ManiaTurntableBindingStore(storage);
             ModImpactUnit = LeaderboardModImpactUnit.Load(storage);
             PreviewManiaSettings = new EzPreviewManiaSettings();
+            Atmosphere = new AtmosphereConfig();
             BeatmapEditor = new BeatmapEditorSettings();
             reloadPreview();
             reloadBeatmapEditor();
             reloadModLayout();
+            reloadAtmosphere();
 
             PreviewManiaSettings.Style.BindValueChanged(_ => queuePreviewSave(), false);
             PreviewManiaSettings.NoteColour.BindValueChanged(_ => queuePreviewSave(), false);
@@ -66,6 +72,8 @@ namespace osu.Game.EzOsuGame.Layout
 
             foreach (var bindable in BeatmapEditor.Colouring.BeatLines.AllBindables)
                 bindable.BindValueChanged(_ => queueBeatmapEditorSave(), false);
+
+            Atmosphere.Changed += queueAtmosphereSave;
         }
 
         public void Save()
@@ -76,6 +84,7 @@ namespace osu.Game.EzOsuGame.Layout
                     return;
 
                 writePreviewUnlocked();
+                writeAtmosphereUnlocked();
             }
         }
 
@@ -211,6 +220,26 @@ namespace osu.Game.EzOsuGame.Layout
             }
         }
 
+        private void reloadAtmosphere()
+        {
+            lock (saveLock)
+            {
+                try
+                {
+                    string? json = readTextUnlocked(AtmosphereConfig.FILENAME);
+
+                    if (string.IsNullOrEmpty(json))
+                        return;
+
+                    Atmosphere.ApplyDocument(JsonConvert.DeserializeObject<AtmosphereConfigDocument>(json, json_settings));
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, $"Failed to load Ez atmosphere settings {AtmosphereConfig.FILENAME}");
+                }
+            }
+        }
+
         private void queuePreviewSave()
         {
             lock (saveLock)
@@ -261,9 +290,39 @@ namespace osu.Game.EzOsuGame.Layout
             });
         }
 
+        private void queueAtmosphereSave()
+        {
+            lock (saveLock)
+            {
+                if (suppressSave)
+                    return;
+            }
+
+            int current = Interlocked.Increment(ref lastAtmosphereSave);
+
+            Task.Delay(save_debounce_ms).ContinueWith(_ =>
+            {
+                if (current != lastAtmosphereSave)
+                    return;
+
+                lock (saveLock)
+                {
+                    if (suppressSave)
+                        return;
+
+                    writeAtmosphereUnlocked();
+                }
+            });
+        }
+
         private void writePreviewUnlocked()
         {
             writeText(EzPreviewManiaSettings.FILENAME, JsonConvert.SerializeObject(EzPreviewManiaSettingsDocument.From(PreviewManiaSettings), json_settings));
+        }
+
+        private void writeAtmosphereUnlocked()
+        {
+            writeText(AtmosphereConfig.FILENAME, JsonConvert.SerializeObject(AtmosphereConfigDocument.From(Atmosphere), json_settings));
         }
 
         private void writeBeatmapEditorUnlocked()

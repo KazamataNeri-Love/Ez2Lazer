@@ -146,7 +146,7 @@ namespace osu.Game.Screens.RankingV2.Extended
             if (performanceCalculator == null)
                 return null;
 
-            var mods = score.Mods.Select(m => m.ToMod(rulesetInstance));
+            var mods = score.Mods.ToMods(rulesetInstance);
 
             var starsTask = difficultyCache.GetDifficultyAsync(score.Beatmap!, score.Ruleset, mods, token).ConfigureAwait(false);
             if (await starsTask is not StarDifficulty stars)
@@ -298,7 +298,6 @@ namespace osu.Game.Screens.RankingV2.Extended
         protected override void Dispose(bool isDisposing)
         {
             cancellationTokenSource.Cancel();
-            cancellationTokenSource.Dispose();
 
             base.Dispose(isDisposing);
         }

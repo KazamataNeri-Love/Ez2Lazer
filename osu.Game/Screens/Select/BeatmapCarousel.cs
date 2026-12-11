@@ -39,6 +39,7 @@ using osu.Game.Online.API;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Scoring;
+using osu.Game.EzOsuGame.Startup;
 using osu.Game.Screens.Select.Filter;
 using Realms;
 
@@ -1076,6 +1077,49 @@ namespace osu.Game.Screens.Select
                 Filter(criteria, true);
         });
 
+        private bool bindingInitialDisplay;
+
+        // 筛选器的 await 都是 ConfigureAwait(false)，在更新线程上等到完成不会把自己卡死。
+        // 后面的筛选仍走异步。这里只负责第一次，好让首屏文字赶在画面放行前登记。
+        internal void PresentInitialFilterSynchronously(FilterCriteria criteria)
+        {
+            Criteria = criteria;
+
+            bool resetDisplay = grouping.BeatmapSetsGroupedTogether != BeatmapCarouselFilterGrouping.ShouldGroupBeatmapsTogether(criteria);
+            long started = Stopwatch.GetTimestamp();
+
+            List<CarouselItem> items;
+
+            if (Items.Count == 0)
+                items = new List<CarouselItem>();
+            else
+            {
+                using var cts = new CancellationTokenSource();
+                items = new CarouselItemSnapshot(Items.Select(m => new CarouselItem(m)));
+
+                foreach (var filter in Filters)
+                    items = filter.Run(items, cts.Token).ConfigureAwait(false).GetAwaiter().GetResult();
+            }
+
+            PrepareVisibleBounds();
+            PrepareManualFilter(resetDisplay);
+            ApplyFilterResult(items);
+
+            bindingInitialDisplay = true;
+
+            try
+            {
+                RematerialiseAfterFilterSideEffects();
+            }
+            finally
+            {
+                bindingInitialDisplay = false;
+            }
+
+            EzStartupTrace.LogDiagnostic(
+                $"SongSelect.initialPanels panels={Scroll.Panels.Count} items={items.Count} ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}");
+        }
+
         public void Filter(FilterCriteria criteria, bool showLoadingImmediately = false)
         {
             bool resetDisplay = grouping.BeatmapSetsGroupedTogether != BeatmapCarouselFilterGrouping.ShouldGroupBeatmapsTogether(criteria);
@@ -1189,16 +1233,21 @@ namespace osu.Game.Screens.Select
 
         #region Drawable pooling
 
-        private readonly DrawablePool<PanelBeatmap> beatmapPanelPool = new DrawablePool<PanelBeatmap>(100);
-        private readonly DrawablePool<PanelBeatmapStandalone> standalonePanelPool = new DrawablePool<PanelBeatmapStandalone>(250);
-        private readonly DrawablePool<PanelBeatmapSet> setPanelPool = new DrawablePool<PanelBeatmapSet>(100);
-        private readonly DrawablePool<PanelGroup> groupPanelPool = new DrawablePool<PanelGroup>(100);
+        private DrawablePool<PanelBeatmap> beatmapPanelPool = null!;
+        private DrawablePool<PanelBeatmapStandalone> standalonePanelPool = null!;
+        private DrawablePool<PanelBeatmapSet> setPanelPool = null!;
+        private DrawablePool<PanelGroup> groupPanelPool = null!;
         private readonly DrawablePool<PanelGroupStarDifficulty> starsGroupPanelPool = new DrawablePool<PanelGroupStarDifficulty>(11);
         private readonly DrawablePool<PanelGroupRankDisplay> ranksGroupPanelPool = new DrawablePool<PanelGroupRankDisplay>(9);
         private readonly DrawablePool<PanelGroupRankedStatus> statusGroupPanelPool = new DrawablePool<PanelGroupRankedStatus>(8);
 
         private void setupPools()
         {
+            beatmapPanelPool = new DrawablePool<PanelBeatmap>(EzStartupTuning.SongSelectBeatmapPanelPoolInitialSize);
+            standalonePanelPool = new DrawablePool<PanelBeatmapStandalone>(EzStartupTuning.SongSelectStandalonePanelPoolInitialSize);
+            setPanelPool = new DrawablePool<PanelBeatmapSet>(EzStartupTuning.SongSelectBeatmapSetPanelPoolInitialSize);
+            groupPanelPool = new DrawablePool<PanelGroup>(EzStartupTuning.SongSelectGroupPanelPoolInitialSize);
+
             AddInternal(statusGroupPanelPool);
             AddInternal(ranksGroupPanelPool);
             AddInternal(starsGroupPanelPool);
@@ -1250,33 +1299,46 @@ namespace osu.Game.Screens.Select
 
         protected override Drawable GetDrawableForDisplay(CarouselItem item)
         {
+            Drawable drawable;
+
             switch (item.Model)
             {
                 case RankedStatusGroupDefinition:
-                    return statusGroupPanelPool.Get();
+                    drawable = statusGroupPanelPool.Get();
+                    break;
 
                 case StarDifficultyGroupDefinition:
-                    return starsGroupPanelPool.Get();
+                    drawable = starsGroupPanelPool.Get();
+                    break;
 
                 case RankDisplayGroupDefinition:
-                    return ranksGroupPanelPool.Get();
+                    drawable = ranksGroupPanelPool.Get();
+                    break;
 
                 case GroupDefinition:
-                    return groupPanelPool.Get();
+                    drawable = groupPanelPool.Get();
+                    break;
 
                 case GroupedBeatmap:
-                    if (!grouping.BeatmapSetsGroupedTogether)
-                        return standalonePanelPool.Get();
-
-                    return beatmapPanelPool.Get();
+                    drawable = !grouping.BeatmapSetsGroupedTogether
+                        ? standalonePanelPool.Get()
+                        : beatmapPanelPool.Get();
+                    break;
 
                 case GroupedBeatmapSet groupedBeatmapSet:
                     var setPanel = setPanelPool.Get();
                     updateVisibleBeatmaps(groupedBeatmapSet, setPanel);
-                    return setPanel;
+                    drawable = setPanel;
+                    break;
+
+                default:
+                    throw new InvalidOperationException();
             }
 
-            throw new InvalidOperationException();
+            if (drawable is Panel panel)
+                panel.BackgroundRetrievalDelayMs = bindingInitialDisplay ? 0 : 50;
+
+            return drawable;
         }
 
         private void updateVisibleBeatmaps(GroupedBeatmapSet groupedBeatmapSet, PanelBeatmapSet setPanel)

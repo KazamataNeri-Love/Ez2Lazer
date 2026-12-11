@@ -743,6 +743,8 @@ namespace osu.Game.Screens.Select
             if (!this.IsCurrentScreen())
                 return;
 
+            FilterControl.SaveSearchHistory();
+
             if (!checkBeatmapValidForSelection(beatmap))
                 return;
 
@@ -890,7 +892,7 @@ namespace osu.Game.Screens.Select
         {
             onEzSongSelectEntering(e);
             base.OnEntering(e);
-            setBackgroundWeatherContext(isMainMenu: false);
+            setBackgroundAtmosphereContext(isMainMenu: false);
 
             this.FadeIn();
             onArrivingAtScreen();
@@ -899,7 +901,7 @@ namespace osu.Game.Screens.Select
         public override void OnResuming(ScreenTransitionEvent e)
         {
             base.OnResuming(e);
-            setBackgroundWeatherContext(isMainMenu: false);
+            setBackgroundAtmosphereContext(isMainMenu: false);
 
             // 编辑器试听位置不是选歌预览起点，from-start 模式下从编辑器返回应从头预览。
             if (previewFromStart.Value && e.Last is Editor)
@@ -1187,10 +1189,10 @@ namespace osu.Game.Screens.Select
 
             return useEzBackground.Value
                 ? new BackgroundScreenDefault()
-                : new BackgroundScreenBeatmap(Beatmap.Value, BackgroundWeatherUsage.SongSelect);
+                : new BackgroundScreenBeatmap(Beatmap.Value, BackgroundAtmosphereUsage.SongSelect);
         }
 
-        private void setBackgroundWeatherContext(bool isMainMenu)
+        private void setBackgroundAtmosphereContext(bool isMainMenu)
         {
             if (CurrentBackgroundScreen is BackgroundScreenDefault background)
                 background.SetMainMenuContext(isMainMenu);
@@ -1259,17 +1261,44 @@ namespace osu.Game.Screens.Select
 
         private ScheduledDelegate? filterDebounce;
 
+        private bool initialCarouselFilterBound;
+
+        private FilterCriteria? pendingInitialCriteria;
+
+        protected override void UpdateAfterChildren()
+        {
+            base.UpdateAfterChildren();
+
+            if (initialCarouselFilterBound || pendingInitialCriteria == null)
+                return;
+
+            // 高度还没排出来时用真实值，不能拿一个假的屏幕高度去居中。下一帧布局有效后再绑首屏。
+            if (carousel.DrawHeight <= 1)
+                return;
+
+            // Consume the main-menu enter defer. The initial filter itself is no longer scheduled.
+            onEzGetFilterScheduleDelay(true);
+
+            initialCarouselFilterBound = true;
+            FilterCriteria criteria = pendingInitialCriteria;
+            pendingInitialCriteria = null;
+            carousel.PresentInitialFilterSynchronously(criteria);
+        }
+
         private void criteriaChanged(FilterCriteria criteria)
         {
             filterDebounce?.Cancel();
 
-            // The first filter needs to be applied immediately as this triggers the initial carousel load.
-            bool isFirstFilter = filterDebounce == null;
+            if (!initialCarouselFilterBound)
+            {
+                pendingInitialCriteria = criteria;
+                return;
+            }
 
             // Criteria change may have included a ruleset change which made the current selection invalid.
             bool isSelectionValid = checkBeatmapValidForSelection(Beatmap.Value.BeatmapInfo);
 
-            filterDebounce = Scheduler.AddDelayed(() => carousel.Filter(criteria, !isSelectionValid), GetFilterScheduleDelay(isFirstFilter, isSelectionValid));
+            filterDebounce = Scheduler.AddDelayed(() => carousel.Filter(criteria, !isSelectionValid), GetFilterScheduleDelay(false, isSelectionValid));
         }
 
         /// <summary>

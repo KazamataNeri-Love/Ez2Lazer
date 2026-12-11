@@ -155,6 +155,17 @@ namespace osu.Game.EzOsuGame.Configuration
 
         [LocalisableDescription(typeof(EzEnumStrings), nameof(EzEnumStrings.LOGO_SUN_STRIPES_SCROLLING_UP))]
         ScrollingUp = 3,
+
+    }
+
+    /// <summary>
+    /// Display style for the global toolbar music player.
+    /// </summary>
+    public enum EzToolbarMusicPlayerStyle
+    {
+        A,
+        B,
+        C,
     }
 
     public enum EzLogoBackdropStyle

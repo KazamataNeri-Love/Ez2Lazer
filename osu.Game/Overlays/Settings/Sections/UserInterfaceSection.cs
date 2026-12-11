@@ -25,9 +25,12 @@ namespace osu.Game.Overlays.Settings.Sections
             Children = new Drawable[]
             {
                 new GeneralSettings(),
+                new EzUIFontSettings(),
                 new MainMenuSettings(),
                 new EzLogoSettings(),
-                new SongSelectSettings()
+                new EzAtmosphereSettings(),
+                new EzUISettings(),
+                new SongSelectSettings(),
             };
         }
     }
