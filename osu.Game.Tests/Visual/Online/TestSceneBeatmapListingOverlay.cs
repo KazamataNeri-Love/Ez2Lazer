@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps.Drawables.Cards;
@@ -442,8 +443,32 @@ namespace osu.Game.Tests.Visual.Online
         private void tapCard(Func<BeatmapCard> getCard)
         {
             AddStep("move pointer to card", () => InputManager.MoveMouseTo(getCard().ScreenSpaceDrawQuad.Centre));
+            AddAssert("diagnose card hit target", () =>
+            {
+                BeatmapCard card = getCard();
+                var position = card.ScreenSpaceDrawQuad.Centre;
+                var queue = InputManager.PositionalInputQueue;
+
+                if (!queue.Any(d => ReferenceEquals(d, card)))
+                {
+                    string ancestors = string.Join(" <- ", enumerateAncestors(card).Select(d => $"{d.GetType().Name}[{d.DrawWidth:0.##}x{d.DrawHeight:0.##}, present={d.IsPresent}, contains={d.ReceivePositionalInputAt(position)}]"));
+                    string targets = string.Join(", ", queue.Select(d => d.GetType().Name).Distinct());
+                    TestContext.WriteLine($"Card center={position}, card quad={card.ScreenSpaceDrawQuad}, card loaded={card.IsLoaded}, present={card.IsPresent}, draw={card.DrawWidth:0.##}x{card.DrawHeight:0.##}; overlay quad={overlay.ScreenSpaceDrawQuad}; scroll quad={scrollFlow.ScreenSpaceDrawQuad}; scroll current/target={scrollFlow.Current:0.##}/{scrollFlow.Target:0.##}; ancestors={ancestors}; queue=[{targets}]");
+                }
+
+                return true;
+            });
             AddUntilStep("card receives positional input", () => InputManager.PositionalInputQueue.Any(d => ReferenceEquals(d, getCard())));
             AddStep("tap card", () => InputManager.Click(MouseButton.Left));
+        }
+
+        private static IEnumerable<Drawable> enumerateAncestors(Drawable drawable)
+        {
+            while (drawable != null)
+            {
+                yield return drawable;
+                drawable = drawable.Parent;
+            }
         }
 
         private void tapBlankListingArea(Func<BeatmapCard> getReferenceCard)
