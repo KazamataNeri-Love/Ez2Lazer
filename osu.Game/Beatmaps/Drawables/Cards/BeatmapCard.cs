@@ -4,17 +4,19 @@
 using System;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
+using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Localisation;
 using osu.Game.Online;
 using osu.Game.Online.API.Requests.Responses;
 using osu.Game.Overlays;
-using osu.Game.Localisation;
 
 namespace osu.Game.Beatmaps.Drawables.Cards
 {
@@ -25,7 +27,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         public const float WIDTH = 345;
 
-        public IBindable<bool> Expanded { get; }
+        public IBindable<bool> Expanded => expanded;
+
+        private readonly BindableBool expanded;
 
         public readonly APIBeatmapSet BeatmapSet;
 
@@ -47,10 +51,16 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         [Resolved]
         private OsuGame? game { get; set; }
 
+        [Resolved]
+        private GameHost gameHost { get; set; } = null!;
+
+        [Resolved(canBeNull: true)]
+        private IMobileBeatmapCardPolicy? mobileCardPolicy { get; set; }
+
         protected BeatmapCard(APIBeatmapSet beatmapSet, bool allowExpansion = true)
             : base(HoverSampleSet.Button)
         {
-            Expanded = new BindableBool { Disabled = !allowExpansion };
+            expanded = new BindableBool { Disabled = !allowExpansion };
 
             BeatmapSet = beatmapSet;
             FavouriteState = new Bindable<BeatmapSetFavouriteState>(new BeatmapSetFavouriteState(beatmapSet.HasFavourited, beatmapSet.FavouriteCount));
@@ -98,6 +108,36 @@ namespace osu.Game.Beatmaps.Drawables.Cards
                 beatmapSetOverlay?.FetchAndShowBeatmapSet(BeatmapSet.OnlineID);
         }
 
+        protected override bool OnClick(ClickEvent e)
+        {
+            if (mobileCardPolicy?.UseTapToToggleExpansion != true || Expanded.Disabled)
+                return base.OnClick(e);
+
+            if (Expanded.Value)
+                CollapseExpanded();
+            else
+            {
+                expanded.Value = true;
+                mobileCardPolicy.NotifyExpanded(this);
+            }
+
+            return true;
+        }
+
+        public void CollapseExpanded()
+        {
+            if (!Expanded.Value)
+                return;
+
+            expanded.Value = false;
+            mobileCardPolicy?.NotifyCollapsed(this);
+        }
+
+        protected void EnableExpansion()
+        {
+            expanded.Disabled = false;
+        }
+
         protected override bool OnHover(HoverEvent e)
         {
             UpdateState();
@@ -116,6 +156,22 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
             IdleContent.FadeTo(showProgress ? 0 : 1, TRANSITION_DURATION, Easing.OutQuint);
             DownloadInProgressContent.FadeTo(showProgress ? 1 : 0, TRANSITION_DURATION, Easing.OutQuint);
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing && mobileCardPolicy != null)
+            {
+                var policy = mobileCardPolicy;
+                var card = this;
+
+                if (ThreadSafety.IsUpdateThread)
+                    policy.NotifyCollapsed(card);
+                else
+                    gameHost.UpdateThread.Scheduler.Add(() => policy.NotifyCollapsed(card));
+            }
+
+            base.Dispose(isDisposing);
         }
 
         /// <summary>
