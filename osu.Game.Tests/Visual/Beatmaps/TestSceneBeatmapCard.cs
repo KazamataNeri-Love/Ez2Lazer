@@ -372,6 +372,34 @@ namespace osu.Game.Tests.Visual.Beatmaps
             AddUntilStep("card re-expands", () => card.Expanded.Value);
             AddStep("remove expanded card", () => card.Expire());
             AddUntilStep("disposed card is released by policy", () => policy.ExpandedCard == null);
+            AddAssert("dispose notification runs on the update thread", () => policy.LastNotifyCollapsedOnUpdateThread);
+        }
+
+        [TestCase(BeatmapCardSize.Normal)]
+        [TestCase(BeatmapCardSize.Extra)]
+        public void TestMobilePolicyPreservesActionForNonExpandableCard(BeatmapCardSize size)
+        {
+            var policy = new TestMobileBeatmapCardPolicy();
+            BeatmapCard card = null;
+            bool actionInvoked = false;
+
+            AddStep("create non-expandable mobile card", () =>
+            {
+                card = BeatmapCard.Create(testCases[0], size, allowExpansion: false);
+                card.Action = () => actionInvoked = true;
+                Child = createContent(OverlayColourScheme.Blue, new[] { card }, policy);
+            });
+
+            AddUntilStep("wait for card load", () => card.IsLoaded);
+            AddAssert("card expansion remains disabled", () => card.Expanded.Disabled);
+            AddStep("tap card body", () =>
+            {
+                InputManager.MoveMouseTo(card.ScreenSpaceDrawQuad.Centre);
+                InputManager.Click(MouseButton.Left);
+            });
+            AddAssert("default action is preserved", () => actionInvoked);
+            AddAssert("non-expandable card remains collapsed", () => !card.Expanded.Value);
+            AddAssert("policy is not notified", () => policy.ExpandedCard == null);
         }
 
         [Test]
@@ -440,6 +468,8 @@ namespace osu.Game.Tests.Visual.Beatmaps
 
             public BeatmapCard ExpandedCard { get; private set; }
 
+            public bool LastNotifyCollapsedOnUpdateThread { get; private set; }
+
             public void NotifyExpanded(BeatmapCard card)
             {
                 if (ExpandedCard != null && !ReferenceEquals(ExpandedCard, card))
@@ -451,7 +481,10 @@ namespace osu.Game.Tests.Visual.Beatmaps
             public void NotifyCollapsed(BeatmapCard card)
             {
                 if (ReferenceEquals(ExpandedCard, card))
+                {
+                    LastNotifyCollapsedOnUpdateThread = osu.Framework.Development.ThreadSafety.IsUpdateThread;
                     ExpandedCard = null;
+                }
             }
 
             public void CollapseCurrent() => ExpandedCard?.CollapseExpanded();

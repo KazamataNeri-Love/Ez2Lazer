@@ -24,7 +24,8 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         void NotifyExpanded(BeatmapCard card);
 
         /// <summary>
-        /// Notifies that a card is no longer expanded or is being removed.
+        /// Notifies on the update thread that a card is no longer expanded or is being removed.
+        /// Implementations should only clear the tracked card when <paramref name="card"/> is the current expanded card.
         /// </summary>
         void NotifyCollapsed(BeatmapCard card);
 

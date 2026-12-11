@@ -4,11 +4,13 @@
 using System;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
+using osu.Framework.Development;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Localisation;
@@ -48,6 +50,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         [Resolved]
         private OsuGame? game { get; set; }
+
+        [Resolved]
+        private GameHost gameHost { get; set; } = null!;
 
         [Resolved(canBeNull: true)]
         private IMobileBeatmapCardPolicy? mobileCardPolicy { get; set; }
@@ -105,7 +110,7 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         protected override bool OnClick(ClickEvent e)
         {
-            if (mobileCardPolicy?.UseTapToToggleExpansion != true)
+            if (mobileCardPolicy?.UseTapToToggleExpansion != true || Expanded.Disabled)
                 return base.OnClick(e);
 
             if (Expanded.Value)
@@ -155,8 +160,16 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         protected override void Dispose(bool isDisposing)
         {
-            if (isDisposing)
-                mobileCardPolicy?.NotifyCollapsed(this);
+            if (isDisposing && mobileCardPolicy != null)
+            {
+                var policy = mobileCardPolicy;
+                var card = this;
+
+                if (ThreadSafety.IsUpdateThread)
+                    policy.NotifyCollapsed(card);
+                else
+                    gameHost.UpdateThread.Scheduler.Add(() => policy.NotifyCollapsed(card));
+            }
 
             base.Dispose(isDisposing);
         }
