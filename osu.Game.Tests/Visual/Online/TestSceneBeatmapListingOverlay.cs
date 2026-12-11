@@ -385,18 +385,14 @@ namespace osu.Game.Tests.Visual.Online
             AddUntilStep("wait for two cards", () => this.ChildrenOfType<BeatmapCard>().Count() == 2);
             AddStep("capture cards", () => cards = this.ChildrenOfType<BeatmapCard>().ToArray());
 
-            AddStep("tap first card", () => tapCard(cards[0]));
+            tapCard(() => cards[0]);
             AddUntilStep("first card expands", () => cards[0].Expanded.Value);
-            AddStep("tap second card", () => tapCard(cards[1]));
+            tapCard(() => cards[1]);
             AddUntilStep("second card expands", () => cards[1].Expanded.Value);
             AddAssert("previous card collapses", () => !cards[0].Expanded.Value);
             AddAssert("policy tracks current card", () => ReferenceEquals(policy.ExpandedCard, cards[1]));
 
-            AddStep("click listing blank beside second card", () =>
-            {
-                InputManager.MoveMouseTo(cards[1].ScreenSpaceDrawQuad.TopLeft + new osuTK.Vector2(-5, 15));
-                InputManager.Click(MouseButton.Left);
-            });
+            tapBlankListingArea(() => cards[1]);
             AddUntilStep("blank click collapses current card", () => !cards[1].Expanded.Value);
             AddAssert("policy releases collapsed card", () => policy.ExpandedCard == null);
         }
@@ -410,8 +406,16 @@ namespace osu.Game.Tests.Visual.Online
             AddStep("setup overlay with mobile policy", () => setupMobileOverlay(policy = new TestMobileBeatmapCardPolicy()));
             AddStep("show many beatmaps", () => fetchFor(getManyBeatmaps(20)));
             AddUntilStep("wait for cards", () => this.ChildrenOfType<BeatmapCard>().Count() == 20);
-            AddStep("capture first card", () => card = this.ChildrenOfType<BeatmapCard>().First());
-            AddStep("tap first card", () => tapCard(card));
+            AddUntilStep("capture visible card", () =>
+            {
+                card = this.ChildrenOfType<BeatmapCard>().FirstOrDefault(c => c.IsLoaded
+                                                                              && c.IsPresent
+                                                                              && c.DrawWidth > 0
+                                                                              && c.DrawHeight > 0
+                                                                              && scrollFlow.ScreenSpaceDrawQuad.Contains(c.ScreenSpaceDrawQuad.Centre));
+                return card != null;
+            });
+            tapCard(() => card);
             AddUntilStep("card expands", () => card.Expanded.Value);
 
             AddStep("scroll listing", () =>
@@ -435,10 +439,23 @@ namespace osu.Game.Tests.Visual.Online
             };
         }
 
-        private void tapCard(BeatmapCard card)
+        private void tapCard(Func<BeatmapCard> getCard)
         {
-            InputManager.MoveMouseTo(card.ScreenSpaceDrawQuad.Centre);
-            InputManager.Click(MouseButton.Left);
+            AddStep("move pointer to card", () => InputManager.MoveMouseTo(getCard().ScreenSpaceDrawQuad.Centre));
+            AddUntilStep("card receives positional input", () => InputManager.PositionalInputQueue.Any(d => ReferenceEquals(d, getCard())));
+            AddStep("tap card", () => InputManager.Click(MouseButton.Left));
+        }
+
+        private void tapBlankListingArea(Func<BeatmapCard> getReferenceCard)
+        {
+            AddStep("move pointer to blank listing area", () =>
+            {
+                var viewport = scrollFlow.ScreenSpaceDrawQuad;
+                InputManager.MoveMouseTo(new osuTK.Vector2(viewport.TopLeft.X + 20, getReferenceCard().ScreenSpaceDrawQuad.Centre.Y));
+            });
+            AddUntilStep("blank area receives listing input", () => InputManager.PositionalInputQueue.Any(d => ReferenceEquals(d, overlay))
+                                                                   && !InputManager.PositionalInputQueue.Any(d => d is BeatmapCard));
+            AddStep("tap blank listing area", () => InputManager.Click(MouseButton.Left));
         }
 
         private class TestMobileBeatmapCardPolicy : IMobileBeatmapCardPolicy
