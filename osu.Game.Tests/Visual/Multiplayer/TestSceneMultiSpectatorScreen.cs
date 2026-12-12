@@ -519,21 +519,20 @@ namespace osu.Game.Tests.Visual.Multiplayer
         [Test]
         public void TestPassedUserDrainFrames()
         {
-            int hitObjectCount = 0;
+            AddStep("import a short beatmap fixture", () =>
+            {
+                importedSet = BeatmapImportHelper.LoadQuickOszIntoOsu(game).GetResultSafely();
+                importedBeatmap = importedSet.Beatmaps.First(b => b.Ruleset.OnlineID == 0);
+                importedBeatmapId = importedBeatmap.OnlineID;
+            });
 
             start(PLAYER_1_ID);
 
-            // trim the beatmap to let results screen show quickly
-            loadSpectateScreen(applyToBeatmap: b =>
-            {
-                List<HitObject> hitObjects = ((Beatmap)b.Beatmap).HitObjects;
-
-                hitObjects.RemoveAll(h => h.StartTime > 3000 || h is IHasDuration);
-                hitObjectCount = hitObjects.Count;
-            });
+            loadSpectateScreen();
+            AddAssert("short fixture has a bounded judgement count", () => getPlayer(PLAYER_1_ID).GameplayState.ScoreProcessor.MaximumJudgements is > 0 and < 500);
 
             sendFrames(PLAYER_1_ID, 20);
-            AddStep("send last frames", () => SpectatorClient.SendFramesFromUser(PLAYER_1_ID, 20, initialResultCount: hitObjectCount));
+            AddStep("send last frames", () => SpectatorClient.SendFramesFromUser(PLAYER_1_ID, 100));
             waitUntilRunning(PLAYER_1_ID);
 
             // simulate that a user state changes to Passed while spectator hasn't reached the last hitobject yet

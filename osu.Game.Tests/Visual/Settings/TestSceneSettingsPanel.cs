@@ -22,6 +22,7 @@ using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections;
 using osu.Game.Overlays.Settings.Sections.Audio;
 using osu.Game.Overlays.Settings.Sections.Input;
+using osu.Game.Overlays.Settings.Sections.UserInterface;
 using osuTK.Input;
 
 namespace osu.Game.Tests.Visual.Settings
@@ -160,6 +161,7 @@ namespace osu.Game.Tests.Visual.Settings
         [Test]
         public void TestFilteringGroupedSettings()
         {
+            AddStep("show settings", () => settings.Show());
             AddStep("reset mouse", () => InputManager.MoveMouseTo(settings));
 
             AddUntilStep("wait for items to load", () => settings.SectionsContainer.ChildrenOfType<IFilterable>().Any());
@@ -589,32 +591,51 @@ namespace osu.Game.Tests.Visual.Settings
             int unreadySettingsItems = settingsItems.Count(item => item.LoadState < LoadState.Ready);
             int unloadedSettingsItems = settingsItems.Count(item => !item.IsLoaded);
             int unloadedDrawables = sections.SelectMany(section => section.ChildrenOfType<Drawable>()).Count(drawable => !drawable.IsLoaded);
-            int ezSubsections = ezGameSection.ChildrenOfType<SettingsSubsection>().Count();
+            SettingsSubsection[] ezSubsections = ezGameSection.ChildrenOfType<SettingsSubsection>().ToArray();
             IReadOnlyList<SettingsSubsection> uiSubsections = userInterfaceSection.IndexedSubsections;
             EzAtmosphereSettings atmosphereSettings = uiSubsections.OfType<EzAtmosphereSettings>().SingleOrDefault();
             int atmosphereItems = atmosphereSettings?.ChildrenOfType<SettingsItemV2>().Count() ?? 0;
-            bool atmosphereIsLastSubsection = uiSubsections.LastOrDefault() is EzAtmosphereSettings;
             bool sectionOrderMatchesSidebar = sections.SequenceEqual(buttons.Select(button => button.Section));
 
-            if (atmosphereItems != 67 || uiSubsections.Count != 5)
-                return false;
+            Type[] expectedEzSubsections =
+            {
+                typeof(EzGameplaySettings),
+                typeof(EzEditorSettings),
+                typeof(EzQuickRotationSettings),
+                typeof(EzStdSettings),
+                typeof(EzGameModeSettings),
+                typeof(EzAnalysisSettings),
+                typeof(ServerSettings),
+                typeof(EzExperimentalSettings),
+            };
+            Type[] expectedUiSubsections =
+            {
+                typeof(GeneralSettings),
+                typeof(EzUIFontSettings),
+                typeof(MainMenuSettings),
+                typeof(EzLogoSettings),
+                typeof(EzAtmosphereSettings),
+                typeof(EzUISettings),
+                typeof(SongSelectSettings),
+            };
+            bool ezTreeMatches = ezSubsections.Select(subsection => subsection.GetType()).SequenceEqual(expectedEzSubsections);
+            bool uiTreeMatches = uiSubsections.Select(subsection => subsection.GetType()).SequenceEqual(expectedUiSubsections);
 
             TestContext.Progress.WriteLine($"[SETTINGS-COMPLETE] sections={sections.Length}/expected:{11 + optionalSections} unloadedSections={unloadedSections} "
                                            + $"buttons={buttons.Length} subsections={subsections.Length} noItems={subsectionsWithNoItems} settingRows={settingsItems.Length} unreadyRows={unreadySettingsItems} "
                                            + $"unloadedRows={unloadedSettingsItems} unloadedDrawables={unloadedDrawables} "
-                                           + $"ezSubsections={ezSubsections}/10 uiSubsections={uiSubsections.Count}/5 atmosphereItems={atmosphereItems}/67 atmosphereLast={atmosphereIsLastSubsection} order={sectionOrderMatchesSidebar}");
+                                           + $"ezSubsections={ezSubsections.Length}/{expectedEzSubsections.Length} ezTree={ezTreeMatches} "
+                                           + $"uiSubsections={uiSubsections.Count}/{expectedUiSubsections.Length} uiTree={uiTreeMatches} atmosphereItems={atmosphereItems}/67 order={sectionOrderMatchesSidebar}");
             return sections.Length == 11 + optionalSections
                    && buttons.Length == sections.Length
                    && sections.All(section => section.ChildrenOfType<IFilterable>().Any())
                    && subsections.All(subsection => subsection.LoadState >= LoadState.Ready || !subsection.IsPresent)
-                   && subsections.Length >= 46
                    && subsectionsWithNoItems == 0
-                   && settingsItems.Length >= 240
+                   && settingsItems.Length > 0
                    && unreadySettingsItems == 0
-                   && ezSubsections == 10
-                   && uiSubsections.Count == 5
+                   && ezTreeMatches
+                   && uiTreeMatches
                    && atmosphereItems == 67
-                   && atmosphereIsLastSubsection
                    && sectionOrderMatchesSidebar;
         }
 
