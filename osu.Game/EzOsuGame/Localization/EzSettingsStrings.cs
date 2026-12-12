@@ -47,6 +47,12 @@ namespace osu.Game.EzOsuGame.Localization
             "对游玩区域进行 2 倍超采样，包括轨道背景、边框和判定效果，不影响 HUD 与菜单。开启后会增加显卡负载。",
             "Supersamples the playfield at 2x, including lane backgrounds, borders, and judgement effects. HUD and menus are unchanged. Increases GPU load.");
 
+        public static readonly EzLocalizationManager.EzLocalisableString RESULTS_SCREEN_SOURCE_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
+            "开启，使用上游的新版界面；"
+            + "\n关闭，使用 Ez2Lazer 的界面，支持自定义布局。",
+            "Enable, use the upstream new results screen; "
+            + "\nDisable, use Ez2Lazer's results screen, which supports custom layouts.");
+
         #endregion
 
         public static readonly EzLocalizationManager.EzLocalisableString EZ_GAME_SECTION_HEADER = new EzLocalizationManager.EzLocalisableString("Ez 游玩", "Ez Gameplay");
@@ -903,6 +909,10 @@ namespace osu.Game.EzOsuGame.Localization
             + "\nWhen enabled, 14K beatmaps display as 13K (last column hidden) if the last column is empty."
             + "\nEnables arcade display types such as 10K2S1P."
             + "\nEz2Cicle skin will switch to using built-in arcade-style color templates.");
+
+        public static readonly LocalisableString SCRATCH_AXIS_SETTINGS_HEADER = new EzLocalizationManager.EzLocalisableString(
+            "转盘",
+            "Turntable");
 
         public static readonly LocalisableString SCRATCH_AXIS_ENABLED = new EzLocalizationManager.EzLocalisableString(
             "启用转盘轴（L/R Scratch）",

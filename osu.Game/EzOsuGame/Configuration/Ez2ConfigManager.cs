@@ -122,14 +122,12 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.SongSelectSearchHistory, string.Empty);
             SetDefault(Ez2Setting.SongSelectPinnedSearches, string.Empty);
             SetDefault(Ez2Setting.BeatmapDetailScoreModFilter, LeaderboardModFilter.None);
-            SetDefault(Ez2Setting.HideMainMenuOnlineBanner, false);
+            SetDefault(Ez2Setting.HideMainMenuOnlineBanner, true);
             SetDefault(Ez2Setting.IntroCustomMusicEnabled, false);
             SetDefault(Ez2Setting.IntroCustomMusicPath, string.Empty);
-            SetDefault(Ez2Setting.BackgroundWeatherIntensity, 1.0, 0.0, 1.0, 0.05);
-            SetDefault(Ez2Setting.MainMenuWeatherEnabled, true);
             SetDefault(Ez2Setting.MenuLogoPath, @"Menu/logo");
-            SetDefault(Ez2Setting.MenuLogoText, "(´・ω・｀),120");
-            SetDefault(Ez2Setting.MenuLogoVisualisationStyle, EzLogoVisualisationStyle.RadialBars);
+            SetDefault(Ez2Setting.MenuLogoText, "´・ω・｀,120");
+            SetDefault(Ez2Setting.MenuLogoVisualisationStyle, EzLogoVisualisationStyle.CircularPolyline);
             SetDefault(Ez2Setting.ToolbarMusicPlayerStyle, EzToolbarMusicPlayerStyle.C);
             SetDefault(Ez2Setting.ToolbarDockedButtons, "news,rankings");
             SetDefault(Ez2Setting.MenuLogoBackdropStyle, EzLogoBackdropStyle.Acrylic);
@@ -149,7 +147,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.MenuLogoGlowColour, Colour4.FromHex("FF2E88"));
             SetDefault(Ez2Setting.MenuLogoGlowRadius, 120.0, 20.0, 280.0, 5.0);
             SetDefault(Ez2Setting.SongSelectUseEzBackground, false);
-            SetDefault(Ez2Setting.NotificationBehaviour, EzNotificationBehaviour.Normal);
+            SetDefault(Ez2Setting.NotificationBehaviour, EzNotificationBehaviour.InGameFocus);
             SetDefault(Ez2Setting.ScreenshotAction, EzScreenshotAction.SaveAndCopy);
             SetDefault(Ez2Setting.HitObjectLifetimeUsesOwnTime, !DebugUtils.IsNUnitRunning);
             SetDefault(Ez2Setting.ManiaSkipEmptyEdgeColumns, false);
@@ -209,7 +207,7 @@ namespace osu.Game.EzOsuGame.Configuration
 
             SetDefault(Ez2Setting.KeySoundPreviewMode, KeySoundPreviewMode.Off);
             SetDefault(Ez2Setting.PreviewFromStart, false);
-            SetDefault(Ez2Setting.BeatmapPreviewMode, EzBeatmapPreviewMode.Static);
+            SetDefault(Ez2Setting.BeatmapPreviewMode, EzBeatmapPreviewMode.Dynamic);
             SetDefault(Ez2Setting.BeatmapPreviewModeMania, EzBeatmapPreviewMode.StaticFullMap);
             SetDefault(Ez2Setting.BeatmapPreviewDensity, 1.0, 0.1, 5.0, 0.05);
             // 宽或高 <= 0 表示对应轴未手动调整，打开时使用默认宽度 / 最大高度。
@@ -228,7 +226,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.ColumnTypeListSelect, 4);
 
             // Ez 技能：默认与 EzDanAlgorithm.LN_CHART_MIN_HOLD_OBJECTS 一致。
-            SetDefault(Ez2Setting.SkillLnChartMinHoldObjects, 150, 0, 1000);
+            SetDefault(Ez2Setting.SkillLnChartMinHoldObjects, 200, 0, 1000);
             SetDefault(Ez2Setting.SkillDanFanatic, false);
 
             // SunnySR 计算的两个系数。默认值就是落库所用的值；改动属于用户对算法的永久修订，不触发版本换代。
@@ -1232,14 +1230,6 @@ namespace osu.Game.EzOsuGame.Configuration
         /// </summary>
         IntroCustomMusicPath,
 
-        /// <summary>选歌与主界面背景的视觉天气效果。</summary>
-        BackgroundWeatherEffect,
-
-        /// <summary>选歌与主界面背景天气效果强度。</summary>
-        BackgroundWeatherIntensity,
-
-        /// <summary>是否在主界面背景应用天气效果。</summary>
-        MainMenuWeatherEnabled,
         /// <summary>
         /// 主菜单 logo 贴图路径，默认 Menu/logo，可切换到 Menu/logo2 等同级资源。
         /// </summary>
