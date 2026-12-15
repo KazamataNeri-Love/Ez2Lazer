@@ -40,6 +40,9 @@ namespace osu.Game.Tests.EzOsuGame.LocalProfile
 
             SqliteConnection.ClearAllPools();
             using var store = new EzLocalProfileStore(storage);
+            store.SetMostPlayedOffset(EzLocalProfileOnlinePullKind.MostPlayed, 3, 5);
+            Assert.That(store.GetMostPlayedOffset(3), Is.EqualTo(5));
+
             using var migrated = new SqliteConnection($"Data Source={path};Mode=ReadWrite");
             migrated.Open();
 

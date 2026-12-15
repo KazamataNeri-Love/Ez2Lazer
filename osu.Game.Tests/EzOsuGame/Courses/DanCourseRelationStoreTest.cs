@@ -288,6 +288,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             store.SaveRun(run, resolve);
             var saved = store.LoadTracks(runId).OrderBy(t => t.Order).ToArray();
 
+            Assert.That(saved.Select(t => t.ScoreId), Is.EqualTo(new Guid?[] { null, hashMismatchId, modeMismatchId, beatmapMismatchId }));
             Assert.That(saved.Select(t => t.Status), Is.All.EqualTo(DanCourseTrackStatus.Invalid));
             Assert.That(saved.Select(t => t.InvalidReason), Is.EqualTo(new[]
             {

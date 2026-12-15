@@ -3,9 +3,12 @@
 
 using System;
 using NUnit.Framework;
+using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.Scoring;
+using Realms;
+using Realms.Schema;
 
 namespace osu.Game.Tests.Database
 {
@@ -20,10 +23,14 @@ namespace osu.Game.Tests.Database
                 realm.Run(r =>
                 {
                     Assert.That(r.Config.SchemaVersion, Is.EqualTo(RealmAccess.EzFileSchemaVersion));
-                    var defaultScore = new ScoreInfo();
-                    var danScore = new ScoreInfo { DanMode = true };
+                    var ruleset = CreateRuleset();
+                    var beatmap = new BeatmapInfo(ruleset) { Hash = "dan-mode-default-fixture" };
+                    var defaultScore = new ScoreInfo(beatmap, ruleset);
+                    var danScore = new ScoreInfo(beatmap, ruleset) { DanMode = true };
                     r.Write(() =>
                     {
+                        r.Add(ruleset);
+                        r.Add(beatmap);
                         r.Add(defaultScore);
                         r.Add(danScore);
                     });
@@ -38,28 +45,26 @@ namespace osu.Game.Tests.Database
         {
             RunTestWithRealm((_, storage) =>
             {
-                // Pin a synthetic fixture to the previous file version; no user Realm is opened.
                 const string filename = "synthetic-v13-score-fixture";
                 ulong v13SchemaVersion = (ulong)(RealmAccess.UpstreamSchemaVersion * 1000 + 13);
                 Guid scoreId = Guid.Empty;
+                string path = storage.GetFullPath($"{filename}.realm", true);
 
-                using (var previous = new RealmAccess(
-                           storage,
-                           filename,
-                           useDevelopmentVersionedFilenames: false,
-                           performSchemaMigration: false,
-                           pinnedDiskSchemaVersion: v13SchemaVersion))
+                var previousConfiguration = new RealmConfiguration(path)
                 {
-                    previous.Run(r =>
+                    SchemaVersion = v13SchemaVersion,
+                    Schema = schemaWithoutDanMode(),
+                };
+
+                using (var previous = Realm.GetInstance(previousConfiguration))
+                {
+                    var score = new ScoreInfo
                     {
-                        var score = new ScoreInfo
-                        {
-                            Hash = "v13-score-hash",
-                            TotalScore = 123456,
-                        };
-                        scoreId = score.ID;
-                        r.Write(() => r.Add(score));
-                    });
+                        Hash = "v13-score-hash",
+                        TotalScore = 123456,
+                    };
+                    scoreId = score.ID;
+                    previous.Write(() => previous.Add(score));
                 }
 
                 using var migrated = new RealmAccess(storage, filename, useDevelopmentVersionedFilenames: false);
@@ -73,6 +78,17 @@ namespace osu.Game.Tests.Database
                     Assert.That(score.TotalScore, Is.EqualTo(123456));
                 });
             });
+        }
+
+        private static RealmSchema schemaWithoutDanMode()
+        {
+            var schema = RealmSchema.Default.GetBuilder();
+            var score = schema["Score"].GetBuilder();
+
+            Assert.That(score.Remove(nameof(ScoreInfo.DanMode)), Is.True);
+            Assert.That(schema.Remove("Score"), Is.True);
+            schema.Add(score.Build());
+            return schema.Build();
         }
 
         /// <summary>

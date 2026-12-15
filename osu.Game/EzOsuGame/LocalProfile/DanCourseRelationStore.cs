@@ -712,7 +712,11 @@ namespace osu.Game.EzOsuGame.LocalProfile
             updateTracks.Transaction = transaction;
             updateTracks.CommandText = """
                                        UPDATE dan_run_tracks
-                                       SET evaluation_status = $invalid, invalid_reason = $reason
+                                       SET evaluation_status = $invalid,
+                                           invalid_reason = CASE
+                                               WHEN invalid_reason = '' THEN $reason
+                                               ELSE invalid_reason
+                                           END
                                        WHERE run_id = $run_id;
                                        """;
             updateTracks.Parameters.AddWithValue("$invalid", (int)DanCourseTrackStatus.Invalid);
