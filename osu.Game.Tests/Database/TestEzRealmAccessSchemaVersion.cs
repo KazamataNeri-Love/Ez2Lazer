@@ -50,10 +50,14 @@ namespace osu.Game.Tests.Database
                 Guid scoreId = Guid.Empty;
                 string path = storage.GetFullPath($"{filename}.realm", true);
 
+                var schema = new RealmSchema.Builder();
+                schema.Add(typeof(ScoreInfo));
+                var previousSchema = removeDanMode(schema);
+
                 var previousConfiguration = new RealmConfiguration(path)
                 {
                     SchemaVersion = v13SchemaVersion,
-                    Schema = schemaWithoutDanMode(),
+                    Schema = previousSchema,
                 };
 
                 using (var previous = Realm.GetInstance(previousConfiguration))
@@ -80,9 +84,8 @@ namespace osu.Game.Tests.Database
             });
         }
 
-        private static RealmSchema schemaWithoutDanMode()
+        private static RealmSchema removeDanMode(RealmSchema.Builder schema)
         {
-            var schema = RealmSchema.Default.GetBuilder();
             var score = schema["Score"].GetBuilder();
 
             Assert.That(score.Remove(nameof(ScoreInfo.DanMode)), Is.True);
