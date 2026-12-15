@@ -12,6 +12,7 @@ using osu.Game.Database;
 using osu.Game.EzOsuGame.Courses.Models;
 using osu.Game.EzOsuGame.Courses.Storage;
 using osu.Game.EzOsuGame.LocalProfile;
+using osu.Game.Rulesets;
 using osu.Game.Scoring;
 using osu.Game.Tests.Database;
 
