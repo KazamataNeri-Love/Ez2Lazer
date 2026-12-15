@@ -26,7 +26,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Save_valid_score_relationship_is_idempotent_and_indexable()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Save_valid_score_relationship_is_idempotent_and_indexable)}");
+            using var storage = createStorage(nameof(Save_valid_score_relationship_is_idempotent_and_indexable));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             var run = createRun(new[] { createTrack(scoreId, "score-hash", "map-md5") });
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
@@ -121,7 +121,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void In_progress_run_appends_tracks_idempotently_then_transitions_once()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(In_progress_run_appends_tracks_idempotently_then_transitions_once)}");
+            using var storage = createStorage(nameof(In_progress_run_appends_tracks_idempotently_then_transitions_once));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid secondScoreId = Guid.NewGuid();
             DanCourseScoreIdentity? resolve(Guid id) => id switch
@@ -164,7 +164,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Failed_terminal_transition_keeps_previously_passed_relationships()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Failed_terminal_transition_keeps_previously_passed_relationships)}");
+            using var storage = createStorage(nameof(Failed_terminal_transition_keeps_previously_passed_relationships));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
             var passedTrack = createTrack(scoreId, "score-hash", "map-md5");
@@ -194,7 +194,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Conflicting_payload_for_existing_track_order_invalidates_run()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Conflicting_payload_for_existing_track_order_invalidates_run)}");
+            using var storage = createStorage(nameof(Conflicting_payload_for_existing_track_order_invalidates_run));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
             var firstPass = createRun(new[] { createTrack(scoreId, "score-hash", "map-md5") },
@@ -227,7 +227,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Reusing_run_id_with_different_definition_identity_invalidates_run()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Reusing_run_id_with_different_definition_identity_invalidates_run)}");
+            using var storage = createStorage(nameof(Reusing_run_id_with_different_definition_identity_invalidates_run));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid definitionId = Guid.NewGuid();
             Guid otherDefinitionId = Guid.NewGuid();
@@ -247,7 +247,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Reusing_run_id_with_different_start_time_invalidates_run()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Reusing_run_id_with_different_start_time_invalidates_run)}");
+            using var storage = createStorage(nameof(Reusing_run_id_with_different_start_time_invalidates_run));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
 
@@ -264,7 +264,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Missing_or_mismatched_scores_are_invalid_and_never_indexed()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Missing_or_mismatched_scores_are_invalid_and_never_indexed)}");
+            using var storage = createStorage(nameof(Missing_or_mismatched_scores_are_invalid_and_never_indexed));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid hashMismatchId = Guid.NewGuid();
             Guid modeMismatchId = Guid.NewGuid();
@@ -285,17 +285,16 @@ namespace osu.Game.Tests.EzOsuGame.Courses
                 _ => null,
             };
 
-            store.SaveRun(run, resolve);
+            Assert.That(store.SaveRun(run, resolve), Is.True);
             var saved = store.LoadTracks(runId).OrderBy(t => t.Order).ToArray();
 
-            Assert.That(saved.Select(t => t.ScoreId), Is.EqualTo(new Guid?[] { null, hashMismatchId, modeMismatchId, beatmapMismatchId }));
-            Assert.That(saved.Select(t => t.Status), Is.All.EqualTo(DanCourseTrackStatus.Invalid));
-            Assert.That(saved.Select(t => t.InvalidReason), Is.EqualTo(new[]
+            var relationsByOrder = saved.Select(t => (t.Order, t.ScoreId, t.Status, t.InvalidReason)).ToArray();
+            Assert.That(relationsByOrder, Is.EqualTo(new (int Order, Guid? ScoreId, DanCourseTrackStatus Status, string InvalidReason)[]
             {
-                "missing_score_id",
-                "score_hash_mismatch",
-                "dan_mode_false",
-                "beatmap_identity_mismatch",
+                (1, null, DanCourseTrackStatus.Invalid, "missing_score_id"),
+                (2, hashMismatchId, DanCourseTrackStatus.Invalid, "score_hash_mismatch"),
+                (3, modeMismatchId, DanCourseTrackStatus.Invalid, "dan_mode_false"),
+                (4, beatmapMismatchId, DanCourseTrackStatus.Invalid, "beatmap_identity_mismatch"),
             }));
 
             var index = new CourseScoreIndex(store);
@@ -306,7 +305,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Reusing_RunId_for_different_content_invalidates_original_record()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Reusing_RunId_for_different_content_invalidates_original_record)}");
+            using var storage = createStorage(nameof(Reusing_RunId_for_different_content_invalidates_original_record));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
 
@@ -325,7 +324,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Duplicate_score_identity_is_ambiguous_and_cannot_grant_progress()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{nameof(Duplicate_score_identity_is_ambiguous_and_cannot_grant_progress)}");
+            using var storage = createStorage(nameof(Duplicate_score_identity_is_ambiguous_and_cannot_grant_progress));
             var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             DanCourseScoreIdentity? resolve(Guid id) => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null;
             var run = createRun(new[]
@@ -362,6 +361,9 @@ namespace osu.Game.Tests.EzOsuGame.Courses
                 CompletedAtMs = completedAtMs,
                 Tracks = tracks.ToArray(),
             };
+
+        private static TemporaryNativeStorage createStorage(string testName)
+            => new TemporaryNativeStorage($"{nameof(DanCourseRelationStoreTest)}-{testName}-{Guid.NewGuid():N}");
 
         private static DanCourseTrackRelation createTrack(Guid? id, string scoreHash, string beatmapMd5, int order = 1)
             => new DanCourseTrackRelation

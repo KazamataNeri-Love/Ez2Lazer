@@ -2,10 +2,14 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
+using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Models;
+using osu.Game.Rulesets;
 using osu.Game.Scoring;
 using Realms;
 using Realms.Schema;
@@ -51,7 +55,8 @@ namespace osu.Game.Tests.Database
                 string path = storage.GetFullPath($"{filename}.realm", true);
 
                 var schema = new RealmSchema.Builder();
-                schema.Add(typeof(ScoreInfo));
+                foreach (Type type in scoreSchemaTypes())
+                    schema.Add(type);
                 var previousSchema = removeDanMode(schema);
 
                 var previousConfiguration = new RealmConfiguration(path)
@@ -62,13 +67,24 @@ namespace osu.Game.Tests.Database
 
                 using (var previous = Realm.GetInstance(previousConfiguration))
                 {
-                    var score = new ScoreInfo
+                    previous.Write(() =>
                     {
-                        Hash = "v13-score-hash",
-                        TotalScore = 123456,
-                    };
-                    scoreId = score.ID;
-                    previous.Write(() => previous.Add(score));
+                        var ruleset = new RulesetInfo("osu", "osu!", string.Empty, 0);
+                        var beatmap = new BeatmapInfo(ruleset)
+                        {
+                            Hash = "v13-beatmap-hash",
+                            MD5Hash = "v13-beatmap-md5",
+                        };
+                        var score = new ScoreInfo(beatmap, ruleset)
+                        {
+                            Hash = "v13-score-hash",
+                            TotalScore = 123456,
+                        };
+                        scoreId = score.ID;
+                        previous.Add(ruleset);
+                        previous.Add(beatmap);
+                        previous.Add(score);
+                    });
                 }
 
                 using var migrated = new RealmAccess(storage, filename, useDevelopmentVersionedFilenames: false);
@@ -82,6 +98,21 @@ namespace osu.Game.Tests.Database
                     Assert.That(score.TotalScore, Is.EqualTo(123456));
                 });
             });
+        }
+
+        private static IEnumerable<Type> scoreSchemaTypes()
+        {
+            yield return typeof(ScoreInfo);
+            yield return typeof(BeatmapInfo);
+            yield return typeof(BeatmapSetInfo);
+            yield return typeof(BeatmapDifficulty);
+            yield return typeof(BeatmapMetadata);
+            yield return typeof(BeatmapUserSettings);
+            yield return typeof(EzRatingData);
+            yield return typeof(RulesetInfo);
+            yield return typeof(RealmNamedFileUsage);
+            yield return typeof(RealmFile);
+            yield return typeof(RealmUser);
         }
 
         private static RealmSchema removeDanMode(RealmSchema.Builder schema)

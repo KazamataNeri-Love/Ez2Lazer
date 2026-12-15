@@ -16,7 +16,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Reload_only_indexes_currently_verified_dan_score_relations()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(Reload_only_indexes_currently_verified_dan_score_relations)}");
+            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(Reload_only_indexes_currently_verified_dan_score_relations)}-{Guid.NewGuid():N}");
             var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid runId = Guid.NewGuid();
             Guid validScore = Guid.NewGuid();
@@ -70,7 +70,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void Reload_and_remove_support_concurrent_reads_and_single_event_per_change()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(Reload_and_remove_support_concurrent_reads_and_single_event_per_change)}");
+            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(Reload_and_remove_support_concurrent_reads_and_single_event_per_change)}-{Guid.NewGuid():N}");
             var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid runId = Guid.NewGuid();
             Guid scoreId = Guid.NewGuid();
@@ -108,7 +108,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void RemoveRuns_removes_multiple_runs_with_single_event()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(RemoveRuns_removes_multiple_runs_with_single_event)}");
+            using var storage = new TemporaryNativeStorage($"{nameof(CourseScoreIndexTest)}-{nameof(RemoveRuns_removes_multiple_runs_with_single_event)}-{Guid.NewGuid():N}");
             var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
             Guid run1 = Guid.NewGuid();
             Guid run2 = Guid.NewGuid();
