@@ -91,6 +91,7 @@ using osu.Game.Screens.OnlinePlay.Playlists;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Play.Leaderboards;
 using osu.Game.Screens.Ranking;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Screens.Select;
 using osu.Game.Seasonal;
 using osu.Game.Skinning;
@@ -955,7 +956,10 @@ namespace osu.Game
                         break;
 
                     case ScorePresentType.Results:
-                        screen.Push(new SoloResultsScreen(databasedScore.ScoreInfo));
+                        if (LocalConfig.Get<bool>(OsuSetting.UseResultsV2))
+                            screen.Push(new SoloResultsScreenV2(databasedScore.ScoreInfo));
+                        else
+                            screen.Push(new SoloResultsScreen(databasedScore.ScoreInfo));
                         break;
                 }
             }, validScreens: validScreens);
@@ -1043,14 +1047,19 @@ namespace osu.Game
 
         public void PerformFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens = null)
         {
+            performFromScreen(action, validScreens, null);
+        }
+
+        private void performFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens, Action onCancelled)
+        {
             performFromMainMenuTask?.Cancel();
-            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen));
+            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen, onCancelled));
         }
 
         public override void AttemptExit()
         {
             // The main menu exit implementation gives the user a chance to interrupt the exit process if needed.
-            PerformFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) });
+            performFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) }, SoftRestartPending ? new Action(CancelSoftRestart) : null);
         }
 
         /// <summary>
@@ -1101,6 +1110,7 @@ namespace osu.Game
                 { FrameworkSetting.VolumeMusic, 0.6 },
                 { FrameworkSetting.VolumeEffect, 0.6 },
                 { FrameworkSetting.AudioUseExperimentalWasapi, false }, // Ez2Lazer 默认使用传统音频，针对 ASIO / BASS 设备调优
+                { FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.RGBAGlyph },
             };
         }
 
@@ -1151,7 +1161,7 @@ namespace osu.Game
             if (API is APIAccess api)
                 api.PostNotification = n => Notifications.Post(n);
 
-            ScreenFooter.BackReceptor backReceptor;
+            ScreenFooter.InputReceptor inputReceptor;
 
             Dependencies.CacheAs(idleTracker = new GameIdleTracker(6000));
 
@@ -1180,8 +1190,8 @@ namespace osu.Game
                             Origin = Anchor.Centre,
                             Children = new Drawable[]
                             {
-                                backReceptor = new ScreenFooter.BackReceptor(),
-                                // Footer / Mod 覆盖层位于 ScreenStack 之外，但必须共享相同的离屏缓冲区，以便 AcrylicBackdropDrawable 可以对歌曲选择界面进行采样。
+                                inputReceptor = new ScreenFooter.InputReceptor(),
+                                // Footer and mod overlays share the capture buffer so acrylic backdrops can sample the song select screen.
                                 materialCaptureScope = new MaterialCaptureScope(screenCaptureContent = new Container
                                 {
                                     RelativeSizeAxes = Axes.Both,
@@ -1206,9 +1216,8 @@ namespace osu.Game
                                             // Ensure the footer is displayed above any content and/or overlays.
                                             Depth = -1,
                                             RelativeSizeAxes = Axes.Both,
-                                            Child = screenStackFooter = new ScreenStackFooter(ScreenStack, backReceptor)
+                                            Child = screenStackFooter = new ScreenStackFooter(ScreenStack, inputReceptor)
                                             {
-                                                // TODO: this is really really weird and should not exist.
                                                 RequestLogoInFront = inFront => screenCaptureContent.ChangeChildDepth(logoContainer, inFront ? float.MinValue : 0),
                                                 BackButtonPressed = handleBackButton
                                             },
@@ -1518,20 +1527,6 @@ namespace osu.Game
             // Hitsound volume should be set to the same user setting that they previously had for effect volume.
             if (combined < 20261117 && LocalConfig.Get<double>(OsuSetting.HitsoundVolume) == 0.6)
                 LocalConfig.SetValue(OsuSetting.HitsoundVolume, frameworkConfig.Get<double>(FrameworkSetting.VolumeEffect));
-
-            if (combined < 20261203)
-            {
-                // Skins with no author got assigned the "Unknown" author in their .ini file.
-                // Turns out we don't really want this.
-                foreach (var skin in SkinManager.GetAllUsableSkins())
-                {
-                    if (skin.Value.Protected)
-                        continue;
-
-                    if (skin.Value.Creator == "Unknown")
-                        SkinManager.UpdateMetadata(skin, s => s.Creator = string.Empty);
-                }
-            }
         }
 
         private void handleBackButton()

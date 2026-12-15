@@ -11,6 +11,7 @@ using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
 using osu.Framework.Platform;
+using osu.Framework.Localisation;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Localisation;
@@ -197,7 +198,7 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         public virtual MenuItem[] ContextMenuItems => new MenuItem[]
         {
-            new OsuMenuItem(ContextMenuStrings.ViewBeatmap, MenuItemType.Highlighted, Action),
+            new OsuMenuItem(LocalisableString.Interpolate($"{CommonStrings.Details}..."), MenuItemType.Highlighted, Action),
         };
     }
 }

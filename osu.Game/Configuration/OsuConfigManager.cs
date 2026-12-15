@@ -204,9 +204,9 @@ namespace osu.Game.Configuration
 
             SetDefault(OsuSetting.UIHoldActivationDelay, 200.0, 0.0, 500.0, 50.0);
 
-            SetDefault(OsuSetting.IntroSequence, IntroSequence.Triangles);
+            SetDefault(OsuSetting.IntroSequence, IntroSequence.Welcome);
 
-            SetDefault(OsuSetting.MenuBackgroundSource, BackgroundSource.Skin);
+            SetDefault(OsuSetting.MenuBackgroundSource, BackgroundSource.Picture);
             SetDefault(OsuSetting.SeasonalBackgroundMode, SeasonalBackgroundMode.Sometimes);
 
             SetDefault(OsuSetting.DiscordRichPresence, DiscordRichPresenceMode.Full);
@@ -254,6 +254,8 @@ namespace osu.Game.Configuration
             SetDefault(OsuSetting.DashboardDisplayStyle, OverlayPanelDisplayStyle.Card);
 
             SetDefault(OsuSetting.PMFriendsOnly, false);
+
+            SetDefault(OsuSetting.UseResultsV2, false);
         }
 
         protected override bool CheckLookupContainsPrivateInformation(OsuSetting lookup)
@@ -496,5 +498,10 @@ namespace osu.Game.Configuration
         /// </summary>
         PMFriendsOnly,
         HitsoundVolume,
+
+        /// <summary>
+        /// Whether to use the new results screen game-wide.
+        /// </summary>
+        UseResultsV2,
     }
 }

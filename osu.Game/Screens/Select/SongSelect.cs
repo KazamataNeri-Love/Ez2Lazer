@@ -64,6 +64,7 @@ using osu.Game.Screens.Footer;
 using osu.Game.Screens.Menu;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Ranking;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Skinning;
 using osu.Game.Storyboards;
 using osu.Game.Utils;
@@ -194,6 +195,7 @@ namespace osu.Game.Screens.Select
         private Bindable<bool> configBackgroundBlur = null!;
         private Bindable<EzMaterialUiMode> materialUiMode = null!;
         private Bindable<bool> useEzBackground = null!;
+        private Bindable<bool> configUseResultsV2 = null!;
         private Bindable<bool> showConvertedBeatmaps = null!;
         private Bindable<KeySoundPreviewMode> keySoundPreview = null!;
         private Bindable<bool> previewFromStart = null!;
@@ -413,6 +415,7 @@ namespace osu.Game.Screens.Select
 
             keySoundPreview = ezConfig.GetBindable<KeySoundPreviewMode>(Ez2Setting.KeySoundPreviewMode);
             previewFromStart = ezConfig.GetBindable<bool>(Ez2Setting.PreviewFromStart);
+            configUseResultsV2 = config.GetBindable<bool>(OsuSetting.UseResultsV2);
             showConvertedBeatmaps = config.GetBindable<bool>(OsuSetting.ShowConvertedBeatmaps);
         }
 
@@ -651,13 +654,13 @@ namespace osu.Game.Screens.Select
 
         private bool isHandlingLooping;
 
-        private void beginLooping()
+        private void beginLooping(bool preserveCurrentTrackPosition = false)
         {
             Debug.Assert(!isHandlingLooping);
 
             isHandlingLooping = true;
 
-            ensureTrackLooping(Beatmap.Value, TrackChangeDirection.None);
+            ensureTrackLooping(Beatmap.Value, TrackChangeDirection.None, preserveCurrentTrackPosition);
 
             music.TrackChanged += ensureTrackLooping;
         }
@@ -676,6 +679,9 @@ namespace osu.Game.Screens.Select
         }
 
         private void ensureTrackLooping(IWorkingBeatmap beatmap, TrackChangeDirection changeDirection)
+            => ensureTrackLooping(beatmap, changeDirection, preserveCurrentTrackPosition: false);
+
+        private void ensureTrackLooping(IWorkingBeatmap beatmap, TrackChangeDirection changeDirection, bool preserveCurrentTrackPosition)
         {
             // 使用 BeatmapInfo.AudioEquals 判断音频是否真正改变（原理同 MusicController.changeBeatmap）。
             // 首次进入时 lastPreviewBeatmapInfo == null → audioChanged = true（需要初始设置）。
@@ -706,7 +712,10 @@ namespace osu.Game.Screens.Select
             // BMS 用自己的 BmsChartPreviewPlayer（ControlGlobalMusic=false），那条路本来就无条件播，不走这里。
             bool storyboardCarriesMusic = ControlGlobalMusic && StoryboardSampleInfoExtensions.CarriesBackgroundMusicIn(beatmap);
 
-            if (!ezPreviewManager.StartPreview(beatmap, ignoreEnabled: storyboardCarriesMusic) && keySoundPreview.Value == 0)
+            if (!ezPreviewManager.StartPreview(beatmap,
+                                               ignoreEnabled: storyboardCarriesMusic,
+                                               preserveCurrentTrackPosition: preserveCurrentTrackPosition)
+                && keySoundPreview.Value == 0)
             {
                 ezPreviewManager.StopPreview();
             }
@@ -742,6 +751,8 @@ namespace osu.Game.Screens.Select
         {
             if (!this.IsCurrentScreen())
                 return;
+
+            FilterControl.SaveSearchHistory();
 
             if (!checkBeatmapValidForSelection(beatmap))
                 return;
@@ -890,7 +901,7 @@ namespace osu.Game.Screens.Select
         {
             onEzSongSelectEntering(e);
             base.OnEntering(e);
-            setBackgroundWeatherContext(isMainMenu: false);
+            setBackgroundAtmosphereContext(isMainMenu: false);
 
             this.FadeIn();
             onArrivingAtScreen();
@@ -899,14 +910,14 @@ namespace osu.Game.Screens.Select
         public override void OnResuming(ScreenTransitionEvent e)
         {
             base.OnResuming(e);
-            setBackgroundWeatherContext(isMainMenu: false);
+            setBackgroundAtmosphereContext(isMainMenu: false);
 
             // 编辑器试听位置不是选歌预览起点，from-start 模式下从编辑器返回应从头预览。
             if (previewFromStart.Value && e.Last is Editor)
                 music.CurrentTrack.Seek(0);
 
             this.FadeIn(fade_duration, Easing.OutQuint);
-            onArrivingAtScreen();
+            onArrivingAtScreen(preserveCurrentTrackPosition: ControlGlobalMusic && music.IsPlaying);
 
             // 保持原样
             ensureGlobalBeatmapValid(refetch: true);
@@ -918,7 +929,11 @@ namespace osu.Game.Screens.Select
                 // restart playback on returning to song select, regardless.
                 // not sure this should be a permanent thing (we may want to leave a user pause paused even on returning)
                 music.ResetTrackAdjustments();
-                music.Play(requestedByUser: true);
+                if (music.Play(requestedByUser: true))
+                {
+                    // Seeking a completed track can leave its reported running state ahead of the audio backend.
+                    music.CurrentTrack.StartAsync();
+                }
             }
         }
 
@@ -949,7 +964,7 @@ namespace osu.Game.Screens.Select
             return carousel.GetFilteredBeatmaps();
         }
 
-        private void onArrivingAtScreen()
+        private void onArrivingAtScreen(bool preserveCurrentTrackPosition = false)
         {
             manageCollectionsDialog?.FilteredBeatmapsProvider = getFilteredBeatmaps;
 
@@ -978,7 +993,7 @@ namespace osu.Game.Screens.Select
                     });
                 }
 
-                beginLooping();
+                beginLooping(preserveCurrentTrackPosition);
             }
 
             Beatmap.BindValueChanged(updateVariousState, true);
@@ -1187,10 +1202,10 @@ namespace osu.Game.Screens.Select
 
             return useEzBackground.Value
                 ? new BackgroundScreenDefault()
-                : new BackgroundScreenBeatmap(Beatmap.Value, BackgroundWeatherUsage.SongSelect);
+                : new BackgroundScreenBeatmap(Beatmap.Value, BackgroundAtmosphereUsage.SongSelect);
         }
 
-        private void setBackgroundWeatherContext(bool isMainMenu)
+        private void setBackgroundAtmosphereContext(bool isMainMenu)
         {
             if (CurrentBackgroundScreen is BackgroundScreenDefault background)
                 background.SetMainMenuContext(isMainMenu);
@@ -1259,17 +1274,44 @@ namespace osu.Game.Screens.Select
 
         private ScheduledDelegate? filterDebounce;
 
+        private bool initialCarouselFilterBound;
+
+        private FilterCriteria? pendingInitialCriteria;
+
+        protected override void UpdateAfterChildren()
+        {
+            base.UpdateAfterChildren();
+
+            if (initialCarouselFilterBound || pendingInitialCriteria == null)
+                return;
+
+            // 高度还没排出来时用真实值，不能拿一个假的屏幕高度去居中。下一帧布局有效后再绑首屏。
+            if (carousel.DrawHeight <= 1)
+                return;
+
+            // Consume the main-menu enter defer. The initial filter itself is no longer scheduled.
+            onEzGetFilterScheduleDelay(true);
+
+            initialCarouselFilterBound = true;
+            FilterCriteria criteria = pendingInitialCriteria;
+            pendingInitialCriteria = null;
+            carousel.PresentInitialFilterSynchronously(criteria);
+        }
+
         private void criteriaChanged(FilterCriteria criteria)
         {
             filterDebounce?.Cancel();
 
-            // The first filter needs to be applied immediately as this triggers the initial carousel load.
-            bool isFirstFilter = filterDebounce == null;
+            if (!initialCarouselFilterBound)
+            {
+                pendingInitialCriteria = criteria;
+                return;
+            }
 
             // Criteria change may have included a ruleset change which made the current selection invalid.
             bool isSelectionValid = checkBeatmapValidForSelection(Beatmap.Value.BeatmapInfo);
 
-            filterDebounce = Scheduler.AddDelayed(() => carousel.Filter(criteria, !isSelectionValid), GetFilterScheduleDelay(isFirstFilter, isSelectionValid));
+            filterDebounce = Scheduler.AddDelayed(() => carousel.Filter(criteria, !isSelectionValid), GetFilterScheduleDelay(false, isSelectionValid));
         }
 
         /// <summary>
@@ -1620,7 +1662,10 @@ namespace osu.Game.Screens.Select
                     Debug.Assert(Beatmap.Value.BeatmapInfo.Equals(score.BeatmapInfo));
                     Debug.Assert(Ruleset.Value.Equals(score.Ruleset));
 
-                    this.Push(new SoloResultsScreen(score));
+                    if (configUseResultsV2.Value)
+                        this.Push(new SoloResultsScreenV2(score));
+                    else
+                        this.Push(new SoloResultsScreen(score));
                     break;
 
                 case ScorePresentType.Gameplay:

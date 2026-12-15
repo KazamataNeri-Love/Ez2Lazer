@@ -15,6 +15,8 @@ using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Testing;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Overlays;
 using osu.Game.Graphics.Containers;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Notifications;
@@ -30,6 +32,7 @@ namespace osu.Game.Tests.Visual.Menus
     public partial class TestSceneToolbar : OsuManualInputManagerTestScene
     {
         private TestToolbar toolbar;
+        private Ez2ConfigManager ezConfig;
 
         [Resolved]
         private IRulesetStore rulesets { get; set; }
@@ -56,6 +59,7 @@ namespace osu.Game.Tests.Visual.Menus
         [BackgroundDependencyLoader]
         private void load()
         {
+            Dependencies.CacheAs(ezConfig = new Ez2ConfigManager(LocalStorage));
             Dependencies.CacheAs<INotificationOverlay>(notifications.Object);
             notifications.SetupGet(n => n.UnreadCount).Returns(unreadNotificationCount);
         }
@@ -126,6 +130,17 @@ namespace osu.Game.Tests.Visual.Menus
                 AddAssert("check buttons not accepting input", () => InputManager.NonPositionalInputQueue.OfType<ToolbarButton>().Count(), () => Is.Zero);
             else
                 AddAssert("check buttons accepting input", () => InputManager.NonPositionalInputQueue.OfType<ToolbarButton>().Count(), () => Is.Not.Zero);
+        }
+
+        [Test]
+        public void TestDockedToolbarButtonKeepsKeyboardInput()
+        {
+            ToolbarChatButton chatButton = null;
+
+            AddStep("dock chat button", () => ezConfig.GetBindable<string>(Ez2Setting.ToolbarDockedButtons).Value = "chat");
+            AddStep("find chat button", () => chatButton = toolbar.ChildrenOfType<ToolbarChatButton>().Single());
+            AddUntilStep("hidden chat button remains in keyboard input queue", () => InputManager.NonPositionalInputQueue.Contains(chatButton));
+            AddAssert("chat button stays visually hidden", () => chatButton.Alpha == 0);
         }
 
         [TestCase(OverlayActivation.All)]
@@ -213,6 +228,45 @@ namespace osu.Game.Tests.Visual.Menus
             AddAssert("volume not changed", () => Audio.Volume.Value == 0.5);
             AddRepeatStep("arrow up", () => InputManager.Key(Key.Up), 5);
             AddAssert("volume not changed", () => Audio.Volume.Value == 0.5);
+        }
+
+        [Test]
+        public void TestMusicPlayerStyleCycle()
+        {
+            EzToolbarMusicButton musicButton = null;
+
+            AddStep("find toolbar music player", () => musicButton = toolbar.ChildrenOfType<EzToolbarMusicButton>().Single());
+            AddAssert("starts in style C", () => musicButton.CurrentStyle == EzToolbarMusicPlayerStyle.C);
+
+            AddStep("switch to style A", () => clickStyleButton(musicButton));
+            AddAssert("style A selected", () => musicButton.CurrentStyle == EzToolbarMusicPlayerStyle.A);
+
+            AddStep("switch to style B", () => clickStyleButton(musicButton));
+            AddAssert("style B selected", () => musicButton.CurrentStyle == EzToolbarMusicPlayerStyle.B);
+
+            AddStep("switch to style C", () => clickStyleButton(musicButton));
+            AddAssert("style C selected", () => musicButton.CurrentStyle == EzToolbarMusicPlayerStyle.C);
+        }
+
+        [Test]
+        public void TestMusicPlayerExpandControl()
+        {
+            AddStep("hide expanded player", () => nowPlayingOverlay.Hide());
+            AddStep("click expand control", () =>
+            {
+                var musicButton = toolbar.ChildrenOfType<EzToolbarMusicButton>().Single();
+                var expandButton = musicButton.ChildrenOfType<ToolbarButton>().Single(button => button.Name == "Expand player");
+                InputManager.MoveMouseTo(expandButton);
+                InputManager.Click(MouseButton.Left);
+            });
+            AddUntilStep("expanded player shown", () => nowPlayingOverlay.State.Value == Visibility.Visible);
+        }
+
+        private void clickStyleButton(EzToolbarMusicButton musicButton)
+        {
+            var styleButton = musicButton.ChildrenOfType<ToolbarButton>().Single(button => button.Name == "Switch style");
+            InputManager.MoveMouseTo(styleButton);
+            InputManager.Click(MouseButton.Left);
         }
 
         [Test]

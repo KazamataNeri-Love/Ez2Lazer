@@ -67,7 +67,7 @@ namespace osu.Game.Screens.RankingV2.Extended
         private OsuColour colours { get; set; } = null!;
 
         [BackgroundDependencyLoader]
-        private void load(OverlayColourProvider colourProvider, OsuConfigManager configManager)
+        private void load(IResultsScreenV2? results, OverlayColourProvider colourProvider, OsuConfigManager configManager)
         {
             RelativeSizeAxes = Axes.X;
             AutoSizeAxes = Axes.Y;
@@ -276,6 +276,11 @@ namespace osu.Game.Screens.RankingV2.Extended
                 },
             ];
 
+            // TODO: This is a shortcut that will stop working if (when) the screen supports switching between scores.
+            // At that point this will need to become a more dynamic check.
+            if (results != null)
+                ShowGlobalStatistics.Value = results.IsLocalPlay;
+
             configManager.BindWith(OsuSetting.ScoreDisplayMode, scoringMode);
         }
 
@@ -295,7 +300,7 @@ namespace osu.Game.Screens.RankingV2.Extended
 
             var rulesetInstance = score.Value.Ruleset.CreateInstance();
             var scoreMultiplierCalculator = rulesetInstance.CreateScoreMultiplierCalculator(new ScoreMultiplierContext(score.Value.Beatmap!.Difficulty));
-            var mods = score.Value.Mods.Select(m => m.ToMod(rulesetInstance)).ToArray();
+            var mods = score.Value.Mods.ToMods(rulesetInstance);
 
             modsFlow.Alpha = modMultiplierFlow.Alpha = mods.Length > 0 ? 1 : 0;
 
