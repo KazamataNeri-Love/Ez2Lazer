@@ -1,9 +1,11 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using NUnit.Framework;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Scoring;
 
 namespace osu.Game.Tests.Database
 {
@@ -18,6 +20,57 @@ namespace osu.Game.Tests.Database
                 realm.Run(r =>
                 {
                     Assert.That(r.Config.SchemaVersion, Is.EqualTo(RealmAccess.EzFileSchemaVersion));
+                    var defaultScore = new ScoreInfo();
+                    var danScore = new ScoreInfo { DanMode = true };
+                    r.Write(() =>
+                    {
+                        r.Add(defaultScore);
+                        r.Add(danScore);
+                    });
+                    Assert.That(r.Find<ScoreInfo>(defaultScore.ID)?.DanMode, Is.False);
+                    Assert.That(r.Find<ScoreInfo>(danScore.ID)?.DanMode, Is.True);
+                });
+            });
+        }
+
+        [Test]
+        public void Upgrading_v13_score_keeps_dan_mode_default_false()
+        {
+            RunTestWithRealm((_, storage) =>
+            {
+                // Pin a synthetic fixture to the previous file version; no user Realm is opened.
+                const string filename = "synthetic-v13-score-fixture";
+                ulong v13SchemaVersion = (ulong)(RealmAccess.UpstreamSchemaVersion * 1000 + 13);
+                Guid scoreId = Guid.Empty;
+
+                using (var previous = new RealmAccess(
+                           storage,
+                           filename,
+                           useDevelopmentVersionedFilenames: false,
+                           performSchemaMigration: false,
+                           pinnedDiskSchemaVersion: v13SchemaVersion))
+                {
+                    previous.Run(r =>
+                    {
+                        var score = new ScoreInfo
+                        {
+                            Hash = "v13-score-hash",
+                            TotalScore = 123456,
+                        };
+                        scoreId = score.ID;
+                        r.Write(() => r.Add(score));
+                    });
+                }
+
+                using var migrated = new RealmAccess(storage, filename, useDevelopmentVersionedFilenames: false);
+                migrated.Run(r =>
+                {
+                    Assert.That(r.Config.SchemaVersion, Is.EqualTo(RealmAccess.EzFileSchemaVersion));
+                    var score = r.Find<ScoreInfo>(scoreId);
+                    Assert.That(score, Is.Not.Null);
+                    Assert.That(score!.DanMode, Is.False);
+                    Assert.That(score.Hash, Is.EqualTo("v13-score-hash"));
+                    Assert.That(score.TotalScore, Is.EqualTo(123456));
                 });
             });
         }

@@ -19,6 +19,7 @@ using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Courses.Models;
 using osu.Game.EzOsuGame.Courses.Storage;
+using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
@@ -75,6 +76,9 @@ namespace osu.Game.EzOsuGame.Courses.Screens
         [Resolved(canBeNull: true)]
         private CourseScoreIndex? courseScoreIndex { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private DanCourseRelationStore? danCourseRelationStore { get; set; }
+
         [Cached]
         private readonly OverlayColourProvider colourProvider = new OverlayColourProvider(OverlayColourScheme.Blue);
 
@@ -87,8 +91,8 @@ namespace osu.Game.EzOsuGame.Courses.Screens
         [BackgroundDependencyLoader]
         private void load()
         {
-            courseStore = courseDatabase != null
-                ? new CourseStore(storage, courseDatabase, courseScoreIndex)
+            courseStore = courseDatabase != null && danCourseRelationStore != null
+                ? new CourseStore(storage, courseDatabase, courseScoreIndex, danCourseRelationStore, realm)
                 : new CourseStore(storage);
 
             InternalChild = new Container

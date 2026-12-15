@@ -5,16 +5,20 @@ using System;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using osu.Framework.Platform;
 using osu.Framework.Testing;
+using osu.Game.Beatmaps;
+using osu.Game.Database;
 using osu.Game.EzOsuGame.Courses.Models;
 using osu.Game.EzOsuGame.Courses.Storage;
-using osu.Game.Rulesets.Scoring;
+using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.Scoring;
+using osu.Game.Tests.Database;
 
 namespace osu.Game.Tests.EzOsuGame.Courses
 {
     [TestFixture]
-    public class CourseStoreTest
+    public class CourseStoreTest : RealmTest
     {
         private static readonly Guid courseId = Guid.Parse("44444444-4444-4444-4444-444444444444");
         private static readonly Guid otherCourseId = Guid.Parse("55555555-5555-5555-5555-555555555555");
@@ -102,103 +106,149 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void RunResultRoundTripAndOutdatedMarking()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(RunResultRoundTripAndOutdatedMarking)}");
-            using var store = new CourseStore(storage);
-            var run = new CourseRunResult
+            RunTestWithRealm((realm, storage) =>
             {
-                CourseId = courseId,
-                CourseName = "存档卡组",
-                ContentHash = "v1",
-                Aggregate = new CourseAggregateStatistics { TotalScore = 1_234_567, OverallAccuracy = 0.98, Rank = ScoreRank.S, EndHealth = 0.6 },
-                TrackResults =
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore score = createScore(realm, "md5-1", "score-hash", totalScore: 1_234_567);
+                var run = new CourseRunResult
                 {
-                    new CourseTrackResult
-                    {
-                        Order = 1,
-                        BeatmapMd5 = "md5-1",
-                        TotalScore = 1_234_567,
-                        Accuracy = 0.98,
-                        Rank = ScoreRank.S,
-                        Statistics = { { HitResult.Perfect, 100 } },
-                    },
-                },
-            };
+                    CourseId = courseId,
+                    CourseName = "存档卡组",
+                    ContentHash = "v1",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    Aggregate = new CourseAggregateStatistics { TotalScore = 1_234_567, OverallAccuracy = 0.98, Rank = ScoreRank.S, EndHealth = 0.6 },
+                    TrackResults = { createTrack(score) },
+                };
 
-            store.SaveRunResult(run);
+                store.SaveRunResult(run);
 
-            var sameVersion = store.LoadRunResults(courseId, "v1");
-            Assert.That(sameVersion, Has.Count.EqualTo(1));
-            Assert.That(sameVersion[0].Aggregate.TotalScore, Is.EqualTo(1_234_567));
-            Assert.That(sameVersion[0].Aggregate.Rank, Is.EqualTo(ScoreRank.S));
-            Assert.That(sameVersion[0].IsOutdatedVersion, Is.False);
+                var sameVersion = store.LoadRunResults(courseId, "v1");
+                Assert.That(sameVersion, Has.Count.EqualTo(1));
+                Assert.That(sameVersion[0].Aggregate.TotalScore, Is.EqualTo(1_234_567));
+                Assert.That(sameVersion[0].Aggregate.Rank, Is.EqualTo(ScoreRank.S));
+                Assert.That(sameVersion[0].IsOutdatedVersion, Is.False);
 
-            var outdated = store.LoadRunResults(courseId, "v2");
-            Assert.That(outdated[0].IsOutdatedVersion, Is.True);
+                var outdated = store.LoadRunResults(courseId, "v2");
+                Assert.That(outdated[0].IsOutdatedVersion, Is.True);
+            });
         }
 
         [Test]
         public void LoadRunResultsFiltersByCourse()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(LoadRunResultsFiltersByCourse)}");
-            using var store = new CourseStore(storage);
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore score1 = createScore(realm, "md5-1", "score-hash-1");
+                TestScore score2 = createScore(realm, "md5-2", "score-hash-2");
 
-            store.SaveRunResult(new CourseRunResult { CourseId = courseId });
-            store.SaveRunResult(new CourseRunResult { CourseId = otherCourseId });
+                store.SaveRunResult(new CourseRunResult
+                {
+                    CourseId = courseId,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(score1) },
+                });
+                store.SaveRunResult(new CourseRunResult
+                {
+                    CourseId = otherCourseId,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(300),
+                    TrackResults = { createTrack(score2) },
+                });
 
-            Assert.That(store.LoadRunResults(courseId).Select(r => r.CourseId), Is.All.EqualTo(courseId));
+                Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
+                Assert.That(store.LoadRunResults(courseId).Select(r => r.CourseId), Is.All.EqualTo(courseId));
+            });
         }
 
         [Test]
         public void CorruptFilesAreSkippedWithoutCrashing()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(CorruptFilesAreSkippedWithoutCrashing)}");
-            using var store = new CourseStore(storage);
-            store.SaveDefinition(createDefinition(courseId));
-            store.SaveRunResult(new CourseRunResult { CourseId = courseId });
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                store.SaveDefinition(createDefinition(courseId));
+                TestScore score = createScore(realm, "md5-1", "score-hash");
+                store.SaveRunResult(new CourseRunResult
+                {
+                    CourseId = courseId,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(score) },
+                });
 
-            // 分别向两个子目录写入垃圾内容。
-            writeGarbage(storage, CourseStore.DEFINITIONS_DIRECTORY);
-            writeGarbage(storage, CourseStore.RESULTS_DIRECTORY);
+                // 分别向两个子目录写入垃圾内容。
+                writeGarbage(storage, CourseStore.DEFINITIONS_DIRECTORY);
+                writeGarbage(storage, CourseStore.RESULTS_DIRECTORY);
 
-            Assert.That(store.LoadAllDefinitions(), Has.Count.EqualTo(1));
-            Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
-            Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+                Assert.That(store.LoadAllDefinitions(), Has.Count.EqualTo(1));
+                Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
+                Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+            });
         }
 
         [Test]
         public void BlankAndNullLiteralFilesAreSkipped()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(BlankAndNullLiteralFilesAreSkipped)}");
-            using var store = new CourseStore(storage);
-            store.SaveDefinition(createDefinition(courseId));
-            store.SaveRunResult(new CourseRunResult { CourseId = courseId });
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                store.SaveDefinition(createDefinition(courseId));
+                TestScore score = createScore(realm, "md5-1", "score-hash");
+                store.SaveRunResult(new CourseRunResult
+                {
+                    CourseId = courseId,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(score) },
+                });
 
-            // 0 字节空文件与字面量 "null" 文件均按损坏处理跳过，不产生随机 Guid 的幽灵对象。
-            string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
-            File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "blank.json"), string.Empty);
-            File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "null-literal.json"), "null");
-            File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "blank.json"), string.Empty);
-            File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "null-literal.json"), "null");
+                // 0 字节空文件与字面量 "null" 文件均按损坏处理跳过，不产生随机 Guid 的幽灵对象。
+                string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
+                File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "blank.json"), string.Empty);
+                File.WriteAllText(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY, "null-literal.json"), "null");
+                File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "blank.json"), string.Empty);
+                File.WriteAllText(Path.Combine(root, CourseStore.RESULTS_DIRECTORY, "null-literal.json"), "null");
 
-            Assert.That(store.LoadAllDefinitions(), Has.Count.EqualTo(1));
-            Assert.That(store.LoadAllDefinitions().Single().CourseId, Is.EqualTo(courseId));
-            Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
-            Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+                Assert.That(store.LoadAllDefinitions(), Has.Count.EqualTo(1));
+                Assert.That(store.LoadAllDefinitions().Single().CourseId, Is.EqualTo(courseId));
+                Assert.That(store.LoadRunResults(courseId), Has.Count.EqualTo(1));
+                Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+            });
         }
 
         [Test]
-        public void DefinitionsInJsonAndResultsInSqlite()
+        public void DefinitionsRemainInJsonAndNewRunsUseLocalProfileRelations()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(DefinitionsInJsonAndResultsInSqlite)}");
-            using var store = new CourseStore(storage);
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                store.SaveDefinition(createDefinition(courseId));
+                TestScore score = createScore(realm, "md5-1", "score-hash");
+                var run = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "存档卡组",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(score) },
+                };
 
-            store.SaveDefinition(createDefinition(courseId));
-            store.SaveRunResult(new CourseRunResult { CourseId = courseId });
+                store.SaveRunResult(run);
 
-            string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
-            Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY)), Has.Length.EqualTo(1));
-            Assert.That(File.Exists(Path.Combine(root, CourseDatabase.DATABASE_FILENAME)), Is.True);
-            Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.RESULTS_DIRECTORY)), Is.Empty);
+                string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
+                Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY)), Has.Length.EqualTo(1));
+                Assert.That(File.Exists(Path.Combine(root, CourseDatabase.DATABASE_FILENAME)), Is.True);
+                Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.RESULTS_DIRECTORY)), Is.Empty);
+                Assert.That(relationStore.LoadRuns(courseId).Select(r => r.RunId), Is.EqualTo(new[] { run.RunId }));
+                Assert.That(store.SqliteStore.LoadRun(run.RunId), Is.Null);
+            });
         }
 
         [Test]
@@ -261,113 +311,127 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         [Test]
         public void DeleteCourseRemovesDefinitionSqliteRunsLegacyJsonAndIndexEntries()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(DeleteCourseRemovesDefinitionSqliteRunsLegacyJsonAndIndexEntries)}");
-            using var db = new CourseDatabase(storage);
-            var sqlite = new CourseSqliteStore(db);
-            var index = new CourseScoreIndex(sqlite);
-            var store = new CourseStore(storage, db, index);
-
-            Guid targetScore1 = Guid.NewGuid();
-            Guid targetScore2 = Guid.NewGuid();
-            Guid otherScore = Guid.NewGuid();
-
-            store.SaveDefinition(createDefinition(courseId));
-            store.SaveDefinition(createDefinition(otherCourseId));
-
-            var targetRun1 = new CourseRunResult
+            RunTestWithRealm((realm, storage) =>
             {
-                CourseId = courseId,
-                CourseName = "目标段位",
-                TrackResults = { new CourseTrackResult { Order = 1, BeatmapMd5 = "m1", ScoreId = targetScore1, ScoreHash = "h1", State = CourseTrackState.Passed } },
-            };
-            var targetRun2 = new CourseRunResult
-            {
-                CourseId = courseId,
-                CourseName = "目标段位",
-                TrackResults = { new CourseTrackResult { Order = 1, BeatmapMd5 = "m2", ScoreId = targetScore2, ScoreHash = "h2", State = CourseTrackState.Passed } },
-            };
-            var otherRun = new CourseRunResult
-            {
-                CourseId = otherCourseId,
-                CourseName = "保留段位",
-                TrackResults = { new CourseTrackResult { Order = 1, BeatmapMd5 = "m3", ScoreId = otherScore, ScoreHash = "h3", State = CourseTrackState.Passed } },
-            };
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                var index = new CourseScoreIndex(relationStore);
+                using var store = new CourseStore(storage, database, index, relationStore, realm);
 
-            store.SaveRunResult(targetRun1);
-            store.SaveRunResult(targetRun2);
-            store.SaveRunResult(otherRun);
+                TestScore targetScore1 = createScore(realm, "m1", "h1");
+                TestScore targetScore2 = createScore(realm, "m2", "h2");
+                TestScore otherScore = createScore(realm, "m3", "h3");
 
-            string resultsDir = Path.Combine(storage.GetFullPath(CourseStore.ROOT_DIRECTORY, true), CourseStore.RESULTS_DIRECTORY);
-            Directory.CreateDirectory(resultsDir);
-            string targetLegacyPath = Path.Combine(resultsDir, $"{targetRun1.RunId}.json");
-            string otherLegacyPath = Path.Combine(resultsDir, $"{otherRun.RunId}.json");
-            File.WriteAllText(targetLegacyPath, CourseJson.Serialize(targetRun1));
-            File.WriteAllText(otherLegacyPath, CourseJson.Serialize(otherRun));
+                store.SaveDefinition(createDefinition(courseId));
+                store.SaveDefinition(createDefinition(otherCourseId));
 
-            int indexChanges = 0;
-            index.IndexChanged += () => indexChanges++;
+                var targetRun1 = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "目标段位",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(targetScore1) },
+                };
+                var targetRun2 = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "目标段位",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(300),
+                    TrackResults = { createTrack(targetScore2) },
+                };
+                var otherRun = new CourseRunResult
+                {
+                    CourseId = otherCourseId,
+                    CourseName = "保留段位",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(400),
+                    TrackResults = { createTrack(otherScore) },
+                };
 
-            store.DeleteCourse(courseId);
+                store.SaveRunResult(targetRun1);
+                store.SaveRunResult(targetRun2);
+                store.SaveRunResult(otherRun);
 
-            Assert.That(store.LoadDefinition(courseId), Is.Null);
-            Assert.That(store.LoadAllDefinitions().Select(d => d.CourseId), Is.EqualTo(new[] { otherCourseId }));
-            Assert.That(store.LoadRunResults(courseId), Is.Empty);
-            Assert.That(store.LoadRunResults(otherCourseId), Has.Count.EqualTo(1));
-            Assert.That(File.Exists(targetLegacyPath), Is.False);
-            Assert.That(File.Exists(otherLegacyPath), Is.True);
-            Assert.That(index.IsCourseScore(targetScore1), Is.False);
-            Assert.That(index.IsCourseScore(targetScore2), Is.False);
-            Assert.That(index.IsCourseScore(otherScore), Is.True);
-            Assert.That(indexChanges, Is.EqualTo(1));
+                string resultsDir = Path.Combine(storage.GetFullPath(CourseStore.ROOT_DIRECTORY, true), CourseStore.RESULTS_DIRECTORY);
+                Directory.CreateDirectory(resultsDir);
+                string targetLegacyPath = Path.Combine(resultsDir, $"{targetRun1.RunId}.json");
+                string otherLegacyPath = Path.Combine(resultsDir, $"{otherRun.RunId}.json");
+                File.WriteAllText(targetLegacyPath, CourseJson.Serialize(targetRun1));
+                File.WriteAllText(otherLegacyPath, CourseJson.Serialize(otherRun));
+
+                int indexChanges = 0;
+                index.IndexChanged += () => indexChanges++;
+
+                store.DeleteCourse(courseId);
+
+                Assert.That(store.LoadDefinition(courseId), Is.Null);
+                Assert.That(store.LoadAllDefinitions().Select(d => d.CourseId), Is.EqualTo(new[] { otherCourseId }));
+                Assert.That(store.LoadRunResults(courseId), Is.Empty);
+                Assert.That(store.LoadRunResults(otherCourseId), Has.Count.EqualTo(1));
+                Assert.That(File.Exists(targetLegacyPath), Is.False);
+                Assert.That(File.Exists(otherLegacyPath), Is.True);
+                Assert.That(index.IsCourseScore(targetScore1.Id), Is.False);
+                Assert.That(index.IsCourseScore(targetScore2.Id), Is.False);
+                Assert.That(index.IsCourseScore(otherScore.Id), Is.True);
+                Assert.That(indexChanges, Is.EqualTo(1));
+            });
         }
 
         [Test]
         public void DeleteRunRemovesSingleRunLegacyJsonAndIndexEntry()
         {
-            using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(DeleteRunRemovesSingleRunLegacyJsonAndIndexEntry)}");
-            using var db = new CourseDatabase(storage);
-            var sqlite = new CourseSqliteStore(db);
-            var index = new CourseScoreIndex(sqlite);
-            var store = new CourseStore(storage, db, index);
-
-            Guid score1 = Guid.NewGuid();
-            Guid score2 = Guid.NewGuid();
-
-            store.SaveDefinition(createDefinition(courseId));
-
-            var run1 = new CourseRunResult
+            RunTestWithRealm((realm, storage) =>
             {
-                CourseId = courseId,
-                CourseName = "存档卡组",
-                TrackResults = { new CourseTrackResult { Order = 1, BeatmapMd5 = "m1", ScoreId = score1, ScoreHash = "h1", State = CourseTrackState.Passed } },
-            };
-            var run2 = new CourseRunResult
-            {
-                CourseId = courseId,
-                CourseName = "存档卡组",
-                TrackResults = { new CourseTrackResult { Order = 1, BeatmapMd5 = "m2", ScoreId = score2, ScoreHash = "h2", State = CourseTrackState.Passed } },
-            };
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                var index = new CourseScoreIndex(relationStore);
+                using var store = new CourseStore(storage, database, index, relationStore, realm);
 
-            store.SaveRunResult(run1);
-            store.SaveRunResult(run2);
+                TestScore score1 = createScore(realm, "m1", "h1");
+                TestScore score2 = createScore(realm, "m2", "h2");
 
-            string resultsDir = Path.Combine(storage.GetFullPath(CourseStore.ROOT_DIRECTORY, true), CourseStore.RESULTS_DIRECTORY);
-            Directory.CreateDirectory(resultsDir);
-            string run1LegacyPath = Path.Combine(resultsDir, $"{run1.RunId}.json");
-            File.WriteAllText(run1LegacyPath, CourseJson.Serialize(run1));
+                store.SaveDefinition(createDefinition(courseId));
 
-            int indexChanges = 0;
-            index.IndexChanged += () => indexChanges++;
+                var run1 = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "存档卡组",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults = { createTrack(score1) },
+                };
+                var run2 = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "存档卡组",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(300),
+                    TrackResults = { createTrack(score2) },
+                };
 
-            store.DeleteRun(run1.RunId);
+                store.SaveRunResult(run1);
+                store.SaveRunResult(run2);
 
-            Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
-            Assert.That(store.LoadRunResults(courseId).Select(r => r.RunId), Is.EqualTo(new[] { run2.RunId }));
-            Assert.That(sqlite.LoadRun(run1.RunId), Is.Null);
-            Assert.That(File.Exists(run1LegacyPath), Is.False);
-            Assert.That(index.IsCourseScore(score1), Is.False);
-            Assert.That(index.IsCourseScore(score2), Is.True);
-            Assert.That(indexChanges, Is.EqualTo(1));
+                string resultsDir = Path.Combine(storage.GetFullPath(CourseStore.ROOT_DIRECTORY, true), CourseStore.RESULTS_DIRECTORY);
+                Directory.CreateDirectory(resultsDir);
+                string run1LegacyPath = Path.Combine(resultsDir, $"{run1.RunId}.json");
+                File.WriteAllText(run1LegacyPath, CourseJson.Serialize(run1));
+
+                int indexChanges = 0;
+                index.IndexChanged += () => indexChanges++;
+
+                store.DeleteRun(run1.RunId);
+
+                Assert.That(store.LoadDefinition(courseId), Is.Not.Null);
+                Assert.That(store.LoadRunResults(courseId).Select(r => r.RunId), Is.EqualTo(new[] { run2.RunId }));
+                Assert.That(relationStore.LoadTracks(run1.RunId), Is.Empty);
+                Assert.That(File.Exists(run1LegacyPath), Is.False);
+                Assert.That(index.IsCourseScore(score1.Id), Is.False);
+                Assert.That(index.IsCourseScore(score2.Id), Is.True);
+                Assert.That(indexChanges, Is.EqualTo(1));
+            });
         }
 
         [Test]
@@ -375,9 +439,9 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         {
             using var storage = new TemporaryNativeStorage($"{nameof(CourseStoreTest)}-{nameof(DeleteNonExistentCourseAndRunAreIdempotent)}");
             using var db = new CourseDatabase(storage);
-            var sqlite = new CourseSqliteStore(db);
-            var index = new CourseScoreIndex(sqlite);
-            var store = new CourseStore(storage, db, index);
+            var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+            var index = new CourseScoreIndex(relationStore);
+            var store = new CourseStore(storage, db, index, relationStore);
 
             int indexChanges = 0;
             index.IndexChanged += () => indexChanges++;
@@ -387,7 +451,62 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             Assert.That(indexChanges, Is.EqualTo(0));
         }
 
-        private static void writeGarbage(TemporaryNativeStorage storage, string subDirectory)
+        private static TestScore createScore(RealmAccess realm, string beatmapMd5, string scoreHash, long totalScore = 1000)
+        {
+            Guid scoreId = Guid.Empty;
+
+            realm.Run(r =>
+            {
+                r.Write(() =>
+                {
+                    var ruleset = r.All<RulesetInfo>().FirstOrDefault();
+                    if (ruleset == null)
+                    {
+                        ruleset = CreateRuleset();
+                        r.Add(ruleset);
+                    }
+
+                    var beatmap = new BeatmapInfo(ruleset)
+                    {
+                        Hash = $"beatmap-{scoreHash}",
+                        MD5Hash = beatmapMd5,
+                    };
+                    r.Add(beatmap);
+
+                    var score = new ScoreInfo(beatmap, ruleset)
+                    {
+                        Hash = scoreHash,
+                        DanMode = true,
+                        TotalScore = totalScore,
+                        Accuracy = 0.98,
+                        Rank = ScoreRank.S,
+                        StatisticsJson = """{"Good":1,"Perfect":99}""",
+                        MaximumStatisticsJson = """{"Perfect":100}""",
+                    };
+                    r.Add(score);
+                    scoreId = score.ID;
+                });
+            });
+
+            return new TestScore(scoreId, scoreHash, beatmapMd5);
+        }
+
+        private static CourseTrackResult createTrack(TestScore score, int order = 1)
+            => new CourseTrackResult
+            {
+                Order = order,
+                BeatmapMd5 = score.BeatmapMd5,
+                ScoreId = score.Id,
+                ScoreHash = score.Hash,
+                State = CourseTrackState.Passed,
+                Date = DateTimeOffset.FromUnixTimeMilliseconds(150 + order),
+                StartHealth = 1,
+                EndHealth = 0.6,
+            };
+
+        private readonly record struct TestScore(Guid Id, string Hash, string BeatmapMd5);
+
+        private static void writeGarbage(Storage storage, string subDirectory)
         {
             string path = Path.Combine(storage.GetFullPath(CourseStore.ROOT_DIRECTORY), subDirectory, "corrupted.json");
             File.WriteAllText(path, "{ this is not valid json !!!");

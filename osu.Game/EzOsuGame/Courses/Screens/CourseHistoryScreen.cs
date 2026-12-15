@@ -13,8 +13,10 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Framework.Screens;
+using osu.Game.Database;
 using osu.Game.EzOsuGame.Courses.Models;
 using osu.Game.EzOsuGame.Courses.Storage;
+using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
@@ -63,6 +65,12 @@ namespace osu.Game.EzOsuGame.Courses.Screens
         [Resolved(canBeNull: true)]
         private CourseScoreIndex? courseScoreIndex { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private DanCourseRelationStore? danCourseRelationStore { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private RealmAccess? realm { get; set; }
+
         [Cached]
         private readonly OverlayColourProvider colourProvider = new OverlayColourProvider(OverlayColourScheme.Aquamarine);
 
@@ -95,8 +103,8 @@ namespace osu.Game.EzOsuGame.Courses.Screens
             }
             else if (storage != null)
             {
-                resolvedStore = courseDatabase != null
-                    ? new CourseStore(storage, courseDatabase, courseScoreIndex)
+                resolvedStore = courseDatabase != null && danCourseRelationStore != null && realm != null
+                    ? new CourseStore(storage, courseDatabase, courseScoreIndex, danCourseRelationStore, realm)
                     : new CourseStore(storage);
                 ownsStore = true;
             }
