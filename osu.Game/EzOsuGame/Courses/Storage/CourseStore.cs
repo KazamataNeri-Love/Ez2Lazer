@@ -4,9 +4,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 using osu.Framework.Logging;
+using osu.Game.Database;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Courses.Models;
+using osu.Game.EzOsuGame.LocalProfile;
+using osu.Game.Scoring;
 
 // 本目录命名空间叫 Storage，会遮蔽 osu.Framework.Platform.Storage 类型名，故用别名。
 using FrameworkStorage = osu.Framework.Platform.Storage;
@@ -37,21 +42,29 @@ namespace osu.Game.EzOsuGame.Courses.Storage
         private readonly CourseDatabase? ownedDatabase;
         private readonly CourseSqliteStore sqliteStore;
         private readonly CourseScoreIndex? scoreIndex;
+        private readonly DanCourseRelationStore relationStore;
+        private readonly RealmAccess? realm;
 
         public CourseStore(FrameworkStorage storage)
-            : this(storage, new CourseDatabase(storage), null, ownsDatabase: true)
+            : this(storage, new CourseDatabase(storage), null, new DanCourseRelationStore(new EzLocalProfileDatabase(storage)), null, ownsDatabase: true)
         {
         }
 
         public CourseStore(FrameworkStorage storage, CourseDatabase database, CourseScoreIndex? scoreIndex = null)
-            : this(storage, database, scoreIndex, ownsDatabase: false)
+            : this(storage, database, scoreIndex, new DanCourseRelationStore(new EzLocalProfileDatabase(storage)), null, ownsDatabase: false)
         {
         }
 
-        private CourseStore(FrameworkStorage storage, CourseDatabase database, CourseScoreIndex? scoreIndex, bool ownsDatabase)
+        public CourseStore(FrameworkStorage storage, CourseDatabase database, CourseScoreIndex? scoreIndex, DanCourseRelationStore relationStore, RealmAccess? realm = null)
+            : this(storage, database, scoreIndex, relationStore, realm, ownsDatabase: false)
+        {
+        }
+
+        private CourseStore(FrameworkStorage storage, CourseDatabase database, CourseScoreIndex? scoreIndex, DanCourseRelationStore relationStore, RealmAccess? realm, bool ownsDatabase)
         {
             ArgumentNullException.ThrowIfNull(storage);
             ArgumentNullException.ThrowIfNull(database);
+            ArgumentNullException.ThrowIfNull(relationStore);
 
             var root = storage.GetStorageForDirectory(ROOT_DIRECTORY);
             definitionsStorage = root.GetStorageForDirectory(DEFINITIONS_DIRECTORY);
@@ -59,6 +72,8 @@ namespace osu.Game.EzOsuGame.Courses.Storage
             ownedDatabase = ownsDatabase ? database : null;
             sqliteStore = new CourseSqliteStore(database);
             this.scoreIndex = scoreIndex;
+            this.relationStore = relationStore;
+            this.realm = realm;
         }
 
         public void Dispose()
@@ -101,10 +116,11 @@ namespace osu.Game.EzOsuGame.Courses.Storage
             deleteDefinitionFiles(courseId);
 
             var deletedRunIds = sqliteStore.DeleteRunsByCourse(courseId);
+            var deletedRelationRunIds = relationStore.DeleteCourse(courseId);
             deleteLegacyResultFilesByCourse(courseId);
 
-            if (deletedRunIds.Count > 0)
-                scoreIndex?.RemoveRuns(deletedRunIds);
+            if (deletedRunIds.Count > 0 || deletedRelationRunIds.Count > 0)
+                scoreIndex?.RemoveRuns(deletedRunIds.Concat(deletedRelationRunIds).Distinct());
         }
 
         #endregion
@@ -113,9 +129,13 @@ namespace osu.Game.EzOsuGame.Courses.Storage
 
         public void SaveRunResult(CourseRunResult run)
         {
-            sqliteStore.MigrateLegacyResultsIfNeeded(resultsStorage);
-            sqliteStore.SaveRunResult(run);
-            scoreIndex?.UpsertRun(run);
+            ArgumentNullException.ThrowIfNull(run);
+            scoreIndex?.SetCourseName(run.CourseId, run.CourseName);
+            relationStore.SaveRun(createRunRelation(run), resolveScoreIdentity);
+            scoreIndex?.Reload(score => resolveScoreIdentity(score.ScoreId!.Value) is { } identity
+                                       && string.Equals(identity.ScoreHash, score.ScoreHash, StringComparison.Ordinal)
+                                       && identity.DanMode
+                                       && string.Equals(identity.BeatmapMd5, score.BeatmapMd5, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -126,6 +146,7 @@ namespace osu.Game.EzOsuGame.Courses.Storage
         {
             sqliteStore.MigrateLegacyResultsIfNeeded(resultsStorage);
             sqliteStore.DeleteRun(runId);
+            relationStore.DeleteRun(runId);
             deleteLegacyResultFileByRun(runId);
             scoreIndex?.RemoveRun(runId);
         }
@@ -141,10 +162,174 @@ namespace osu.Game.EzOsuGame.Courses.Storage
         public List<CourseRunResult> LoadRunResults(Guid courseId, string? currentContentHash = null)
         {
             sqliteStore.MigrateLegacyResultsIfNeeded(resultsStorage);
-            return sqliteStore.LoadRunResults(courseId, currentContentHash);
+            var legacyRuns = sqliteStore.LoadRunResults(courseId, currentContentHash);
+            var existingRunIds = new HashSet<Guid>(legacyRuns.Select(r => r.RunId));
+            var verifiedRuns = new List<CourseRunResult>();
+
+            foreach (var relation in relationStore.LoadRuns(courseId))
+            {
+                if (existingRunIds.Contains(relation.RunId) || relation.Status != DanCourseRunStatus.Cleared
+                    || relation.CompletedAtMs == null || relation.Tracks.Count == 0)
+                    continue;
+
+                var definition = LoadDefinition(relation.CourseId) ?? new CourseDefinition
+                {
+                    CourseId = relation.CourseId,
+                    Name = relation.CourseId.ToString("D"),
+                    ContentHash = relation.CourseContentHash,
+                };
+
+                var tracks = new List<CourseTrackResult>();
+                bool valid = true;
+
+                foreach (var track in relation.Tracks.OrderBy(t => t.Order))
+                {
+                    if (track.Status != DanCourseTrackStatus.Passed || track.ScoreId == null
+                        || resolveScoreIdentity(track.ScoreId.Value) is not { } identity
+                        || !identity.DanMode
+                        || !string.Equals(identity.ScoreHash, track.ScoreHash, StringComparison.Ordinal)
+                        || !string.Equals(identity.BeatmapMd5, track.BeatmapMd5, StringComparison.OrdinalIgnoreCase))
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    CourseTrackResult? projection = realm!.Run(r =>
+                    {
+                        ScoreInfo? score = r.Find<ScoreInfo>(track.ScoreId.Value);
+                        if (score?.BeatmapInfo is not { } beatmap
+                            || !string.Equals(beatmap.MD5Hash, track.BeatmapMd5, StringComparison.OrdinalIgnoreCase))
+                            return null;
+
+                        return new CourseTrackResult
+                        {
+                            Order = track.Order,
+                            BeatmapMd5 = track.BeatmapMd5,
+                            ScoreId = score.ID,
+                            ScoreHash = score.Hash,
+                            DanHash = track.RunFingerprint,
+                            State = CourseTrackState.Passed,
+                            Snapshot = new CourseBeatmapSnapshot
+                            {
+                                RulesetShortName = beatmap.Ruleset.ShortName,
+                                Artist = beatmap.Metadata.Artist,
+                                Title = beatmap.Metadata.Title,
+                                Author = beatmap.Metadata.Author.Username,
+                                DifficultyName = beatmap.DifficultyName,
+                                StarRating = beatmap.StarRating,
+                                Length = beatmap.Length,
+                                Bpm = beatmap.BPM,
+                            },
+                            TotalScore = score.TotalScore,
+                            Accuracy = score.Accuracy,
+                            Rank = score.Rank,
+                            MaxCombo = score.MaxCombo,
+                            Date = score.Date,
+                            StartHealth = track.StartHealth,
+                            EndHealth = track.EndHealth,
+                            Statistics = new Dictionary<osu.Game.Rulesets.Scoring.HitResult, int>(score.Statistics),
+                            MaximumStatistics = new Dictionary<osu.Game.Rulesets.Scoring.HitResult, int>(score.MaximumStatistics),
+                            ModsJson = score.ModsJson,
+                        };
+                    });
+
+                    if (projection == null)
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    tracks.Add(projection);
+                }
+
+                if (!valid)
+                    continue;
+
+                var projectedRun = CourseResultAggregator.Aggregate(
+                    definition,
+                    tracks,
+                    DateTimeOffset.FromUnixTimeMilliseconds(relation.CompletedAtMs.Value),
+                    relation.RunId);
+                projectedRun.Status = CourseRunStatus.Cleared;
+                projectedRun.ContentHash = relation.CourseContentHash;
+                projectedRun.DanHash = relation.Tracks[0].RunFingerprint;
+                projectedRun.IsOutdatedVersion = !string.IsNullOrEmpty(currentContentHash)
+                                                 && !string.Equals(currentContentHash, relation.CourseContentHash, StringComparison.Ordinal);
+                verifiedRuns.Add(projectedRun);
+            }
+
+            return legacyRuns.Concat(verifiedRuns).OrderByDescending(r => r.Date).ToList();
         }
 
         #endregion
+
+        private DanCourseRunRelation createRunRelation(CourseRunResult run)
+        {
+            long runDateMs = run.Date.ToUnixTimeMilliseconds();
+            long startedAtMs = run.TrackResults.Count == 0
+                ? runDateMs
+                : run.TrackResults.Min(t => t.Date).ToUnixTimeMilliseconds();
+            long? completedAtMs = run.Status == CourseRunStatus.InProgress ? null : runDateMs;
+            string evidence = JsonSerializer.Serialize(new { run.EnvironmentSnapshotJson, run.ModsJson });
+
+            return new DanCourseRunRelation
+            {
+                RunId = run.RunId,
+                CourseId = run.CourseId,
+                CourseContentHash = run.ContentHash,
+                DefinitionVersion = 0,
+                Status = toRelationStatus(run.Status),
+                StartedAtMs = startedAtMs,
+                CompletedAtMs = completedAtMs,
+                Tracks = run.TrackResults.Select(track => new DanCourseTrackRelation
+                {
+                    RunId = run.RunId,
+                    Order = track.Order,
+                    BeatmapMd5 = track.BeatmapMd5,
+                    ScoreId = track.ScoreId,
+                    ScoreHash = track.ScoreHash,
+                    StartHealth = track.StartHealth,
+                    EndHealth = track.EndHealth,
+                    Status = toRelationStatus(track.State),
+                    EvidenceJson = evidence,
+                }).ToArray(),
+            };
+        }
+
+        private DanCourseScoreIdentity? resolveScoreIdentity(Guid scoreId)
+        {
+            if (realm == null)
+                return null;
+
+            return realm.Run(r =>
+            {
+                ScoreInfo? score = r.Find<ScoreInfo>(scoreId);
+                if (score == null)
+                    return null;
+
+                return new DanCourseScoreIdentity
+                {
+                    ScoreHash = score.Hash,
+                    BeatmapMd5 = score.BeatmapInfo?.MD5Hash ?? string.Empty,
+                    DanMode = score.DanMode,
+                };
+            });
+        }
+
+        private static DanCourseRunStatus toRelationStatus(CourseRunStatus status) => status switch
+        {
+            CourseRunStatus.Cleared => DanCourseRunStatus.Cleared,
+            CourseRunStatus.Failed => DanCourseRunStatus.Failed,
+            CourseRunStatus.Aborted => DanCourseRunStatus.Aborted,
+            _ => DanCourseRunStatus.InProgress,
+        };
+
+        private static DanCourseTrackStatus toRelationStatus(CourseTrackState status) => status switch
+        {
+            CourseTrackState.Passed => DanCourseTrackStatus.Passed,
+            CourseTrackState.Failed or CourseTrackState.ImportFailed => DanCourseTrackStatus.Failed,
+            _ => DanCourseTrackStatus.Pending,
+        };
 
         private static string fileNameFor(Guid id) => $"{id}{extension}";
 
