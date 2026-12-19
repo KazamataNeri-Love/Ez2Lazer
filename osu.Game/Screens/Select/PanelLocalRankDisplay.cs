@@ -81,7 +81,19 @@ namespace osu.Game.Screens.Select
         /// </summary>
         private readonly List<LocalScoreEntry> localScores = new List<LocalScoreEntry>();
 
+        private readonly Bindable<ScoreRank?> currentRank = new Bindable<ScoreRank?>();
+
         public bool HasRank => updateable.Rank != null;
+
+        /// <summary>
+        /// 只读本地最佳评级，与 <see cref="UpdateableRank"/> 同源，供外部点灯色带订阅。
+        /// </summary>
+        public IBindable<ScoreRank?> Rank => currentRank;
+
+        /// <summary>
+        /// 当前显示的本地评级；无本地成绩时为 <c>null</c>。
+        /// </summary>
+        public ScoreRank? CurrentRank => currentRank.Value;
 
         public PanelLocalRankDisplay(BeatmapInfo? beatmap = null)
         {
@@ -235,6 +247,7 @@ namespace osu.Game.Screens.Select
         {
             updateable.Rank = rank;
             updateable.Alpha = rank != null ? 1 : 0;
+            currentRank.Value = rank;
         }
 
         protected override void Dispose(bool isDisposing)
