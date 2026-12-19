@@ -744,9 +744,25 @@ namespace osu.Game.EzOsuGame.Localization
             "谱面布局",
             "Song select layout");
 
-        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_COMPONENTS = new EzLocalizationManager.EzLocalisableString(
-            "组件布局",
-            "Component layout");
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_GENERAL = new EzLocalizationManager.EzLocalisableString(
+            "卡片",
+            "Card");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_INSPECTOR = new EzLocalizationManager.EzLocalisableString(
+            "组件",
+            "Component");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_LIBRARY = new EzLocalizationManager.EzLocalisableString(
+            "卡片组件库",
+            "Card parts");
+
+        public static readonly LocalisableString CARD_LIBRARY_RAIL_PRIMARY = new EzLocalizationManager.EzLocalisableString(
+            "卡片",
+            "Card");
+
+        public static readonly LocalisableString CARD_INSPECTOR_NO_SELECTION = new EzLocalizationManager.EzLocalisableString(
+            "在预览画布或「卡片」实例列表中点击组件以选中并编辑属性。",
+            "Click a component on the preview canvas or in the Card instance list to edit its properties.");
 
         public static readonly LocalisableString GROUP_SONG_SELECT_CARD_BACKGROUND = new EzLocalizationManager.EzLocalisableString(
             "背景布局",

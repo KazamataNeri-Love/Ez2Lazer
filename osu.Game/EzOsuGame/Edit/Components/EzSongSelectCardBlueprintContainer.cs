@@ -142,6 +142,8 @@ namespace osu.Game.EzOsuGame.Edit.Components
     {
         private readonly SelectionSource selection;
         private readonly List<ISerialisableDrawable> registeredItems = new List<ISerialisableDrawable>();
+        private bool isLoadedComplete;
+        private string? pendingSelectionId;
         private readonly Action<IReadOnlyList<EzSongSelectCardBlueprintProxy>>? onTransformCommitted;
         private readonly Action<IReadOnlyList<string>>? onDeleteRequested;
         private readonly Action<IReadOnlyList<string>>? onBringToFrontRequested;
@@ -223,6 +225,14 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             base.LoadComplete();
             SelectedItems.BindTo(selection.Value);
+            isLoadedComplete = true;
+
+            if (pendingSelectionId != null)
+            {
+                string idToSelect = pendingSelectionId;
+                pendingSelectionId = null;
+                SelectById(idToSelect);
+            }
         }
 
         public void SetItems(IEnumerable<EzSongSelectCardBlueprintProxy> newItems)
@@ -241,6 +251,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         public void SelectById(string? instanceId)
         {
+            if (!isLoadedComplete)
+            {
+                pendingSelectionId = instanceId ?? string.Empty;
+                return;
+            }
+
             SelectedItems.Clear();
 
             if (string.IsNullOrEmpty(instanceId))

@@ -11,6 +11,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Platform;
+using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.Localization;
@@ -129,8 +130,8 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 return;
 
             PreviewCardType = cardType;
-            PreviewCardTypeChanged?.Invoke(cardType);
             ensureValidSelection();
+            PreviewCardTypeChanged?.Invoke(cardType);
         }
 
         public static void SelectInstance(string instanceId)
@@ -255,9 +256,9 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
     }
 
     /// <summary>
-    /// 选歌卡片「组件布局」小节：卡片类型、高度滑条、严格过滤的新增组件库、多实例列表（Z-order/真删）与 9 宫格属性面板。
+    /// 选歌卡片「卡片」小节：总开关、卡片类型下拉、当前卡片高度滑条与紧凑实例列表（底 → 顶）。
     /// </summary>
-    public partial class EzSongSelectCardComponentsSection : EzSkinEditorSettingsGroup
+    public partial class EzSongSelectCardGeneralSection : EzSkinEditorSettingsGroup
     {
         [Resolved]
         private Ez2ConfigManager ezConfig { get; set; } = null!;
@@ -268,29 +269,11 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         private readonly Bindable<EzSongSelectCardType> cardTypeBindable = new Bindable<EzSongSelectCardType>(EzSongSelectCardEditorState.PreviewCardType);
         private readonly BindableFloat cardHeightBindable = new BindableFloat { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
 
-        private readonly BindableBool elementVisibleBindable = new BindableBool(true);
-        private readonly BindableFloat elementXBindable = new BindableFloat { MinValue = -600f, MaxValue = 600f, Precision = 1f };
-        private readonly BindableFloat elementYBindable = new BindableFloat { MinValue = -300f, MaxValue = 300f, Precision = 1f };
-        private readonly BindableFloat elementScaleXBindable = new BindableFloat { MinValue = -5f, MaxValue = 5f, Precision = 0.05f };
-        private readonly BindableFloat elementScaleYBindable = new BindableFloat { MinValue = -5f, MaxValue = 5f, Precision = 0.05f };
-        private readonly BindableFloat elementRotationBindable = new BindableFloat { MinValue = -180f, MaxValue = 180f, Precision = 1f };
-        private readonly BindableFloat elementSizeBindable = new BindableFloat { MinValue = EzSongSelectCardConfig.MIN_ELEMENT_SIZE, MaxValue = 120f, Precision = 0.5f };
-        private readonly Bindable<EzCardAnchor> elementAnchorBindable = new Bindable<EzCardAnchor>(EzCardAnchor.TopLeft);
-        private readonly Bindable<EzCardAnchor> elementOriginBindable = new Bindable<EzCardAnchor>(EzCardAnchor.TopLeft);
-        private readonly BindableBool useThemeGlyphsBindable = new BindableBool(true);
-        private readonly Bindable<string> themeNameBindable = new Bindable<string>(string.Empty);
-        private readonly BindableBool dynamicStarColourBindable = new BindableBool(true);
-
-        private FillFlowContainer cardLibraryFlow = null!;
         private FillFlowContainer instanceListFlow = null!;
-        private OsuSpriteText selectedLabel = null!;
-        private FillFlowContainer selectedPropsContainer = null!;
-        private FillFlowContainer starGlyphPropsContainer = null!;
-        private EzFastOptionalStringDropdown themeDropdown = null!;
         private bool suppressWrite;
 
-        public EzSongSelectCardComponentsSection()
-            : base(EzEditorStrings.GROUP_SONG_SELECT_CARD_COMPONENTS)
+        public EzSongSelectCardGeneralSection()
+            : base(EzEditorStrings.GROUP_SONG_SELECT_CARD_GENERAL)
         {
             Spacing = new Vector2(0, 8);
         }
@@ -299,8 +282,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         private void load()
         {
             EzSongSelectCardEditorState.EnsureLoaded(storage);
-            EzGameThemeCandidates.Refresh(storage);
-
             var customCardEnabled = ezConfig.GetBindable<bool>(Ez2Setting.SongSelectCustomCardEnabled);
 
             Children = new Drawable[]
@@ -320,20 +301,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                     LabelText = "当前卡片高度 (Height)",
                     Current = cardHeightBindable,
                     KeyboardStep = 1f,
-                },
-                new OsuSpriteText
-                {
-                    RelativeSizeAxes = Axes.X,
-                    Text = "组件库（点击新增实例）",
-                    Font = OsuFont.Default.With(size: 13, weight: FontWeight.SemiBold),
-                    Colour = Color4.White.Opacity(0.85f),
-                },
-                cardLibraryFlow = new FillFlowContainer
-                {
-                    RelativeSizeAxes = Axes.X,
-                    AutoSizeAxes = Axes.Y,
-                    Direction = FillDirection.Full,
-                    Spacing = new Vector2(6),
                 },
                 new Box
                 {
@@ -356,12 +323,221 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                     Direction = FillDirection.Vertical,
                     Spacing = new Vector2(0, 4),
                 },
-                new Box
+            };
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            cardTypeBindable.BindValueChanged(e => EzSongSelectCardEditorState.SetPreviewCardType(e.NewValue));
+            cardHeightBindable.BindValueChanged(e =>
+            {
+                if (suppressWrite)
+                    return;
+
+                var cardType = EzSongSelectCardEditorState.PreviewCardType;
+                EzSongSelectCardEditorState.MutateAndSave(storage, cfg => cfg.GetCardConfig(cardType).Height = e.NewValue);
+            });
+
+            EzSongSelectCardEditorState.ConfigChanged += onExternalConfigChanged;
+            EzSongSelectCardEditorState.SelectionChanged += onExternalSelectionChanged;
+            EzSongSelectCardEditorState.PreviewCardTypeChanged += onExternalCardTypeChanged;
+
+            rebuildInstanceList();
+            syncFromState();
+        }
+
+        private void onExternalConfigChanged(EzSongSelectCardConfig _) => Schedule(() =>
+        {
+            if (IsDisposed)
+                return;
+
+            rebuildInstanceList();
+            syncFromState();
+        });
+
+        private void onExternalSelectionChanged(string _) => Schedule(() =>
+        {
+            if (IsDisposed)
+                return;
+
+            rebuildInstanceList();
+        });
+
+        private void onExternalCardTypeChanged(EzSongSelectCardType cardType) => Schedule(() =>
+        {
+            if (IsDisposed)
+                return;
+
+            suppressWrite = true;
+            try
+            {
+                cardTypeBindable.Value = cardType;
+            }
+            finally
+            {
+                suppressWrite = false;
+            }
+
+            rebuildInstanceList();
+            syncFromState();
+        });
+
+        private void rebuildInstanceList()
+        {
+            instanceListFlow.Clear();
+
+            var config = EzSongSelectCardEditorState.EnsureLoaded(storage);
+            var components = config.GetCardConfig(EzSongSelectCardEditorState.PreviewCardType).Components;
+            string selectedId = EzSongSelectCardEditorState.SelectedInstanceId;
+
+            if (components.Count == 0)
+            {
+                instanceListFlow.Add(new OsuSpriteText
+                {
+                    Text = "（暂无实例，请前往「组件库」添加）",
+                    Font = OsuFont.Default.With(size: 12),
+                    Colour = Color4.White.Opacity(0.5f),
+                });
+                return;
+            }
+
+            for (int i = 0; i < components.Count; i++)
+            {
+                var instance = components[i];
+                bool isSelected = string.Equals(instance.Id, selectedId, StringComparison.Ordinal);
+
+                instanceListFlow.Add(new InstanceRowButton(instance, i, isSelected)
+                {
+                    Action = () => EzSongSelectCardEditorState.SelectInstance(instance.Id),
+                });
+            }
+        }
+
+        private void syncFromState()
+        {
+            suppressWrite = true;
+
+            try
+            {
+                var config = EzSongSelectCardEditorState.EnsureLoaded(storage);
+                var typeConfig = config.GetCardConfig(EzSongSelectCardEditorState.PreviewCardType);
+                cardHeightBindable.Value = typeConfig.Height;
+            }
+            finally
+            {
+                suppressWrite = false;
+            }
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing)
+            {
+                EzSongSelectCardEditorState.ConfigChanged -= onExternalConfigChanged;
+                EzSongSelectCardEditorState.SelectionChanged -= onExternalSelectionChanged;
+                EzSongSelectCardEditorState.PreviewCardTypeChanged -= onExternalCardTypeChanged;
+            }
+
+            base.Dispose(isDisposing);
+        }
+
+        private partial class InstanceRowButton : EzButton
+        {
+            public InstanceRowButton(EzCardComponentInstance instance, int zIndex, bool selected)
+            {
+                RelativeSizeAxes = Axes.X;
+                Height = 28;
+                Anchor = Anchor.TopLeft;
+                Origin = Anchor.TopLeft;
+
+                Add(new Container
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Masking = true,
+                    CornerRadius = 5,
+                    BorderThickness = selected ? 1.5f : 1f,
+                    BorderColour = selected ? new Color4(0.29f, 0.76f, 1f, 1f) : Color4.White.Opacity(0.14f),
+                    Children = new Drawable[]
+                    {
+                        new Box
+                        {
+                            RelativeSizeAxes = Axes.Both,
+                            Colour = selected ? new Color4(0.12f, 0.30f, 0.45f, 0.9f) : new Color4(0.11f, 0.11f, 0.14f, 0.85f),
+                        },
+                        new Box
+                        {
+                            Anchor = Anchor.CentreLeft,
+                            Origin = Anchor.CentreLeft,
+                            Width = 4,
+                            RelativeSizeAxes = Axes.Y,
+                            Colour = instance.Visible ? new Color4(0.32f, 0.85f, 0.48f, 1f) : Color4.White.Opacity(0.2f),
+                        },
+                        new OsuSpriteText
+                        {
+                            Anchor = Anchor.CentreLeft,
+                            Origin = Anchor.CentreLeft,
+                            X = 10,
+                            Text = $"#{zIndex}  {instance.Type}  [{instance.Id}]",
+                            Font = OsuFont.Default.With(size: 11.5f, weight: selected ? FontWeight.Bold : FontWeight.Medium),
+                            Colour = instance.Visible ? Color4.White : Color4.White.Opacity(0.55f),
+                        },
+                    },
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// 选歌卡片「组件」属性检查器小节（仿写 <see cref="EzSkinEditorHudWorkspaceSection"/>）：
+    /// 未选中仅显示提示文字；选中后展示完整变换、9 宫格 Anchor/Origin、层级、真删与星级私有属性。
+    /// </summary>
+    public partial class EzSongSelectCardInspectorSection : EzSkinEditorSettingsGroup
+    {
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+        private readonly BindableBool elementVisibleBindable = new BindableBool(true);
+        private readonly BindableFloat elementXBindable = new BindableFloat { MinValue = -600f, MaxValue = 600f, Precision = 1f };
+        private readonly BindableFloat elementYBindable = new BindableFloat { MinValue = -300f, MaxValue = 300f, Precision = 1f };
+        private readonly BindableFloat elementScaleXBindable = new BindableFloat { MinValue = -5f, MaxValue = 5f, Precision = 0.05f };
+        private readonly BindableFloat elementScaleYBindable = new BindableFloat { MinValue = -5f, MaxValue = 5f, Precision = 0.05f };
+        private readonly BindableFloat elementRotationBindable = new BindableFloat { MinValue = -180f, MaxValue = 180f, Precision = 1f };
+        private readonly BindableFloat elementSizeBindable = new BindableFloat { MinValue = EzSongSelectCardConfig.MIN_ELEMENT_SIZE, MaxValue = 120f, Precision = 0.5f };
+        private readonly Bindable<EzCardAnchor> elementAnchorBindable = new Bindable<EzCardAnchor>(EzCardAnchor.TopLeft);
+        private readonly Bindable<EzCardAnchor> elementOriginBindable = new Bindable<EzCardAnchor>(EzCardAnchor.TopLeft);
+        private readonly BindableBool useThemeGlyphsBindable = new BindableBool(true);
+        private readonly Bindable<string> themeNameBindable = new Bindable<string>(string.Empty);
+        private readonly BindableBool dynamicStarColourBindable = new BindableBool(true);
+
+        private OsuSpriteText noSelectionMessage = null!;
+        private OsuSpriteText selectedLabel = null!;
+        private FillFlowContainer selectedPropsContainer = null!;
+        private FillFlowContainer starGlyphPropsContainer = null!;
+        private EzFastOptionalStringDropdown themeDropdown = null!;
+        private bool suppressWrite;
+
+        public EzSongSelectCardInspectorSection()
+            : base(EzEditorStrings.GROUP_SONG_SELECT_CARD_INSPECTOR)
+        {
+            Spacing = new Vector2(0, 8);
+        }
+
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            EzSongSelectCardEditorState.EnsureLoaded(storage);
+            EzGameThemeCandidates.Refresh(storage);
+
+            Children = new Drawable[]
+            {
+                noSelectionMessage = new OsuSpriteText
                 {
                     RelativeSizeAxes = Axes.X,
-                    Height = 1,
-                    Colour = Color4.White.Opacity(0.12f),
-                    Margin = new MarginPadding { Vertical = 4 },
+                    Text = EzEditorStrings.CARD_INSPECTOR_NO_SELECTION,
+                    Font = OsuFont.Default.With(size: 13),
+                    Colour = Color4.White.Opacity(0.75f),
                 },
                 selectedLabel = new OsuSpriteText
                 {
@@ -509,16 +685,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         {
             base.LoadComplete();
 
-            cardTypeBindable.BindValueChanged(e => EzSongSelectCardEditorState.SetPreviewCardType(e.NewValue));
-            cardHeightBindable.BindValueChanged(e =>
-            {
-                if (suppressWrite)
-                    return;
-
-                var cardType = EzSongSelectCardEditorState.PreviewCardType;
-                EzSongSelectCardEditorState.MutateAndSave(storage, cfg => cfg.GetCardConfig(cardType).Height = e.NewValue);
-            });
-
             elementVisibleBindable.BindValueChanged(e => mutateSelectedInstance(i => i.Visible = e.NewValue));
             elementXBindable.BindValueChanged(e => mutateSelectedInstance(i => i.X = e.NewValue));
             elementYBindable.BindValueChanged(e => mutateSelectedInstance(i => i.Y = e.NewValue));
@@ -538,42 +704,29 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 EzSongSelectCardEditorState.MutateAndSave(storage, cfg => cfg.UseDynamicStarRatingColour = e.NewValue);
             });
 
-            EzSongSelectCardEditorState.ConfigChanged += onExternalConfigChanged;
+            EzSongSelectCardEditorState.ConfigChanged += onExternalStateChanged;
             EzSongSelectCardEditorState.SelectionChanged += onExternalSelectionChanged;
             EzSongSelectCardEditorState.PreviewCardTypeChanged += onExternalCardTypeChanged;
 
-            rebuildLibraryCards();
-            rebuildInstanceList();
             syncFromState();
         }
 
-        private void onExternalConfigChanged(EzSongSelectCardConfig _) => Schedule(() =>
+        private void onExternalStateChanged(EzSongSelectCardConfig _) => Schedule(() =>
         {
-            if (IsDisposed)
-                return;
-
-            rebuildInstanceList();
-            syncFromState();
+            if (!IsDisposed)
+                syncFromState();
         });
 
         private void onExternalSelectionChanged(string _) => Schedule(() =>
         {
-            if (IsDisposed)
-                return;
-
-            rebuildInstanceList();
-            syncFromState();
+            if (!IsDisposed)
+                syncFromState();
         });
 
-        private void onExternalCardTypeChanged(EzSongSelectCardType cardType) => Schedule(() =>
+        private void onExternalCardTypeChanged(EzSongSelectCardType _) => Schedule(() =>
         {
-            if (IsDisposed)
-                return;
-
-            cardTypeBindable.Value = cardType;
-            rebuildLibraryCards();
-            rebuildInstanceList();
-            syncFromState();
+            if (!IsDisposed)
+                syncFromState();
         });
 
         private void mutateSelectedInstance(Action<EzCardComponentInstance> mutator)
@@ -611,52 +764,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             themeDropdown.Items = items;
         }
 
-        private void rebuildLibraryCards()
-        {
-            cardLibraryFlow.Clear();
-
-            var cardType = EzSongSelectCardEditorState.PreviewCardType;
-
-            foreach (var entry in EzSongSelectCardElementCatalog.ForCardType(cardType))
-            {
-                cardLibraryFlow.Add(new CardLibraryButton(entry)
-                {
-                    Action = () => EzSongSelectCardEditorState.AddComponentInstance(storage, cardType, entry.Key),
-                });
-            }
-        }
-
-        private void rebuildInstanceList()
-        {
-            instanceListFlow.Clear();
-
-            var config = EzSongSelectCardEditorState.EnsureLoaded(storage);
-            var components = config.GetCardConfig(EzSongSelectCardEditorState.PreviewCardType).Components;
-            string selectedId = EzSongSelectCardEditorState.SelectedInstanceId;
-
-            if (components.Count == 0)
-            {
-                instanceListFlow.Add(new OsuSpriteText
-                {
-                    Text = "（暂无实例，点击上方组件库添加）",
-                    Font = OsuFont.Default.With(size: 12),
-                    Colour = Color4.White.Opacity(0.5f),
-                });
-                return;
-            }
-
-            for (int i = 0; i < components.Count; i++)
-            {
-                var instance = components[i];
-                bool isSelected = string.Equals(instance.Id, selectedId, StringComparison.Ordinal);
-
-                instanceListFlow.Add(new InstanceRowButton(instance, i, isSelected)
-                {
-                    Action = () => EzSongSelectCardEditorState.SelectInstance(instance.Id),
-                });
-            }
-        }
-
         private void syncFromState()
         {
             suppressWrite = true;
@@ -665,20 +772,20 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             {
                 var config = EzSongSelectCardEditorState.EnsureLoaded(storage);
                 var cardType = EzSongSelectCardEditorState.PreviewCardType;
-                var typeConfig = config.GetCardConfig(cardType);
-
-                cardHeightBindable.Value = typeConfig.Height;
-
                 var instance = EzSongSelectCardEditorState.GetSelectedInstance(config, cardType);
 
                 if (instance == null)
                 {
-                    selectedLabel.Text = "未选中组件实例";
-                    selectedPropsContainer.Alpha = 0.35f;
+                    noSelectionMessage.Alpha = 1;
+                    selectedLabel.Alpha = 0;
+                    selectedPropsContainer.Alpha = 0;
+                    starGlyphPropsContainer.Alpha = 0;
                     return;
                 }
 
-                selectedPropsContainer.Alpha = 1f;
+                noSelectionMessage.Alpha = 0;
+                selectedLabel.Alpha = 1;
+                selectedPropsContainer.Alpha = 1;
                 selectedLabel.Text = $"当前实例：{EzSongSelectCardElementCatalog.GetDisplayName(instance.Type)} [{instance.Id}]";
 
                 elementVisibleBindable.Value = instance.Visible;
@@ -712,94 +819,121 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         {
             if (isDisposing)
             {
-                EzSongSelectCardEditorState.ConfigChanged -= onExternalConfigChanged;
+                EzSongSelectCardEditorState.ConfigChanged -= onExternalStateChanged;
                 EzSongSelectCardEditorState.SelectionChanged -= onExternalSelectionChanged;
                 EzSongSelectCardEditorState.PreviewCardTypeChanged -= onExternalCardTypeChanged;
             }
 
             base.Dispose(isDisposing);
         }
+    }
 
-        private partial class CardLibraryButton : EzButton
+    /// <summary>
+    /// 选歌卡片「组件库」独立 Tab（仿写 <see cref="EzSkinEditorComponentLibrarySection"/>）：
+    /// 严格按卡片类型过滤（4 / 13 / 16 项），复用共享 <see cref="EzComponentLibraryCardButton"/> 与真实组件工厂。
+    /// </summary>
+    public partial class EzSongSelectCardLibrarySection : EzSkinEditorSettingsGroup
+    {
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+        [Resolved(canBeNull: true)]
+        private Ez2ConfigManager? ezConfig { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private IBindable<WorkingBeatmap>? workingBeatmap { get; set; }
+
+        private FillFlowContainer cardLibraryFlow = null!;
+
+        public EzSongSelectCardLibrarySection()
+            : base(
+                EzEditorStrings.GROUP_SONG_SELECT_CARD_LIBRARY,
+                EzEditorStrings.CARD_LIBRARY_RAIL_PRIMARY,
+                EzEditorStrings.LIBRARY_RAIL_COMPONENT)
         {
-            public CardLibraryButton(EzSongSelectCardElementCatalog.Entry entry)
-            {
-                Width = 148;
-                Height = 36;
-                Anchor = Anchor.TopLeft;
-                Origin = Anchor.TopLeft;
+            Spacing = new Vector2(0, 8);
+        }
 
-                Add(new Container
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            EzSongSelectCardEditorState.EnsureLoaded(storage);
+
+            Children = new Drawable[]
+            {
+                new OsuSpriteText
                 {
-                    RelativeSizeAxes = Axes.Both,
-                    Masking = true,
-                    CornerRadius = 6,
-                    BorderThickness = 1f,
-                    BorderColour = Color4.White.Opacity(0.24f),
-                    Children = new Drawable[]
-                    {
-                        new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = new Color4(0.14f, 0.16f, 0.22f, 0.9f),
-                        },
-                        new OsuSpriteText
-                        {
-                            Anchor = Anchor.CentreLeft,
-                            Origin = Anchor.CentreLeft,
-                            X = 10,
-                            Text = $"+ {entry.DisplayName}",
-                            Font = OsuFont.Default.With(size: 11f, weight: FontWeight.Medium),
-                            Colour = Color4.White,
-                        },
-                    },
+                    RelativeSizeAxes = Axes.X,
+                    Text = SectionTitle,
+                    Font = OsuFont.Default.With(size: 15, weight: FontWeight.SemiBold),
+                },
+                new Box
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 1,
+                    Colour = Colour4.White.Opacity(0.1f),
+                    Margin = new MarginPadding { Vertical = 2 },
+                },
+                cardLibraryFlow = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Vertical,
+                    Spacing = new Vector2(4),
+                },
+            };
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            EzSongSelectCardEditorState.PreviewCardTypeChanged += onPreviewCardTypeChanged;
+            EzSongSelectCardEditorState.PreviewRankChanged += onPreviewRankChanged;
+            rebuildLibraryCards();
+        }
+
+        private void onPreviewCardTypeChanged(EzSongSelectCardType _) => Schedule(() =>
+        {
+            if (!IsDisposed)
+                rebuildLibraryCards();
+        });
+
+        private void onPreviewRankChanged(ScoreRank _) => Schedule(() =>
+        {
+            if (!IsDisposed)
+                rebuildLibraryCards();
+        });
+
+        private void rebuildLibraryCards()
+        {
+            cardLibraryFlow.Clear();
+
+            var cardType = EzSongSelectCardEditorState.PreviewCardType;
+            var previewRank = EzSongSelectCardEditorState.PreviewRank;
+            string globalTheme = ezConfig?.Get<string>(Ez2Setting.GameThemeName) ?? string.Empty;
+
+            foreach (var entry in EzSongSelectCardElementCatalog.ForCardType(cardType))
+            {
+                string key = entry.Key;
+                Drawable preview = EzSongSelectCardVisualFactory.Create(key, workingBeatmap?.Value, previewRank, globalTheme);
+
+                cardLibraryFlow.Add(new EzComponentLibraryCardButton(preview, this, entry.DisplayName)
+                {
+                    Action = () => EzSongSelectCardEditorState.AddComponentInstance(storage, cardType, key),
                 });
             }
         }
 
-        private partial class InstanceRowButton : EzButton
+        protected override void Dispose(bool isDisposing)
         {
-            public InstanceRowButton(EzCardComponentInstance instance, int zIndex, bool selected)
+            if (isDisposing)
             {
-                RelativeSizeAxes = Axes.X;
-                Height = 28;
-                Anchor = Anchor.TopLeft;
-                Origin = Anchor.TopLeft;
-
-                Add(new Container
-                {
-                    RelativeSizeAxes = Axes.Both,
-                    Masking = true,
-                    CornerRadius = 5,
-                    BorderThickness = selected ? 1.5f : 1f,
-                    BorderColour = selected ? new Color4(0.29f, 0.76f, 1f, 1f) : Color4.White.Opacity(0.14f),
-                    Children = new Drawable[]
-                    {
-                        new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = selected ? new Color4(0.12f, 0.30f, 0.45f, 0.9f) : new Color4(0.11f, 0.11f, 0.14f, 0.85f),
-                        },
-                        new Box
-                        {
-                            Anchor = Anchor.CentreLeft,
-                            Origin = Anchor.CentreLeft,
-                            Width = 4,
-                            RelativeSizeAxes = Axes.Y,
-                            Colour = instance.Visible ? new Color4(0.32f, 0.85f, 0.48f, 1f) : Color4.White.Opacity(0.2f),
-                        },
-                        new OsuSpriteText
-                        {
-                            Anchor = Anchor.CentreLeft,
-                            Origin = Anchor.CentreLeft,
-                            X = 10,
-                            Text = $"#{zIndex}  {instance.Type}  [{instance.Id}]",
-                            Font = OsuFont.Default.With(size: 11.5f, weight: selected ? FontWeight.Bold : FontWeight.Medium),
-                            Colour = instance.Visible ? Color4.White : Color4.White.Opacity(0.55f),
-                        },
-                    },
-                });
+                EzSongSelectCardEditorState.PreviewCardTypeChanged -= onPreviewCardTypeChanged;
+                EzSongSelectCardEditorState.PreviewRankChanged -= onPreviewRankChanged;
             }
+
+            base.Dispose(isDisposing);
         }
     }
 
@@ -815,6 +949,8 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         private readonly BindableFloat cornerRadiusBindable = new BindableFloat { MinValue = 0f, MaxValue = EzSongSelectCardConfig.MAX_CORNER_RADIUS, Precision = 1f };
         private readonly Bindable<Colour4> backgroundColourBindable = new Bindable<Colour4>(Color4.White);
         private readonly Bindable<Colour4> tintColourBindable = new Bindable<Colour4>(Color4.White);
+        private readonly BindableBool difficultyTintEnabledBindable = new BindableBool(false);
+        private readonly BindableFloat difficultyTintOpacityBindable = new BindableFloat { MinValue = 0f, MaxValue = 1f, Precision = 0.01f, Value = EzSongSelectCardTypeConfig.DEFAULT_DIFFICULTY_TINT_OPACITY };
 
         private readonly LayerTransformBindables backgroundBindables = new LayerTransformBindables();
         private readonly LayerTransformBindables coverBindables = new LayerTransformBindables();
@@ -864,6 +1000,18 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                     LabelText = "底图染色",
                     Current = tintColourBindable,
                 },
+                new SettingsCheckbox
+                {
+                    LabelText = "按难度渐变染色",
+                    Current = difficultyTintEnabledBindable,
+                },
+                new SettingsSlider<float>
+                {
+                    LabelText = "难度染色强度",
+                    Current = difficultyTintOpacityBindable,
+                    KeyboardStep = 0.01f,
+                    DisplayAsPercentage = true,
+                },
             };
 
             children.AddRange(createLayerControls("自定义底图变换 (Background)", backgroundBindables));
@@ -907,6 +1055,8 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             cornerRadiusBindable.BindValueChanged(e => mutateTypeConfig(c => c.CornerRadius = e.NewValue));
             backgroundColourBindable.BindValueChanged(e => mutateTypeConfig(c => c.BackgroundColour = EzSongSelectCardConfig.NormalizeHexColour(e.NewValue.ToHex(), EzSongSelectCardTypeConfig.DEFAULT_BACKGROUND_COLOUR)));
             tintColourBindable.BindValueChanged(e => mutateTypeConfig(c => c.TintColour = EzSongSelectCardConfig.NormalizeHexColour(e.NewValue.ToHex(), EzSongSelectCardTypeConfig.DEFAULT_TINT_COLOUR)));
+            difficultyTintEnabledBindable.BindValueChanged(e => mutateTypeConfig(c => c.DifficultyTintEnabled = e.NewValue));
+            difficultyTintOpacityBindable.BindValueChanged(e => mutateTypeConfig(c => c.DifficultyTintOpacity = e.NewValue));
 
             bindLayerTransform(backgroundBindables, c => c.Background);
             bindLayerTransform(coverBindables, c => c.Cover);
@@ -971,6 +1121,8 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 cornerRadiusBindable.Value = typeConfig.CornerRadius;
                 backgroundColourBindable.Value = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.BackgroundColour, Color4.Black);
                 tintColourBindable.Value = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.TintColour, Color4.White);
+                difficultyTintEnabledBindable.Value = typeConfig.DifficultyTintEnabled;
+                difficultyTintOpacityBindable.Value = typeConfig.DifficultyTintOpacity;
 
                 backgroundBindables.Apply(typeConfig.Background);
                 coverBindables.Apply(typeConfig.Cover);

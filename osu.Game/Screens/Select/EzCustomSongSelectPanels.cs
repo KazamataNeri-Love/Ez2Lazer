@@ -13,6 +13,7 @@ using osu.Framework.Extensions;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Extensions.LocalisationExtensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shapes;
@@ -59,6 +60,7 @@ namespace osu.Game.Screens.Select
     public static class EzCustomCardLayoutCalculator
     {
         public const string LAYER_BACKGROUND_BOX = "BackgroundBox";
+        public const string LAYER_DIFFICULTY_TINT = "DifficultyTintLayer";
         public const string LAYER_COVER = "CoverLayer";
         public const string LAYER_CUSTOM_BACKGROUND = "CustomBackgroundLayer";
         public const string LAYER_LAMP_STRIP = "LampStrip";
@@ -70,6 +72,7 @@ namespace osu.Game.Screens.Select
         public static readonly string[] LAYER_ORDER =
         {
             LAYER_BACKGROUND_BOX,
+            LAYER_DIFFICULTY_TINT,
             LAYER_COVER,
             LAYER_CUSTOM_BACKGROUND,
             LAYER_LAMP_STRIP,
@@ -365,6 +368,7 @@ namespace osu.Game.Screens.Select
 
         protected Container CardClipContainer { get; private set; } = null!;
         protected Box CardBackgroundBox { get; private set; } = null!;
+        protected Box DifficultyTintLayer { get; private set; } = null!;
         protected Container CoverLayer { get; private set; } = null!;
         protected Sprite CustomBackgroundSprite { get; private set; } = null!;
         protected Box LampStrip { get; private set; } = null!;
@@ -394,7 +398,7 @@ namespace osu.Game.Screens.Select
             var typeConfig = CurrentTypeConfig;
             Height = typeConfig.Height;
 
-            // 严格固化图层顺序：BackgroundBox < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
+            // 严格固化图层顺序：BackgroundBox < DifficultyTintLayer < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
             Content.Children = new Drawable[]
             {
                 CardClipContainer = new Container
@@ -409,6 +413,12 @@ namespace osu.Game.Screens.Select
                             Name = EzCustomCardLayoutCalculator.LAYER_BACKGROUND_BOX,
                             RelativeSizeAxes = Axes.Both,
                             Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.BackgroundColour, Color4.FromHsl(new Vector4(0.66f, 0.1f, 0.15f, 1f))),
+                        },
+                        DifficultyTintLayer = new Box
+                        {
+                            Name = EzCustomCardLayoutCalculator.LAYER_DIFFICULTY_TINT,
+                            RelativeSizeAxes = Axes.Both,
+                            Alpha = 0,
                         },
                         CoverLayer = new Container
                         {
@@ -531,6 +541,24 @@ namespace osu.Game.Screens.Select
             EzCustomCardLayoutCalculator.ApplyLayerTransform(CustomBackgroundSprite, bgTransform);
         }
 
+        protected void ApplyDifficultyTint(Color4 diffColour)
+        {
+            var typeConfig = CurrentTypeConfig;
+            float opacity = Math.Clamp(typeConfig.DifficultyTintOpacity, 0f, 1f);
+
+            if (!typeConfig.DifficultyTintEnabled || opacity <= 0f)
+            {
+                DifficultyTintLayer.Alpha = 0f;
+                return;
+            }
+
+            ColourInfo tint = ColourInfo.GradientHorizontal(diffColour.Opacity(opacity), diffColour.Opacity(0f));
+            if (!DifficultyTintLayer.Colour.Equals(tint))
+                DifficultyTintLayer.Colour = tint;
+
+            DifficultyTintLayer.Alpha = 1f;
+        }
+
         protected void ApplyLampColour(ScoreRank? rank)
         {
             if (rank == null || CurrentTypeConfig.LampStripWidth <= 0)
@@ -583,6 +611,8 @@ namespace osu.Game.Screens.Select
         internal Vector2 CustomBackgroundDisplaySize => new Vector2(
             CustomBackgroundSprite.Size.X * MathF.Abs(CustomBackgroundSprite.Scale.X),
             CustomBackgroundSprite.Size.Y * MathF.Abs(CustomBackgroundSprite.Scale.Y));
+
+        internal (ColourInfo Colour, float Alpha) DifficultyTintState => (DifficultyTintLayer.Colour, DifficultyTintLayer.Alpha);
 
         internal (Color4 Colour, float Alpha, float Width) LampStripState => (LampStrip.Colour, LampStrip.Alpha, LampStrip.Width);
 
@@ -1067,6 +1097,9 @@ namespace osu.Game.Screens.Select
         [Resolved]
         private OverlayColourProvider colourProvider { get; set; } = null!;
 
+        [Resolved]
+        private OsuColour colours { get; set; } = null!;
+
         protected BeatmapInfo Beatmap => ((GroupedBeatmap)Item!.Model).Beatmap;
 
         private bool supportsEzAnalysis => EzSSRUnit.SupportsRuleset(Ruleset.Value.OnlineID);
@@ -1395,6 +1428,7 @@ namespace osu.Game.Screens.Select
             base.ApplyCustomCardStyle();
             updateCoverRetrievalState();
             ApplyLampColour(currentRank);
+            updateDifficultyTint();
         }
 
         private void onGlobalGameThemeChanged(ValueChangedEvent<string> e)
@@ -1635,6 +1669,19 @@ namespace osu.Game.Screens.Select
             clearEzAnalysisBinding();
         }
 
+        private void updateDifficultyTint()
+        {
+            var starColour = colours.ForStarDifficulty(lastStarDifficulty.Stars);
+            var diffColour = Item != null
+                ? accentColourProvider?.GetAccentColourFor(Beatmap) ?? starColour
+                : starColour;
+
+            if (AccentColour != diffColour)
+                AccentColour = diffColour;
+
+            ApplyDifficultyTint(diffColour);
+        }
+
         protected override void Update()
         {
             base.Update();
@@ -1656,9 +1703,7 @@ namespace osu.Game.Screens.Select
 
             readoutsWereVisible = visible;
 
-            var diffColour = accentColourProvider?.GetAccentColourFor(Beatmap);
-            if (diffColour != null && AccentColour != diffColour)
-                AccentColour = diffColour;
+            updateDifficultyTint();
         }
 
         private void onWorkingBeatmapInvalidated(WorkingBeatmap working)
@@ -1910,6 +1955,7 @@ namespace osu.Game.Screens.Select
             foreach (var counter in starCounters)
                 counter.Current = (float)starDifficulty.Stars;
 
+            updateDifficultyTint();
             updateEzDisplay();
         }
 

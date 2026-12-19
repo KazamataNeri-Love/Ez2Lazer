@@ -5,24 +5,36 @@ using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Rendering;
+using osu.Framework.Graphics.UserInterface;
 using osu.Framework.Platform;
+using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
+using osu.Game.Beatmaps.Drawables;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Edit.Components;
+using osu.Game.EzOsuGame.Edit.Scenes;
 using osu.Game.EzOsuGame.Edit.Screens;
 using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.Skills.Dan;
 using osu.Game.EzOsuGame.Skills.Mina;
 using osu.Game.EzOsuGame.UI;
+using osu.Game.EzOsuGame.UserInterface;
+using osu.Game.Graphics.Cursor;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Online.Leaderboards;
 using osu.Game.Overlays.Settings;
+using osu.Game.Overlays.SkinEditor;
 using osu.Game.Scoring;
+using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
 using osu.Game.Screens.Select.Filter;
 using osuTK;
 using osuTK.Graphics;
+using osuTK.Input;
 
 namespace osu.Game.Tests.Visual.SongSelect
 {
@@ -236,23 +248,23 @@ namespace osu.Game.Tests.Visual.SongSelect
         public void TestHeightControlsMovedFromLayoutToCardSection()
         {
             EzSongSelectCardLayoutSection layoutSection = null!;
-            EzSongSelectCardComponentsSection componentsSection = null!;
+            EzSongSelectCardGeneralSection generalSection = null!;
 
             AddStep("create editor sections", () =>
             {
                 layoutSection = new EzSongSelectCardLayoutSection { Width = 320 };
-                componentsSection = new EzSongSelectCardComponentsSection { Width = 320 };
+                generalSection = new EzSongSelectCardGeneralSection { Width = 320 };
                 Add(layoutSection);
-                Add(componentsSection);
+                Add(generalSection);
             });
 
             AddAssert("layout section has no height sliders", () =>
                 !layoutSection.ChildrenOfType<SettingsSlider<float>>()
                               .Any(s => s.LabelText.ToString().Contains("高度") || s.LabelText.ToString().Contains("Height")));
 
-            AddAssert("card components section owns card height slider", () =>
-                componentsSection.ChildrenOfType<SettingsSlider<float>>()
-                                 .Any(s => s.LabelText.ToString().Contains("高度") && s.LabelText.ToString().Contains("Height")));
+            AddAssert("card general section owns card height slider", () =>
+                generalSection.ChildrenOfType<SettingsSlider<float>>()
+                              .Any(s => s.LabelText.ToString().Contains("高度") && s.LabelText.ToString().Contains("Height")));
         }
 
         [Test]
@@ -504,6 +516,354 @@ namespace osu.Game.Tests.Visual.SongSelect
                        && star.UseThemeGlyphs.Value
                        && star.ThemeName.Value == originalGlobalTheme;
             });
+        }
+
+        [Test]
+        public void TestVisualFactoryReturnsAllSeventeenRealDrawables()
+        {
+            AddStep("verify all 17 catalog keys return real drawable types", () =>
+            {
+                Assert.That(EzSongSelectCardElementCatalog.ALL.Length, Is.EqualTo(17));
+
+                Assert.That(EzSongSelectCardVisualFactory.Create("Title"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Artist"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Status"), Is.InstanceOf<BeatmapSetOnlineStatusPill>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Spread"), Is.InstanceOf<PanelBeatmapSet.SpreadDisplay>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("LocalRank"), Is.InstanceOf<UpdateableRank>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Dan"), Is.InstanceOf<EzDisplaySkillsDan>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Difficulty"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Creator"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("KeyMode"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("StarRating"), Is.InstanceOf<EzStarNumberText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Bpm"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("Length"), Is.InstanceOf<OsuSpriteText>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("StarCounter"), Is.InstanceOf<StarCounter>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("SR"), Is.InstanceOf<EzDisplaySR>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("PP"), Is.InstanceOf<EzDisplayPP>());
+                Assert.That(EzSongSelectCardVisualFactory.Create("KPS"), Is.InstanceOf<EzDisplayKps>());
+
+                var tagsDrawable = EzSongSelectCardVisualFactory.Create("Tags");
+                Assert.That(tagsDrawable, Is.InstanceOf<Container>());
+                var tagsContainer = (Container)tagsDrawable;
+                Assert.That(tagsContainer.Width, Is.EqualTo(EzSongSelectCardVisualFactory.TAGS_PREVIEW_WIDTH).Within(0.01f));
+                Assert.That(tagsContainer.Width, Is.GreaterThan(0));
+                Assert.That(tagsContainer.Child, Is.InstanceOf<EzDisplayTag>());
+            });
+        }
+
+        [Test]
+        public void TestFiveTabsAndLibraryCountsAndCardButtonInput()
+        {
+            SongSelectCardSceneStrategy strategy = null!;
+            EzSongSelectCardLibrarySection librarySection = null!;
+            int initialCount = 0;
+
+            AddStep("setup strategy and library section", () =>
+            {
+                EzSongSelectCardEditorState.EnsureLoaded(storage);
+                strategy = new SongSelectCardSceneStrategy();
+
+                EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.GroupedSet);
+                librarySection = new EzSongSelectCardLibrarySection { Width = 320 };
+                Add(librarySection);
+            });
+
+            AddAssert("strategy exposes 5 independent tabs", () =>
+            {
+                var types = strategy.Sections.Select(s => s.GetType()).ToArray();
+                return types.Length == 5
+                       && types[0] == typeof(EzSongSelectCardGeneralSection)
+                       && types[1] == typeof(EzSongSelectCardInspectorSection)
+                       && types[2] == typeof(EzSongSelectCardLibrarySection)
+                       && types[3] == typeof(EzSongSelectCardBackgroundSection)
+                       && types[4] == typeof(EzSongSelectCardLampSection);
+            });
+
+            AddWaitStep("wait for library rebuild", 4);
+
+            AddAssert("GroupedSet yields 4 EzComponentLibraryCardButton items with input disabled on preview", () =>
+            {
+                var buttons = librarySection.ChildrenOfType<EzComponentLibraryCardButton>().ToArray();
+                return buttons.Length == 4
+                       && buttons.All(b => b.Height == EzComponentLibraryCardButton.DEFAULT_THUMBNAIL_HEIGHT + 24)
+                       && buttons.All(b => b.ChildrenOfType<EzComponentLibraryCardButton.DependencyBorrowingContainer>().All(c => !c.PropagatePositionalInputSubTree && !c.PropagateNonPositionalInputSubTree));
+            });
+
+            AddStep("record GroupedSet component count and click first card button", () =>
+            {
+                initialCount = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedSet.Components.Count;
+                librarySection.ChildrenOfType<EzComponentLibraryCardButton>().First().TriggerClick();
+            });
+
+            AddAssert("clicking library button adds a new component instance", () =>
+                EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedSet.Components.Count == initialCount + 1);
+
+            AddStep("switch to GroupedDifficulty", () => EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.GroupedDifficulty));
+            AddWaitStep("wait for library rebuild", 4);
+            AddAssert("GroupedDifficulty yields 13 card buttons", () =>
+                librarySection.ChildrenOfType<EzComponentLibraryCardButton>().Count() == 13);
+
+            AddStep("switch to FlatStandalone", () => EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.FlatStandalone));
+            AddWaitStep("wait for library rebuild", 4);
+            AddAssert("FlatStandalone yields 16 card buttons", () =>
+                librarySection.ChildrenOfType<EzComponentLibraryCardButton>().Count() == 16);
+        }
+
+        [Test]
+        public void TestSetPreviewCardTypeUpdatesSelectionBeforeEvent()
+        {
+            string? observedSelection = null;
+            EzSongSelectCardType? observedType = null;
+
+            AddStep("verify event ordering on SetPreviewCardType", () =>
+            {
+                EzSongSelectCardEditorState.EnsureLoaded(storage);
+                EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.GroupedSet);
+
+                void handler(EzSongSelectCardType type)
+                {
+                    observedType = type;
+                    observedSelection = EzSongSelectCardEditorState.SelectedInstanceId;
+                }
+
+                EzSongSelectCardEditorState.PreviewCardTypeChanged += handler;
+                try
+                {
+                    EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.GroupedDifficulty);
+                }
+                finally
+                {
+                    EzSongSelectCardEditorState.PreviewCardTypeChanged -= handler;
+                }
+
+                Assert.That(observedType, Is.EqualTo(EzSongSelectCardType.GroupedDifficulty));
+                var diffComponents = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components;
+                Assert.That(string.IsNullOrEmpty(observedSelection) || diffComponents.Any(c => c.Id == observedSelection), Is.True);
+            });
+        }
+
+        [Test]
+        public void TestDifficultyTintLayerDefaultsAndToggle()
+        {
+            var config = new EzSongSelectCardConfig();
+            EzSkinEditorSongSelectCardPreviewScreen.PreviewCardDrawable previewCard = null!;
+
+            AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
+            AddBeatmaps(1, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply custom config", () => Carousel.ApplyCustomCardConfig(config, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+            SelectNextSet();
+            WaitForFiltering();
+
+            AddStep("create preview card", () =>
+            {
+                previewCard = new EzSkinEditorSongSelectCardPreviewScreen.PreviewCardDrawable(EzSongSelectCardType.GroupedDifficulty, storage, renderer, string.Empty);
+                Add(previewCard);
+            });
+
+            AddStep("apply initial config to preview", () => previewCard.ApplyConfig(config, ScoreRank.S, string.Empty));
+            AddWaitStep("wait for tint update", 3);
+
+            AddAssert("real and preview GroupedDifficulty cards show difficulty tint", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return panel != null
+                       && panel.DifficultyTintState.Alpha == 1f
+                       && previewCard.DifficultyTintState.Alpha == 1f;
+            });
+
+            AddStep("disable difficulty tint", () =>
+            {
+                var disabled = config.Clone();
+                disabled.GroupedDifficulty.DifficultyTintEnabled = false;
+                Carousel.ApplyCustomCardConfig(disabled);
+                previewCard.ApplyConfig(disabled, ScoreRank.S, string.Empty);
+            });
+
+            AddWaitStep("wait for tint disable", 3);
+
+            AddAssert("real and preview difficulty tint hides when disabled", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return panel != null
+                       && panel.DifficultyTintState.Alpha == 0f
+                       && previewCard.DifficultyTintState.Alpha == 0f;
+            });
+        }
+
+        [Test]
+        public void TestPreviewScreenBlueprintManualInteractions()
+        {
+            EzSkinEditorSongSelectCardPreviewScreen previewScreen = null!;
+            ScreenStack screenStack = null!;
+            string targetId = string.Empty;
+            float initialX = 0f;
+            float initialY = 0f;
+            float initialScaleX = 1f;
+            float initialScaleY = 1f;
+            float initialRotation = 0f;
+
+            AddStep("setup preview screen with known component", () =>
+            {
+                EzSongSelectCardEditorState.EnsureLoaded(storage);
+                EzSongSelectCardEditorState.MutateAndSave(storage, cfg =>
+                {
+                    cfg.GroupedDifficulty.Components =
+                    [
+                        new EzCardComponentInstance("Title", true, 40f, 12f, 28f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft, id: "test-diff-1"),
+                    ];
+                });
+
+                EzSongSelectCardEditorState.SetPreviewCardType(EzSongSelectCardType.GroupedDifficulty);
+                EzSongSelectCardEditorState.SelectInstance("test-diff-1");
+                targetId = "test-diff-1";
+
+                screenStack = new ScreenStack { RelativeSizeAxes = Axes.Both };
+                Add(screenStack);
+                screenStack.Push(previewScreen = new EzSkinEditorSongSelectCardPreviewScreen());
+            });
+
+            AddUntilStep("wait for preview screen and blueprint loaded", () =>
+                previewScreen.IsLoaded
+                && previewScreen.ChildrenOfType<EzSongSelectCardBlueprintContainer>().Any()
+                && previewScreen.ChildrenOfType<SkinBlueprint>().Any()
+                && previewScreen.ChildrenOfType<SelectionBox>().Any());
+
+            AddWaitStep("wait for layout settle", 5);
+
+            AddAssert("initial SelectionBox is visible after LoadComplete", () =>
+            {
+                var selectionBox = previewScreen.ChildrenOfType<SelectionBox>().FirstOrDefault();
+                return selectionBox != null && selectionBox.IsPresent && selectionBox.Alpha > 0;
+            });
+
+            AddStep("record initial transform", () =>
+            {
+                var inst = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components.First(c => c.Id == targetId);
+                initialX = inst.X;
+                initialY = inst.Y;
+                initialScaleX = inst.ScaleX;
+                initialScaleY = inst.ScaleY;
+                initialRotation = inst.Rotation;
+            });
+
+            Vector2 findClearBlueprintPoint()
+            {
+                var bp = previewScreen.ChildrenOfType<SkinBlueprint>().First();
+                var q = bp.ScreenSpaceDrawQuad;
+                var controls = previewScreen.ChildrenOfType<SelectionBoxControl>().Where(b => b.IsPresent).ToArray();
+
+                foreach (float fy in new[] { 0.5f, 0.25f, 0.75f })
+                {
+                    foreach (float fx in new[] { 0.2f, 0.5f, 0.8f, 0.1f, 0.9f })
+                    {
+                        Vector2 candidate = q.TopLeft + (q.TopRight - q.TopLeft) * fx + (q.BottomLeft - q.TopLeft) * fy;
+                        if (!controls.Any(c => c.ScreenSpaceDrawQuad.Contains(candidate)))
+                            return candidate;
+                    }
+                }
+
+                return bp.ScreenSpaceSelectionPoint;
+            }
+
+            AddStep("click blueprint to ensure selection and drag move", () =>
+            {
+                Vector2 start = findClearBlueprintPoint();
+                InputManager.MoveMouseTo(start);
+                InputManager.Click(MouseButton.Left);
+                InputManager.PressButton(MouseButton.Left);
+                InputManager.MoveMouseTo(start + new Vector2(40f, 12f));
+                InputManager.ReleaseButton(MouseButton.Left);
+            });
+
+            AddWaitStep("wait after drag move", 3);
+
+            AddAssert("drag move updates X/Y in config", () =>
+            {
+                var inst = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components.First(c => c.Id == targetId);
+                return inst.X != initialX || inst.Y != initialY;
+            });
+
+            AddStep("hover blueprint for context menu", () =>
+                InputManager.MoveMouseTo(findClearBlueprintPoint()));
+
+            AddWaitStep("wait for hover state", 2);
+
+            AddStep("right click blueprint to open context menu", () => InputManager.Click(MouseButton.Right));
+
+            AddWaitStep("wait for context menu", 3);
+
+            AddAssert("context menu opens with Anchor/Origin/Delete items", () =>
+            {
+                var contextMenu = previewScreen.ChildrenOfType<OsuContextMenuContainer>().FirstOrDefault();
+                var openMenu = contextMenu?.ChildrenOfType<OsuMenu>().FirstOrDefault(m => m.State == MenuState.Open);
+                var hovered = InputManager.HoveredDrawables.Select(d => d.GetType().Name).ToArray();
+                Assert.That(openMenu, Is.Not.Null, $"Menu stayed closed. hovered=[{string.Join(">", hovered)}]");
+
+                var itemTexts = openMenu!.Items.Select(i => i.Text.Value.ToString()).ToArray();
+                return itemTexts.Any(t => t.Contains("Anchor") || t.Contains("锚点"))
+                       && itemTexts.Any(t => t.Contains("Origin") || t.Contains("原点"))
+                       && itemTexts.Any(t => t.Contains("Delete") || t.Contains("删除"));
+            });
+
+            AddStep("dismiss context menu before handle drags", () => InputManager.Key(Key.Escape));
+
+            AddWaitStep("wait for context menu close", 2);
+
+            AddStep("drag bottom-right scale handle", () =>
+            {
+                var box = previewScreen.ChildrenOfType<SelectionBox>().First();
+                var scaleHandle = box.ChildrenOfType<SelectionBoxScaleHandle>().LastOrDefault();
+                Assert.That(scaleHandle, Is.Not.Null, "Scale handle should exist on SelectionBox");
+
+                Vector2 start = scaleHandle!.ScreenSpaceDrawQuad.Centre;
+                InputManager.MoveMouseTo(start);
+                InputManager.PressButton(MouseButton.Left);
+                InputManager.MoveMouseTo(start + new Vector2(36f, 20f));
+                InputManager.ReleaseButton(MouseButton.Left);
+            });
+
+            AddWaitStep("wait after scale drag", 3);
+
+            AddAssert("scale handle drag updates ScaleX or ScaleY in config", () =>
+            {
+                var inst = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components.First(c => c.Id == targetId);
+                return inst.ScaleX != initialScaleX || inst.ScaleY != initialScaleY;
+            });
+
+            AddStep("drag rotation handle", () =>
+            {
+                var box = previewScreen.ChildrenOfType<SelectionBox>().First();
+                var rotHandle = box.ChildrenOfType<SelectionBoxRotationHandle>().FirstOrDefault();
+                Assert.That(rotHandle, Is.Not.Null, "Rotation handle should exist on SelectionBox");
+
+                Vector2 start = rotHandle!.ScreenSpaceDrawQuad.Centre;
+                InputManager.MoveMouseTo(start);
+                InputManager.PressButton(MouseButton.Left);
+                InputManager.MoveMouseTo(start + new Vector2(40f, 30f));
+                InputManager.ReleaseButton(MouseButton.Left);
+            });
+
+            AddWaitStep("wait after rotation drag", 3);
+
+            AddAssert("rotation handle drag updates Rotation in config", () =>
+            {
+                var inst = EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components.First(c => c.Id == targetId);
+                return inst.Rotation != initialRotation;
+            });
+
+            AddStep("trigger true delete via context menu handler", () =>
+            {
+                var handler = previewScreen.ChildrenOfType<EzSongSelectCardSelectionHandler>().First();
+                var proxy = previewScreen.ChildrenOfType<EzSongSelectCardBlueprintProxy>().First(p => p.InstanceId == targetId);
+                handler.OnDeleteRequested?.Invoke([proxy.InstanceId]);
+            });
+
+            AddWaitStep("wait after delete", 3);
+
+            AddAssert("true delete removes instance from config", () =>
+                EzSongSelectCardEditorState.EnsureLoaded(storage).GroupedDifficulty.Components.All(c => c.Id != targetId));
         }
     }
 }
