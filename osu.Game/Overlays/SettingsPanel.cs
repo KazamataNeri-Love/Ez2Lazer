@@ -18,6 +18,7 @@ using osu.Framework.Graphics.Effects;
 using osu.Framework.Graphics.Primitives;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Input.Events;
+using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Framework.Threading;
 using osu.Game.EzOsuGame.Overlays;
@@ -77,6 +78,7 @@ namespace osu.Game.Overlays
         private bool subsectionNavSuppressed;
 
         private bool searchActive;
+        private bool keyBindingSearchFocusSuppressed;
 
         private SettingsSection indexedSection;
 
@@ -308,6 +310,7 @@ namespace osu.Game.Overlays
             this.FadeTo(0, TRANSITION_LENGTH / 2, Easing.OutQuint);
 
             SearchTextBox.HoldFocus = false;
+            keyBindingSearchFocusSuppressed = false;
             if (SearchTextBox.HasFocus)
                 GetContainingFocusManager()!.ChangeFocus(null);
         }
@@ -316,7 +319,9 @@ namespace osu.Game.Overlays
 
         protected override void OnFocus(FocusEvent e)
         {
-            SearchTextBox.TakeFocus();
+            if (!keyBindingSearchFocusSuppressed)
+                SearchTextBox.TakeFocus();
+
             base.OnFocus(e);
         }
 
@@ -335,6 +340,28 @@ namespace osu.Game.Overlays
 
             updateSectionsDisplayReadiness();
         }
+
+        private void logKeyBindingDiag(string phase)
+        {
+            Drawable focusedDrawable = GetContainingInputManager()?.FocusedDrawable;
+            Logger.Log($"[KeyBindingDiag] phase={phase} hasFocus={SearchTextBox?.HasFocus ?? false} holdFocus={SearchTextBox?.HoldFocus ?? false} focused={focusedDrawable?.GetType().FullName ?? "none"} focusedId={focusedDrawable?.GetHashCode().ToString("X8") ?? "-"} gameTimeMs={Time.Current:0.###} frameTimeMs={Clock.ElapsedFrameTime:0.###}", LoggingTarget.Runtime);
+        }
+
+        internal void SuppressKeyBindingSearchFocus()
+        {
+            keyBindingSearchFocusSuppressed = true;
+            SearchTextBox.HoldFocus = false;
+        }
+
+        internal void RestoreKeyBindingSearchFocusNextFrame()
+            => ScheduleAfterChildren(() => Schedule(() =>
+            {
+                if (State.Value != Visibility.Visible || GetContainingInputManager()?.FocusedDrawable is Settings.Sections.Input.KeyBindingRow)
+                    return;
+
+                keyBindingSearchFocusSuppressed = false;
+                SearchTextBox.HoldFocus = true;
+            }));
 
         private void updateSectionsDisplayReadiness()
         {
@@ -380,6 +407,7 @@ namespace osu.Game.Overlays
                     searchBindingAdded = true;
                     SearchTextBox.Current.BindValueChanged(term =>
                     {
+                        logKeyBindingDiag($"SearchTextBox.ValueChanged old={term.OldValue} new={term.NewValue}");
                         SectionsContainer.SearchTerm = term.NewValue;
 
                         searchActive = !string.IsNullOrEmpty(term.NewValue);
