@@ -4,6 +4,7 @@
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
@@ -318,6 +319,69 @@ namespace osu.Game.Tests.Visual.SongSelect
             {
                 var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
                 return panel != null && panel.Height == 96f && panel.Item!.DrawHeight == 96f;
+            });
+        }
+
+        [Test]
+        public void TestPrivateStarGlyphSettingsDoNotMutateGlobalTheme()
+        {
+            string? originalGlobalTheme = null;
+            var config = new EzSongSelectCardConfig();
+            config.Grouped.Elements["StarRating"] = new EzSongSelectCardElementLayout(
+                true,
+                -20f,
+                0f,
+                18f,
+                Anchor.CentreRight,
+                Anchor.CentreRight,
+                useThemeGlyphs: false,
+                themeName: "CustomCardTheme");
+
+            AddStep("record global theme and enable custom cards", () =>
+            {
+                originalGlobalTheme = ezConfig.Get<string>(Ez2Setting.GameThemeName);
+                ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true);
+            });
+
+            AddBeatmaps(1, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply config with private star glyph settings", () => Carousel.ApplyCustomCardConfig(config, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+            SelectNextSet();
+            WaitForFiltering();
+
+            AddAssert("star number reads private UseThemeGlyphs, ThemeName and Anchor/Origin", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                var star = panel?.ChildrenOfType<EzStarNumberText>().FirstOrDefault();
+                return star != null
+                       && !star.UseThemeGlyphs.Value
+                       && !star.IsUsingThemeGlyphs
+                       && star.ThemeName.Value == "CustomCardTheme"
+                       && star.Anchor == Anchor.CentreRight
+                       && star.Origin == Anchor.CentreRight;
+            });
+
+            AddAssert("global GameThemeName is unchanged", () =>
+                ezConfig.Get<string>(Ez2Setting.GameThemeName) == originalGlobalTheme);
+
+            AddStep("clear private ThemeName to follow global theme", () =>
+            {
+                var updated = config.Clone();
+                updated.Grouped.Elements["StarRating"].ThemeName = null;
+                updated.Grouped.Elements["StarRating"].UseThemeGlyphs = true;
+                Carousel.ApplyCustomCardConfig(updated);
+            });
+
+            AddWaitStep("wait for style update", 4);
+
+            AddAssert("star number follows global GameThemeName when private ThemeName is null", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                var star = panel?.ChildrenOfType<EzStarNumberText>().FirstOrDefault();
+                return star != null
+                       && star.UseThemeGlyphs.Value
+                       && star.ThemeName.Value == originalGlobalTheme;
             });
         }
 

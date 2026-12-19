@@ -26,6 +26,7 @@ using osu.Game.Beatmaps;
 using osu.Game.Beatmaps.Drawables;
 using osu.Game.Collections;
 using osu.Game.Database;
+using osu.Game.EzOsuGame;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
@@ -161,24 +162,63 @@ namespace osu.Game.Screens.Select
 
     internal static class EzCustomCardTextureLoader
     {
+        public static IReadOnlyList<string> ListAvailableBackgrounds(Storage? storage)
+        {
+            var results = new List<string>();
+
+            if (storage == null)
+                return results;
+
+            try
+            {
+                string rootPath = storage.GetFullPath(EzModifyPath.SONG_SELECT_PATH);
+
+                if (!Directory.Exists(rootPath))
+                    return results;
+
+                foreach (string file in Directory.EnumerateFiles(rootPath, "*", SearchOption.AllDirectories))
+                {
+                    if (!Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string relative = Path.GetRelativePath(rootPath, file).Replace('\\', '/');
+                    if (!string.IsNullOrWhiteSpace(relative))
+                        results.Add($"{EzModifyPath.SONG_SELECT_PATH}/{relative}");
+                }
+
+                results.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return Array.Empty<string>();
+            }
+
+            return results;
+        }
+
         public static Texture? LoadFromPath(string? path, Storage? storage, IRenderer? renderer)
         {
             if (string.IsNullOrWhiteSpace(path) || renderer == null)
                 return null;
 
             string trimmed = path.Trim();
+            string normalizedRelative = trimmed.Replace('\\', '/');
 
             try
             {
                 Stream? stream = null;
 
-                if (File.Exists(trimmed))
+                if (storage != null && storage.Exists(normalizedRelative))
                 {
-                    stream = File.OpenRead(trimmed);
+                    stream = storage.GetStream(normalizedRelative);
                 }
-                else if (storage != null && storage.Exists(trimmed))
+                else if (storage != null && !string.Equals(trimmed, normalizedRelative, StringComparison.Ordinal) && storage.Exists(trimmed))
                 {
                     stream = storage.GetStream(trimmed);
+                }
+                else if (Path.IsPathRooted(trimmed) && File.Exists(trimmed))
+                {
+                    stream = File.OpenRead(trimmed);
                 }
 
                 if (stream == null)
@@ -388,6 +428,8 @@ namespace osu.Game.Screens.Select
 
         protected static void ApplyElementLayout(Drawable drawable, EzSongSelectCardElementLayout layout, Action<float>? applySize = null)
         {
+            drawable.Anchor = EzSongSelectCardConfig.NormalizeAnchor(layout.Anchor);
+            drawable.Origin = EzSongSelectCardConfig.NormalizeAnchor(layout.Origin);
             drawable.Position = new Vector2(layout.X, layout.Y);
             applySize?.Invoke(layout.Size);
             drawable.Alpha = layout.Visible ? 1 : 0;
@@ -569,13 +611,13 @@ namespace osu.Game.Screens.Select
 
         protected override void ApplyElementLayouts(EzSongSelectCardModeConfig modeConfig)
         {
-            ApplyElementLayout(titleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 8f, 20f)),
+            ApplyElementLayout(titleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
                 size => titleText.Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate, size: size));
-            ApplyElementLayout(artistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f)),
+            ApplyElementLayout(artistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft)),
                 size => artistText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
-            ApplyElementLayout(statusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 54f, 11f)),
+            ApplyElementLayout(statusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft)),
                 size => statusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
-            ApplyElementLayout(spreadDisplaySlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Spread", new EzSongSelectCardElementLayout(true, 96f, 56f, 12f)));
+            ApplyElementLayout(spreadDisplaySlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Spread", new EzSongSelectCardElementLayout(true, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)));
         }
 
         protected override void PrepareForUse()
@@ -761,6 +803,7 @@ namespace osu.Game.Screens.Select
         private bool readoutsWereVisible;
 
         private Bindable<string> gameThemeName = null!;
+        private string? starThemeOverride;
         private string? scratchText;
         private bool showingStoredBaseline;
         private bool subscribedToBeatmapInvalidation;
@@ -911,7 +954,7 @@ namespace osu.Game.Screens.Select
         {
             AuthorText.Colour = colourProvider.Content2;
             gameThemeName = EzConfig.GetBindable<string>(Ez2Setting.GameThemeName);
-            StarNumberText.ThemeName.BindTo(gameThemeName);
+            gameThemeName.BindValueChanged(onGlobalGameThemeChanged, true);
 
             LocalRank.Rank.BindValueChanged(e => ApplyLampColour(e.NewValue), true);
 
@@ -950,68 +993,87 @@ namespace osu.Game.Screens.Select
         {
             base.ApplyCustomCardStyle();
 
-            StarNumberText.UseThemeGlyphs.Value = CurrentConfig.UseThemeStarRatingGlyphs;
+            applyStarGlyphSettings(CurrentModeConfig);
             StarNumberText.UseDynamicColour.Value = CurrentConfig.UseDynamicStarRatingColour;
             ApplyLampColour(LocalRank.CurrentRank);
+        }
+
+        private void onGlobalGameThemeChanged(ValueChangedEvent<string> e)
+        {
+            if (string.IsNullOrWhiteSpace(starThemeOverride))
+                StarNumberText.ThemeName.Value = e.NewValue;
+        }
+
+        private void applyStarGlyphSettings(EzSongSelectCardModeConfig modeConfig)
+        {
+            // 绑定契约："StarRating" 绑定 EzStarNumberText（星级数字及其私有字形属性）；"Difficulty" 绑定难度名文本。
+            EzSongSelectCardElementLayout? starLayout = modeConfig.Elements != null && modeConfig.Elements.TryGetValue("StarRating", out var found)
+                ? found
+                : null;
+
+            StarNumberText.UseThemeGlyphs.Value = starLayout?.UseThemeGlyphs ?? true;
+            starThemeOverride = string.IsNullOrWhiteSpace(starLayout?.ThemeName) ? null : starLayout.ThemeName.Trim();
+            StarNumberText.ThemeName.Value = starThemeOverride ?? gameThemeName.Value;
         }
 
         protected override void ApplyElementLayouts(EzSongSelectCardModeConfig modeConfig)
         {
             if (TitleText != null)
             {
-                ApplyElementLayout(TitleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 6f, 18f)),
+                ApplyElementLayout(TitleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
                     size => TitleText.Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold, size: size));
             }
 
             if (ArtistText != null)
             {
-                ApplyElementLayout(ArtistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 28f, 13f)),
+                ApplyElementLayout(ArtistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft)),
                     size => ArtistText.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: size));
             }
 
             if (StatusPillSlot != null)
             {
-                ApplyElementLayout(StatusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 48f, 10f)),
+                ApplyElementLayout(StatusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft)),
                     size => StatusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
             }
 
-            ApplyElementLayout(LocalRank, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "LocalRank", new EzSongSelectCardElementLayout(true, 12f, 8f, 24f)),
+            ApplyElementLayout(LocalRank, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "LocalRank", new EzSongSelectCardElementLayout(true, 12f, 0f, 24f, Anchor.CentreLeft, Anchor.CentreLeft)),
                 size => LocalRank.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
 
-            ApplyElementLayout(SkillsDanSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Dan", new EzSongSelectCardElementLayout(true, 56f, 8f, 20f)),
+            ApplyElementLayout(SkillsDanSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Dan", new EzSongSelectCardElementLayout(true, 48f, 6f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
                 size => SkillsDanSlot.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
 
-            ApplyElementLayout(VariantText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KeyMode", new EzSongSelectCardElementLayout(true, 80f, 32f, 12f)),
+            ApplyElementLayout(VariantText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KeyMode", new EzSongSelectCardElementLayout(true, -120f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)),
                 size => VariantText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
 
-            ApplyElementLayout(DifficultyText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Difficulty", new EzSongSelectCardElementLayout(true, 16f, 10f, 16f)),
+            // 绑定契约："Difficulty" 为难度名文本；"StarRating" 为星级数字（见 applyStarGlyphSettings）。
+            ApplyElementLayout(DifficultyText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Difficulty", new EzSongSelectCardElementLayout(true, 84f, 8f, 16f, Anchor.TopLeft, Anchor.TopLeft)),
                 size => DifficultyText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
 
-            ApplyElementLayout(AuthorText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Creator", new EzSongSelectCardElementLayout(true, 16f, 32f, 12f)),
+            ApplyElementLayout(AuthorText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Creator", new EzSongSelectCardElementLayout(true, 84f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft)),
                 size => AuthorText.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: size));
 
-            ApplyElementLayout(StarNumberText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarRating", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f)),
+            ApplyElementLayout(StarNumberText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarRating", new EzSongSelectCardElementLayout(true, -16f, 0f, 16f, Anchor.CentreRight, Anchor.CentreRight, useThemeGlyphs: true, themeName: null)),
                 size => StarNumberText.FontSize = size);
 
-            ApplyElementLayout(StarCounterDisplay, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarCounter", new EzSongSelectCardElementLayout(false, 80f, 32f, 14f)),
+            ApplyElementLayout(StarCounterDisplay, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarCounter", new EzSongSelectCardElementLayout(false, -16f, -26f, 14f, Anchor.BottomRight, Anchor.BottomRight)),
                 size => StarCounterDisplay.Scale = new Vector2(Math.Max(0.15f, size / 35f)));
 
-            ApplyElementLayout(DisplaySR, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "SR", new EzSongSelectCardElementLayout(false, 120f, 32f, 14f)),
+            ApplyElementLayout(DisplaySR, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "SR", new EzSongSelectCardElementLayout(false, -96f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
                 size => DisplaySR.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
 
-            ApplyElementLayout(DisplayPP, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "PP", new EzSongSelectCardElementLayout(false, 180f, 32f, 14f)),
+            ApplyElementLayout(DisplayPP, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "PP", new EzSongSelectCardElementLayout(false, -160f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
                 size => DisplayPP.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
 
-            ApplyElementLayout(DisplayKps, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KPS", new EzSongSelectCardElementLayout(false, 240f, 32f, 14f)),
+            ApplyElementLayout(DisplayKps, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KPS", new EzSongSelectCardElementLayout(false, -224f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
                 size => DisplayKps.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
 
-            ApplyElementLayout(DisplayTag, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Tags", new EzSongSelectCardElementLayout(false, 16f, 48f, 12f)),
+            ApplyElementLayout(DisplayTag, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Tags", new EzSongSelectCardElementLayout(false, 200f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft)),
                 size => DisplayTag.Scale = new Vector2(Math.Max(0.2f, size / 14f)));
 
-            ApplyElementLayout(BpmText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Bpm", new EzSongSelectCardElementLayout(false, 130f, 32f, 12f)),
+            ApplyElementLayout(BpmText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Bpm", new EzSongSelectCardElementLayout(false, -16f, 8f, 12f, Anchor.TopRight, Anchor.TopRight)),
                 size => BpmText.Font = OsuFont.Numeric.With(size: size));
 
-            ApplyElementLayout(LengthText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Length", new EzSongSelectCardElementLayout(false, 190f, 32f, 12f)),
+            ApplyElementLayout(LengthText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Length", new EzSongSelectCardElementLayout(false, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)),
                 size => LengthText.Font = OsuFont.Numeric.With(size: size));
         }
 

@@ -12,6 +12,7 @@ namespace osu.Game.EzOsuGame
         public const string NOTE_PATH = @"EzResources/note";
         public const string STAGE_PATH = @"EzResources/Stage";
         public const string PANEL_PATH = @"EzResources/Panel";
+        public const string SONG_SELECT_PATH = @"EzResources/SongSelect";
         public const string COLUMN_PATH = @"EzResources/ColumnLight";
         public const string GAME_THEME_PATH = @"EzResources/GameTheme";
 
