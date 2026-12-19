@@ -13,6 +13,7 @@ using osu.Framework.Testing;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets;
+using osu.Game.Rulesets.Edit;
 using osu.Game.Screens;
 using osu.Game.Screens.Edit;
 using osu.Game.Skinning;
@@ -237,7 +238,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
             }
 
             foreach (var target in EnumerateTargets())
-                blueprintHost.Add(new EzSkinEditorHudBlueprintContainer(target, selectedComponents, PersistLayoutToCurrentSkin));
+                blueprintHost.Add(scene == EzEditorSceneType.SongSelectCard
+                    ? new SongSelectCardBlueprintContainer(target, selectedComponents, PersistLayoutToCurrentSkin)
+                    : new EzSkinEditorHudBlueprintContainer(target, selectedComponents, PersistLayoutToCurrentSkin));
 
             rebuildChangeHandler();
             ActiveTargetChanged?.Invoke();
@@ -344,6 +347,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     container.LoadFromStore();
             }
 
+            if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
+            {
+                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray())
+                    container.LoadFromStore();
+            }
+
             refreshBlueprints();
         }
 
@@ -356,6 +365,17 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             if (wanted == null)
                 yield break;
+
+            if (scene == EzEditorSceneType.SongSelectCard)
+            {
+                if (liveScreen == null || !liveScreen.IsLoaded)
+                    yield break;
+
+                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().Where(c => c.Lookup.Equals(wanted)))
+                    yield return container;
+
+                yield break;
+            }
 
             if (EzSkinEditorLayerOptions.UsesEzLayoutStore(layer))
             {
@@ -524,6 +544,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
             else
                 persistActiveTarget();
 
+            if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
+            {
+                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray())
+                    persistTarget(container);
+            }
+
             if (!HasPendingSkinLayoutSave || liveScreen is not { IsLoaded: true })
                 return;
 
@@ -654,6 +680,21 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 layoutLayer.LayoutTargetsChanged -= onLayoutTargetsChanged;
                 layoutLayer.EditorHidden = false;
             }
+        }
+
+        private partial class SongSelectCardBlueprintContainer : EzSkinEditorHudBlueprintContainer
+        {
+            public SongSelectCardBlueprintContainer(
+                SkinnableContainer targetContainer,
+                BindableList<ISerialisableDrawable> selection,
+                Action? onLayoutMutated = null)
+                : base(targetContainer, selection, onLayoutMutated)
+            {
+            }
+
+            protected override IEnumerable<SelectionBlueprint<ISerialisableDrawable>> ApplySelectionOrder(
+                IEnumerable<SelectionBlueprint<ISerialisableDrawable>> blueprints) =>
+                base.ApplySelectionOrder(blueprints).OrderByDescending(b => (b.Item as Drawable)?.Depth ?? 0f);
         }
     }
 }

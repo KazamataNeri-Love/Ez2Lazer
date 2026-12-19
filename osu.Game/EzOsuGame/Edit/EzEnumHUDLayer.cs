@@ -50,5 +50,14 @@ namespace osu.Game.EzOsuGame.Edit
 
         /// <summary>Current skin layout, global full-screen background components.</summary>
         SkinGlobalBackground,
+
+        /// <summary>Ez layout layer, grouped song-select set card.</summary>
+        SongSelectCardSet,
+
+        /// <summary>Ez layout layer, grouped song-select difficulty card.</summary>
+        SongSelectCardDifficulty,
+
+        /// <summary>Ez layout layer, flat standalone song-select card.</summary>
+        SongSelectCardStandalone,
     }
 }

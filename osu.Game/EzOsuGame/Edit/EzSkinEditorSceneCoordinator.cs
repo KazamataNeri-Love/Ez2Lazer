@@ -277,6 +277,7 @@ namespace osu.Game.EzOsuGame.Edit
         {
             clearBoundScreens();
             boundSongSelectCardPreview = cardPreviewScreen;
+            workspace.BindHudToTarget(cardPreviewScreen, layoutLayer);
             updateScreenSizing();
             tryCompleteSceneLoading(cardPreviewScreen);
         }

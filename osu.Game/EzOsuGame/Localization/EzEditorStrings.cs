@@ -385,6 +385,12 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly LocalisableString LAYER_EZ_HUD = new EzLocalizationManager.EzLocalisableString("Ez HUD", "Ez HUD");
 
+        public static readonly LocalisableString LAYER_CARD_SET = new EzLocalizationManager.EzLocalisableString("曲包卡（分组）", "Set card (grouped)");
+
+        public static readonly LocalisableString LAYER_CARD_DIFFICULTY = new EzLocalizationManager.EzLocalisableString("难度卡（分组）", "Difficulty card (grouped)");
+
+        public static readonly LocalisableString LAYER_CARD_STANDALONE = new EzLocalizationManager.EzLocalisableString("独立卡（不展开）", "Standalone card (flat)");
+
         public static readonly LocalisableString LAYER_EZ_HUD_RULESET = new EzLocalizationManager.EzLocalisableString("Ez HUD（{0}）", "Ez HUD ({0})");
 
         public static readonly LocalisableString LAYER_EZ_PLAYFIELD_RULESET = new EzLocalizationManager.EzLocalisableString("Ez Playfield（{0}）", "Ez Playfield ({0})");
