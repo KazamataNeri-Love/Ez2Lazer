@@ -333,6 +333,74 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         }
 
         [Test]
+        public void RenamedDefinitionProjectsCurrentNameWithoutChangingContentHashOrOutdatedFlag()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore score = createScore(realm, "md5-1", "rename-score", totalScore: 555_555);
+
+                var definition = createDefinition(courseId);
+                definition.Name = "原始卡组名";
+                string originalHash = CourseContentHash.Compute(definition);
+                definition.ContentHash = originalHash;
+                store.SaveDefinition(definition);
+
+                var sourceRun = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "原始卡组名",
+                    ContentHash = originalHash,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(900),
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(createEnvironment()),
+                    ModsJson = "[]",
+                    TrackResults = { createTrack(score) },
+                };
+                store.SaveRunResult(sourceRun);
+
+                var originalHistory = CourseHistoryScreen.LoadHistoryEntries(store, definition);
+                Assert.That(originalHistory.Single().Run.CourseName, Is.EqualTo("原始卡组名"));
+                Assert.That(originalHistory.Single().Run.IsOutdatedVersion, Is.False);
+
+                var staleDefinitionSnapshot = new CourseDefinition
+                {
+                    CourseId = definition.CourseId,
+                    Name = definition.Name,
+                    ContentHash = definition.ContentHash,
+                };
+
+                definition.Name = "改名后卡组";
+                string renamedHash = CourseContentHash.Compute(definition);
+                Assert.That(renamedHash, Is.EqualTo(originalHash));
+                definition.ContentHash = renamedHash;
+                store.SaveDefinition(definition);
+
+                var persistedRelation = relationStore.LoadRuns(courseId).Single();
+                Assert.That(persistedRelation.CourseContentHash, Is.EqualTo(originalHash));
+                Assert.That(persistedRelation.Status, Is.EqualTo(DanCourseRunStatus.Cleared));
+
+                var projected = store.LoadRunResults(courseId, renamedHash).Single();
+                Assert.That(projected.CourseName, Is.EqualTo("改名后卡组"));
+                Assert.That(projected.ContentHash, Is.EqualTo(originalHash));
+                Assert.That(projected.IsOutdatedVersion, Is.False);
+                Assert.That(projected.RelationInvalid, Is.False);
+                Assert.That(store.LoadVerifiedScore(projected, projected.TrackResults.Single())?.ID, Is.EqualTo(score.Id));
+
+                var historyEntry = CourseHistoryScreen.LoadHistoryEntries(store, staleDefinitionSnapshot).Single();
+                Assert.That(historyEntry.Run.CourseName, Is.EqualTo("改名后卡组"));
+                Assert.That(historyEntry.Run.IsOutdatedVersion, Is.False);
+
+                var resultsProjection = CourseResultsScreen.CreateVerifiedProjection(store, sourceRun, renamedHash);
+                Assert.That(resultsProjection.Run.CourseName, Is.EqualTo("改名后卡组"));
+                Assert.That(resultsProjection.Run.IsOutdatedVersion, Is.False);
+                Assert.That(resultsProjection.Scores.ContainsKey(score.Id), Is.True);
+            });
+        }
+
+        [Test]
         public void InvalidRelationRemainsDiagnosableWithoutScoresOrGhostEligibility()
         {
             RunTestWithRealm((realm, storage) =>
