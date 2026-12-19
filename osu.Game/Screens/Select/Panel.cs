@@ -1,7 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
@@ -17,7 +16,6 @@ using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Carousel;
-using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Overlays;
 using osuTK;
@@ -29,7 +27,20 @@ namespace osu.Game.Screens.Select
     {
         public const float CORNER_RADIUS = EzUIStyleV1.CORNER_RADIUS_WEDGE;
 
-        private const float active_x_offset = 25f;
+        internal const float ACTIVE_X_OFFSET = 25f;
+
+        internal static float CalculateXOffset(float panelXOffset, bool isSelectedOrExpanded, bool isKeyboardSelected, bool isDifficultyOrStandalone)
+        {
+            float x = panelXOffset + CORNER_RADIUS;
+
+            if (!isSelectedOrExpanded)
+                x += isDifficultyOrStandalone ? ACTIVE_X_OFFSET * 2 : ACTIVE_X_OFFSET * 4;
+
+            if (!isKeyboardSelected)
+                x += ACTIVE_X_OFFSET;
+
+            return x;
+        }
 
         protected const float DURATION = 400;
 
@@ -289,18 +300,7 @@ namespace osu.Game.Screens.Select
 
         private void updateXOffset(bool animated = true)
         {
-            float x = PanelXOffset + CORNER_RADIUS;
-
-            if (!Expanded.Value && !Selected.Value)
-            {
-                if (this is PanelBeatmap || this is PanelBeatmapStandalone)
-                    x += active_x_offset * 2;
-                else
-                    x += active_x_offset * 4;
-            }
-
-            if (!KeyboardSelected.Value)
-                x += active_x_offset;
+            float x = CalculateXOffset(PanelXOffset, Expanded.Value || Selected.Value, KeyboardSelected.Value, this is PanelBeatmap || this is PanelBeatmapStandalone);
 
             TopLevelContent.MoveToX(x, animated ? DURATION : 0, Easing.OutQuint);
         }

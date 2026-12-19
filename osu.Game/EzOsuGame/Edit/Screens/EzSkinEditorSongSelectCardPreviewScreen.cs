@@ -18,6 +18,7 @@ using osu.Game.Graphics.Sprites;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Screens;
 using osu.Game.Screens.Menu;
+using osu.Game.Screens.Select;
 using osuTK;
 using osuTK.Graphics;
 
@@ -30,8 +31,24 @@ namespace osu.Game.EzOsuGame.Edit.Screens
     /// </summary>
     public partial class EzSkinEditorSongSelectCardPreviewScreen : OsuScreen
     {
-        public const float PREVIEW_CARD_WIDTH = 620f;
-        private const float preview_zoom = 1.45f;
+        private const float default_card_width = 700f;
+        private const float min_card_width = 500f;
+        private const float max_fit_zoom = 3.0f;
+        private const float min_fit_zoom = 0.5f;
+        private const float stack_spacing = 10f;
+
+        /// <summary>
+        /// 按真实 <see cref="SongSelect"/> 右列宽度公式计算当前视口下的卡片逻辑宽度。
+        /// </summary>
+        public static float CalculateCardWidth(float viewportWidth, float viewportHeight)
+        {
+            if (viewportWidth <= 0f || viewportHeight <= 0f)
+                return default_card_width;
+
+            float widescreenBonusWidth = Math.Max(0f, viewportWidth / viewportHeight - 2f);
+            float rightMax = default_card_width + widescreenBonusWidth * 300f;
+            return Math.Clamp(viewportWidth * 0.5f, min_card_width, rightMax);
+        }
 
         public override bool AllowExternalScreenChange => true;
 
@@ -60,6 +77,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         private EzLayoutContainer difficultyContainer = null!;
         private EzLayoutContainer standaloneContainer = null!;
 
+        private RightEdgeGuideOverlay setRightEdgeGuide = null!;
+        private RightEdgeGuideOverlay difficultyRightEdgeGuide = null!;
+        private RightEdgeGuideOverlay standaloneRightEdgeGuide = null!;
+
+        private EzHUDLayer currentLayer = EzHUDLayer.SongSelectCardDifficulty;
+        private float currentCardWidth = default_card_width;
+
         private IBindable<EzHUDLayer>? activeLayerBindable;
 
         internal EzLayoutContainer SetContainer => setContainer;
@@ -67,6 +91,14 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         internal EzLayoutContainer DifficultyContainer => difficultyContainer;
 
         internal EzLayoutContainer StandaloneContainer => standaloneContainer;
+
+        internal RightEdgeGuideOverlay SetRightEdgeGuide => setRightEdgeGuide;
+
+        internal RightEdgeGuideOverlay DifficultyRightEdgeGuide => difficultyRightEdgeGuide;
+
+        internal RightEdgeGuideOverlay StandaloneRightEdgeGuide => standaloneRightEdgeGuide;
+
+        internal float CurrentCardWidth => currentCardWidth;
 
         public EzSkinEditorSongSelectCardPreviewScreen()
         {
@@ -87,9 +119,9 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             EzSongSelectCardDefaults.EnsureDefaultLayout(layoutStore, EzSongSelectCardType.GroupedDifficulty);
             EzSongSelectCardDefaults.EnsureDefaultLayout(layoutStore, EzSongSelectCardType.FlatStandalone);
 
-            setCardHost = createCardHost(EzSongSelectCardType.GroupedSet, out setContainer);
-            difficultyCardHost = createCardHost(EzSongSelectCardType.GroupedDifficulty, out difficultyContainer);
-            standaloneCardHost = createCardHost(EzSongSelectCardType.FlatStandalone, out standaloneContainer);
+            setCardHost = createCardHost(EzSongSelectCardType.GroupedSet, out setContainer, out setRightEdgeGuide);
+            difficultyCardHost = createCardHost(EzSongSelectCardType.GroupedDifficulty, out difficultyContainer, out difficultyRightEdgeGuide);
+            standaloneCardHost = createCardHost(EzSongSelectCardType.FlatStandalone, out standaloneContainer, out standaloneRightEdgeGuide);
 
             AddInternal(viewport = new Container
             {
@@ -115,12 +147,11 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                         Anchor = Anchor.Centre,
                         Origin = Anchor.Centre,
                         AutoSizeAxes = Axes.Both,
-                        Scale = new Vector2(preview_zoom),
                         Child = cardStack = new FillFlowContainer
                         {
                             AutoSizeAxes = Axes.Both,
                             Direction = FillDirection.Vertical,
-                            Spacing = new Vector2(0, 10),
+                            Spacing = new Vector2(0, stack_spacing),
                             Children = new Drawable[]
                             {
                                 setCardHost,
@@ -152,6 +183,8 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         private void applyActiveLayer(EzHUDLayer layer)
         {
+            currentLayer = layer;
+
             switch (layer)
             {
                 case EzHUDLayer.SongSelectCardSet:
@@ -200,8 +233,25 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             if (viewport.DrawWidth <= 0 || viewport.DrawHeight <= 0)
                 return;
 
+            float cardWidth = CalculateCardWidth(viewport.DrawWidth, viewport.DrawHeight);
+
+            if (Math.Abs(currentCardWidth - cardWidth) > 0.01f)
+            {
+                currentCardWidth = cardWidth;
+                setCardHost.Width = cardWidth;
+                difficultyCardHost.Width = cardWidth;
+                standaloneCardHost.Width = cardWidth;
+            }
+
+            float stackHeight = currentLayer == EzHUDLayer.SongSelectCardStandalone
+                ? standaloneCardHost.Height
+                : setCardHost.Height + stack_spacing + difficultyCardHost.Height;
+
             float availableWidth = Math.Max(200f, viewport.DrawWidth - 64f);
-            float fitScale = Math.Clamp(availableWidth / PREVIEW_CARD_WIDTH, 0.75f, preview_zoom);
+            float availableHeight = Math.Max(120f, viewport.DrawHeight - 104f);
+            float fitWidth = availableWidth / cardWidth;
+            float fitHeight = availableHeight / Math.Max(1f, stackHeight);
+            float fitScale = Math.Clamp(Math.Min(fitWidth, fitHeight), min_fit_zoom, max_fit_zoom);
             zoomContainer.Scale = new Vector2(fitScale);
         }
 
@@ -217,7 +267,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 host.Height = targetHeight;
         }
 
-        private Container createCardHost(EzSongSelectCardType type, out EzLayoutContainer layoutContainer)
+        private Container createCardHost(EzSongSelectCardType type, out EzLayoutContainer layoutContainer, out RightEdgeGuideOverlay guideOverlay)
         {
             string layoutFile = EzSongSelectCardDefaults.GetLayoutFile(type);
             layoutContainer = new EzLayoutContainer(layoutStore, layoutFile, null)
@@ -225,16 +275,122 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 RelativeSizeAxes = Axes.Both,
             };
 
+            (float panelXOffset, bool isDifficultyOrStandalone) = type switch
+            {
+                EzSongSelectCardType.GroupedSet => (20f, false),
+                EzSongSelectCardType.GroupedDifficulty => (60f, true),
+                _ => (20f, true),
+            };
+
+            float selectedOffset = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);
+            float unselectedOffset = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: false, isKeyboardSelected: false, isDifficultyOrStandalone);
+
+            guideOverlay = new RightEdgeGuideOverlay(selectedOffset, unselectedOffset);
+
             return new PreviewCardHostContainer
             {
                 Anchor = Anchor.TopLeft,
                 Origin = Anchor.TopLeft,
-                Width = PREVIEW_CARD_WIDTH,
+                Width = currentCardWidth,
                 Height = EzSongSelectCardDefaults.GetDefaultHeight(type),
                 Masking = true,
                 CornerRadius = 10f,
-                Child = layoutContainer,
+                Children = new Drawable[]
+                {
+                    layoutContainer,
+                    guideOverlay,
+                },
             };
+        }
+
+        /// <summary>
+        /// 非交互的屏幕右边缘偏移参考线叠加层：直观标注「选中态右边缘」与「未选中态右边缘」。
+        /// </summary>
+        internal sealed partial class RightEdgeGuideOverlay : CompositeDrawable
+        {
+            public float SelectedOffset { get; }
+
+            public float UnselectedOffset { get; }
+
+            public override bool PropagatePositionalInputSubTree => false;
+
+            public override bool ReceivePositionalInputAt(Vector2 screenSpacePos) => false;
+
+            protected override bool ShouldBeConsideredForInput(Drawable child) => false;
+
+            internal bool CanConsiderChildForInput(Drawable child) => ShouldBeConsideredForInput(child);
+
+            public RightEdgeGuideOverlay(float selectedOffset, float unselectedOffset)
+            {
+                SelectedOffset = selectedOffset;
+                UnselectedOffset = unselectedOffset;
+                RelativeSizeAxes = Axes.Both;
+
+                Color4 selectedColour = Color4Extensions.FromHex("#4EBFFF");
+                Color4 unselectedColour = Color4Extensions.FromHex("#FFB347");
+
+                InternalChildren = new Drawable[]
+                {
+                    // 未选中态下位于屏幕右边缘外的区域（浅遮罩）
+                    new Box
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        RelativeSizeAxes = Axes.Y,
+                        Width = unselectedOffset,
+                        Colour = unselectedColour.Opacity(0.08f),
+                    },
+                    // 选中态下仍位于屏幕右边缘外的区域（加深遮罩）
+                    new Box
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        RelativeSizeAxes = Axes.Y,
+                        Width = selectedOffset,
+                        Colour = selectedColour.Opacity(0.14f),
+                    },
+                    // 未选中态右边缘参考线
+                    new Box
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        RelativeSizeAxes = Axes.Y,
+                        Width = 1.5f,
+                        X = -unselectedOffset,
+                        Colour = unselectedColour.Opacity(0.85f),
+                    },
+                    new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        X = -unselectedOffset - 4f,
+                        Y = 2f,
+                        Font = OsuFont.Default.With(size: 9, weight: FontWeight.SemiBold),
+                        Colour = unselectedColour.Opacity(0.9f),
+                        Text = "未选中态右边缘",
+                    },
+                    // 选中态右边缘参考线
+                    new Box
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        RelativeSizeAxes = Axes.Y,
+                        Width = 1.5f,
+                        X = -selectedOffset,
+                        Colour = selectedColour.Opacity(0.9f),
+                    },
+                    new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        X = -selectedOffset - 4f,
+                        Y = 2f,
+                        Font = OsuFont.Default.With(size: 9, weight: FontWeight.SemiBold),
+                        Colour = selectedColour.Opacity(0.95f),
+                        Text = "选中态右边缘",
+                    },
+                };
+            }
         }
 
         private partial class PreviewCardHostContainer : Container

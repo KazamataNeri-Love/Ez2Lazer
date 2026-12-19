@@ -15,6 +15,7 @@ using osu.Game.EzOsuGame.Layout;
 using osu.Game.Graphics.Cursor;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Screens.Edit.Compose.Components;
+using osu.Game.Screens.Select;
 using osuTK;
 using osuTK.Input;
 
@@ -213,23 +214,30 @@ namespace osu.Game.Tests.Visual.SongSelect
         }
 
         [Test]
-        public void TestDepthBucketOrderingAndCoverDualAxisScaleAndDifficultyTint()
+        public void TestUnifiedZeroDepthDefaultOrderAndCoverDualAxisScaleAndDifficultyTint()
         {
             setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
 
-            AddStep("verify depth buckets and cover dual-axis scaling", () =>
+            AddStep("verify unified Depth == 0, default child index order, cover dual-axis scaling and tint", () =>
             {
-                var setContainer = previewScreen.SetContainer;
-                var bg = setContainer.Components.OfType<EzCardBackgroundElement>().Single();
-                var cover = setContainer.Components.OfType<EzCardCoverElement>().Single();
-                var lamp = setContainer.Components.OfType<EzCardLampElement>().Single();
-                var title = setContainer.Components.OfType<EzCardTitleText>().Single();
+                foreach (var container in new[] { previewScreen.SetContainer, previewScreen.DifficultyContainer, previewScreen.StandaloneContainer })
+                {
+                    foreach (var component in container.Components)
+                        Assert.That(((Drawable)component).Depth, Is.EqualTo(0f), $"{component.GetType().Name} must have Depth == 0f.");
+                }
 
-                Assert.That(bg.Depth, Is.LessThan(cover.Depth));
-                Assert.That(cover.Depth, Is.LessThan(EzCardComponentBase.DEPTH_IMAGE));
-                Assert.That(EzCardComponentBase.DEPTH_IMAGE, Is.LessThan(lamp.Depth));
-                Assert.That(lamp.Depth, Is.LessThan(title.Depth));
+                var setComponents = previewScreen.SetContainer.Components.ToArray();
+                int bgIndex = System.Array.FindIndex(setComponents, c => c is EzCardBackgroundElement);
+                int coverIndex = System.Array.FindIndex(setComponents, c => c is EzCardCoverElement);
+                int lampIndex = System.Array.FindIndex(setComponents, c => c is EzCardLampElement);
+                int titleIndex = System.Array.FindIndex(setComponents, c => c is EzCardTitleText);
 
+                Assert.That(bgIndex, Is.EqualTo(0));
+                Assert.That(coverIndex, Is.GreaterThan(bgIndex));
+                Assert.That(lampIndex, Is.GreaterThan(coverIndex));
+                Assert.That(titleIndex, Is.GreaterThan(lampIndex));
+
+                var cover = previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single();
                 cover.Scale = new Vector2(1.4f, 0.75f);
                 Assert.That(cover.Scale.X, Is.EqualTo(1.4f).Within(0.001f));
                 Assert.That(cover.Scale.Y, Is.EqualTo(0.75f).Within(0.001f));
@@ -238,6 +246,88 @@ namespace osu.Game.Tests.Visual.SongSelect
                 Assert.That(diffBg.DifficultyTintEnabled.Value, Is.True);
                 Assert.That(diffBg.DifficultyTintState.Alpha, Is.EqualTo(1f));
             });
+        }
+
+        [Test]
+        public void TestBringToFrontAndSendToBackAcrossLayers()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            EzCardCoverElement cover = null!;
+            EzCardTitleText title = null!;
+
+            AddStep("locate cover and title in set container", () =>
+            {
+                var components = previewScreen.SetContainer.Components.ToArray();
+                cover = components.OfType<EzCardCoverElement>().Single();
+                title = components.OfType<EzCardTitleText>().Single();
+
+                Assert.That(cover.Depth, Is.EqualTo(0f));
+                Assert.That(title.Depth, Is.EqualTo(0f));
+                Assert.That(System.Array.IndexOf(components, cover), Is.LessThan(System.Array.IndexOf(components, title)));
+            });
+
+            AddStep("bring cover to front above title", () => hudLayer.BringComponentToFront(cover));
+
+            AddAssert("cover is now drawn after title (in front)", () =>
+            {
+                var components = previewScreen.SetContainer.Components.ToArray();
+                return System.Array.IndexOf(components, cover) > System.Array.IndexOf(components, title);
+            });
+
+            AddStep("send cover to back below title", () => hudLayer.SendComponentToBack(cover));
+
+            AddAssert("cover is now drawn before title (behind)", () =>
+            {
+                var components = previewScreen.SetContainer.Components.ToArray();
+                return System.Array.IndexOf(components, cover) < System.Array.IndexOf(components, title);
+            });
+
+            AddStep("bring title to front and send title to back", () =>
+            {
+                hudLayer.BringComponentToFront(title);
+                var afterFront = previewScreen.SetContainer.Components.ToArray();
+                Assert.That(System.Array.IndexOf(afterFront, title), Is.GreaterThan(System.Array.IndexOf(afterFront, cover)));
+
+                hudLayer.SendComponentToBack(title);
+                var afterBack = previewScreen.SetContainer.Components.ToArray();
+                Assert.That(System.Array.IndexOf(afterBack, title), Is.LessThan(System.Array.IndexOf(afterBack, cover)));
+            });
+        }
+
+        [Test]
+        public void TestDynamicPreviewWidthAndNonInteractiveRightEdgeGuides()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddStep("verify SongSelect dynamic width formula and right edge guide offsets", () =>
+            {
+                Assert.That(EzSkinEditorSongSelectCardPreviewScreen.CalculateCardWidth(1280f, 720f), Is.EqualTo(640f).Within(0.01f));
+                Assert.That(EzSkinEditorSongSelectCardPreviewScreen.CalculateCardWidth(1920f, 1080f), Is.EqualTo(700f).Within(0.01f));
+                Assert.That(EzSkinEditorSongSelectCardPreviewScreen.CalculateCardWidth(800f, 600f), Is.EqualTo(500f).Within(0.01f));
+
+                float expectedWide = 700f + ((2560f / 1080f) - 2f) * 300f;
+                Assert.That(EzSkinEditorSongSelectCardPreviewScreen.CalculateCardWidth(2560f, 1080f), Is.EqualTo(expectedWide).Within(0.1f));
+
+                float expectedCurrent = EzSkinEditorSongSelectCardPreviewScreen.CalculateCardWidth(previewScreen.DrawWidth, previewScreen.DrawHeight);
+                Assert.That(previewScreen.CurrentCardWidth, Is.EqualTo(expectedCurrent).Within(0.5f));
+
+                assertGuide(previewScreen.SetRightEdgeGuide, 20f, false);
+                assertGuide(previewScreen.DifficultyRightEdgeGuide, 60f, true);
+                assertGuide(previewScreen.StandaloneRightEdgeGuide, 20f, true);
+            });
+        }
+
+        private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)
+        {
+            float expectedSelected = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);
+            float expectedUnselected = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: false, isKeyboardSelected: false, isDifficultyOrStandalone);
+
+            Assert.That(guide.SelectedOffset, Is.EqualTo(expectedSelected).Within(0.01f));
+            Assert.That(guide.UnselectedOffset, Is.EqualTo(expectedUnselected).Within(0.01f));
+            Assert.That(guide.PropagatePositionalInputSubTree, Is.False);
+            Assert.That(guide.ReceivePositionalInputAt(guide.ScreenSpaceDrawQuad.Centre), Is.False);
+            Assert.That(guide.CanConsiderChildForInput(guide.ChildrenOfType<osu.Framework.Graphics.Shapes.Box>().First()), Is.False);
         }
     }
 }
