@@ -52,10 +52,14 @@ namespace osu.Game.EzOsuGame.Configuration
     }
 
     /// <summary>
-    /// 选歌列表「谱面布局」参数：5 组间距 + Grouped/Flat X 轴偏移公式。
+    /// 选歌列表「谱面布局」参数：三类卡片高度 + 5 组间距 + Grouped/Flat X 轴偏移公式。
     /// </summary>
     public sealed class EzSongSelectLayoutConfig
     {
+        public float SetCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET;
+        public float DifficultyCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY;
+        public float SingleCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_STANDALONE;
+
         public float SpacingSetToSet { get; set; } = 4f;
         public float SpacingSetToDifficulty { get; set; } = 4f;
         public float SpacingDifficultyToDifficulty { get; set; } = 2f;
@@ -72,6 +76,10 @@ namespace osu.Game.EzOsuGame.Configuration
 
         public void Normalize()
         {
+            SetCardHeight = EzSongSelectCardConfig.ClampFinite(SetCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET);
+            DifficultyCardHeight = EzSongSelectCardConfig.ClampFinite(DifficultyCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY);
+            SingleCardHeight = EzSongSelectCardConfig.ClampFinite(SingleCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_STANDALONE);
+
             SpacingSetToSet = EzSongSelectCardConfig.ClampFinite(SpacingSetToSet, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingSetToDifficulty = EzSongSelectCardConfig.ClampFinite(SpacingSetToDifficulty, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingDifficultyToDifficulty = EzSongSelectCardConfig.ClampFinite(SpacingDifficultyToDifficulty, 0f, EzSongSelectCardConfig.MAX_SPACING, 2f);
@@ -93,6 +101,9 @@ namespace osu.Game.EzOsuGame.Configuration
 
         public EzSongSelectLayoutConfig Clone() => new EzSongSelectLayoutConfig
         {
+            SetCardHeight = SetCardHeight,
+            DifficultyCardHeight = DifficultyCardHeight,
+            SingleCardHeight = SingleCardHeight,
             SpacingSetToSet = SpacingSetToSet,
             SpacingSetToDifficulty = SpacingSetToDifficulty,
             SpacingDifficultyToDifficulty = SpacingDifficultyToDifficulty,
@@ -118,6 +129,9 @@ namespace osu.Game.EzOsuGame.Configuration
 
         public const float MIN_CARD_HEIGHT = 24f;
         public const float MAX_CARD_HEIGHT = 400f;
+        public const float DEFAULT_CARD_HEIGHT_SET = 80f;
+        public const float DEFAULT_CARD_HEIGHT_DIFFICULTY = 60f;
+        public const float DEFAULT_CARD_HEIGHT_STANDALONE = 80f;
         public const float MAX_CORNER_RADIUS = 100f;
         public const float MAX_SPACING = 100f;
         public const float MAX_LAMP_STRIP_WIDTH = 80f;

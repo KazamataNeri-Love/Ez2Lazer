@@ -28,21 +28,13 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 {
     /// <summary>
     /// 卡片背景底色 + 原版 <see cref="PanelBeatmap"/> 水平难度渐变染色层。
-    /// 持有卡片高度 <see cref="CardHeight"/>、圆角 <see cref="CornerRadius"/> 与难度染色开关/透明度。
+    /// 持有圆角 <see cref="CornerRadius"/>、底色与难度染色开关/透明度（三类卡片高度由「谱面布局」<see cref="EzSongSelectLayoutConfig"/> 统一管理）。
     /// </summary>
     public partial class EzCardBackgroundElement : EzCardComponentBase
     {
         public const string DEFAULT_BACKGROUND_COLOUR = "#22222A";
         public const float DEFAULT_DIFFICULTY_TINT_OPACITY = 0.25f;
         public const double SAMPLE_STAR_RATING = 6.42;
-
-        [SettingSource("卡片高度 (Height)", "当前卡片类型的目标高度（px）。")]
-        public BindableFloat CardHeight { get; } = new BindableFloat(DEFAULT_CARD_HEIGHT_SET)
-        {
-            MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT,
-            MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT,
-            Precision = 1f,
-        };
 
         [SettingSource("圆角半径 (CornerRadius)", "卡片圆角半径（px）。")]
         public new BindableFloat CornerRadius { get; } = new BindableFloat(10f)

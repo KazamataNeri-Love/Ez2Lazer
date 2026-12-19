@@ -5,14 +5,18 @@ using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
+using osu.Framework.Platform;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
+using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.Edit.Screens;
+using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.HUD.SongSelectCard;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Graphics.Cursor;
+using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
@@ -26,6 +30,9 @@ namespace osu.Game.Tests.Visual.SongSelect
         [Resolved]
         private EzConfigLayoutStore layoutStore { get; set; } = null!;
 
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
         private EzSkinEditorSongSelectCardPreviewScreen previewScreen = null!;
         private EzSkinEditorHudLayer hudLayer = null!;
 
@@ -36,6 +43,7 @@ namespace osu.Game.Tests.Visual.SongSelect
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_SET);
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_DIFFICULTY);
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_STANDALONE);
+            EzSongSelectCardConfigStorage.Save(storage, new EzSongSelectCardConfig());
         });
 
         private void setupPreviewWithHudLayer(EzHUDLayer layer = EzHUDLayer.SongSelectCardDifficulty)
@@ -315,6 +323,48 @@ namespace osu.Game.Tests.Visual.SongSelect
                 assertGuide(previewScreen.SetRightEdgeGuide, 20f, false);
                 assertGuide(previewScreen.DifficultyRightEdgeGuide, 60f, true);
                 assertGuide(previewScreen.StandaloneRightEdgeGuide, 20f, true);
+            });
+        }
+
+        [Test]
+        public void TestLayoutCardHeightsSyncPreviewScreenAndLayoutSectionHasThreeSliders()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddStep("update layout card heights via storage", () =>
+            {
+                EzSongSelectCardConfigStorage.Save(storage, new EzSongSelectCardConfig
+                {
+                    Layout = new EzSongSelectLayoutConfig
+                    {
+                        SetCardHeight = 112f,
+                        DifficultyCardHeight = 74f,
+                        SingleCardHeight = 96f,
+                    },
+                });
+            });
+
+            AddUntilStep("preview screen card hosts reflect updated layout heights", () =>
+                previewScreen.SetContainer.Parent!.Height == 112f
+                && previewScreen.DifficultyContainer.Parent!.Height == 74f
+                && previewScreen.StandaloneContainer.Parent!.Height == 96f);
+
+            EzSongSelectCardLayoutSection layoutSection = null!;
+
+            AddStep("mount EzSongSelectCardLayoutSection", () =>
+            {
+                Add(layoutSection = new EzSongSelectCardLayoutSection());
+            });
+
+            AddUntilStep("wait for layout section loaded", () => layoutSection.IsLoaded);
+
+            AddAssert("layout section exposes three card height sliders", () =>
+            {
+                var sliders = layoutSection.ChildrenOfType<SettingsSlider<float>>().ToArray();
+                string[] labels = sliders.Select(s => s.LabelText.ToString()).ToArray();
+                return labels.Contains("曲包标题卡高度 (Set)")
+                    && labels.Contains("分组难度卡高度 (Difficulty)")
+                    && labels.Contains("不展开独立卡高度 (Single)");
             });
         }
 

@@ -25,7 +25,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
     }
 
     /// <summary>
-    /// 「谱面布局」精简小节：仅保留启用总开关、5 组间距与 Grouped/Flat X 轴偏移公式。
+    /// 「谱面布局」小节：启用总开关、三类卡片高度、5 组间距与 Grouped/Flat X 轴偏移公式。
     /// </summary>
     public partial class EzSongSelectCardLayoutSection : EzSkinEditorSettingsGroup
     {
@@ -36,6 +36,10 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         private Storage storage { get; set; } = null!;
 
         private readonly Bindable<EzSongSelectCardLayoutMode> layoutModeBindable = new Bindable<EzSongSelectCardLayoutMode>(EzSongSelectCardLayoutMode.Grouped);
+
+        private readonly BindableFloat setCardHeightBindable = new BindableFloat(EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET) { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
+        private readonly BindableFloat difficultyCardHeightBindable = new BindableFloat(EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY) { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
+        private readonly BindableFloat singleCardHeightBindable = new BindableFloat(EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_STANDALONE) { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
 
         private readonly BindableFloat spacingSetToSetBindable = new BindableFloat { MinValue = 0f, MaxValue = EzSongSelectCardConfig.MAX_SPACING, Precision = 1f };
         private readonly BindableFloat spacingSetToDiffBindable = new BindableFloat { MinValue = 0f, MaxValue = EzSongSelectCardConfig.MAX_SPACING, Precision = 1f };
@@ -68,6 +72,24 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 {
                     LabelText = "启用自定义谱面卡片",
                     Current = customCardEnabled,
+                },
+                new SettingsSlider<float>
+                {
+                    LabelText = "曲包标题卡高度 (Set)",
+                    Current = setCardHeightBindable,
+                    KeyboardStep = 1f,
+                },
+                new SettingsSlider<float>
+                {
+                    LabelText = "分组难度卡高度 (Difficulty)",
+                    Current = difficultyCardHeightBindable,
+                    KeyboardStep = 1f,
+                },
+                new SettingsSlider<float>
+                {
+                    LabelText = "不展开独立卡高度 (Single)",
+                    Current = singleCardHeightBindable,
+                    KeyboardStep = 1f,
                 },
                 new SettingsSlider<float>
                 {
@@ -128,6 +150,10 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         {
             base.LoadComplete();
 
+            setCardHeightBindable.BindValueChanged(e => mutateLayout(l => l.SetCardHeight = e.NewValue));
+            difficultyCardHeightBindable.BindValueChanged(e => mutateLayout(l => l.DifficultyCardHeight = e.NewValue));
+            singleCardHeightBindable.BindValueChanged(e => mutateLayout(l => l.SingleCardHeight = e.NewValue));
+
             spacingSetToSetBindable.BindValueChanged(e => mutateLayout(l => l.SpacingSetToSet = e.NewValue));
             spacingSetToDiffBindable.BindValueChanged(e => mutateLayout(l => l.SpacingSetToDifficulty = e.NewValue));
             spacingDiffToDiffBindable.BindValueChanged(e => mutateLayout(l => l.SpacingDifficultyToDifficulty = e.NewValue));
@@ -183,6 +209,10 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             try
             {
                 var layout = currentConfig.Layout;
+
+                setCardHeightBindable.Value = layout.SetCardHeight;
+                difficultyCardHeightBindable.Value = layout.DifficultyCardHeight;
+                singleCardHeightBindable.Value = layout.SingleCardHeight;
 
                 spacingSetToSetBindable.Value = layout.SpacingSetToSet;
                 spacingSetToDiffBindable.Value = layout.SpacingSetToDifficulty;

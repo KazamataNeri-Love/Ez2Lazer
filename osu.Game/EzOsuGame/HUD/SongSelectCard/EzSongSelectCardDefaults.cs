@@ -1,7 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System;
 using System.Linq;
 using osu.Framework.Graphics;
 using osu.Game.EzOsuGame.Configuration;
@@ -42,7 +41,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             [
                 new EzCardBackgroundElement
                 {
-                    CardHeight = { Value = EzCardComponentBase.DEFAULT_CARD_HEIGHT_SET },
                     DifficultyTintEnabled = { Value = false },
                 },
                 new EzCardCoverElement(),
@@ -56,7 +54,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             [
                 new EzCardBackgroundElement
                 {
-                    CardHeight = { Value = EzCardComponentBase.DEFAULT_CARD_HEIGHT_DIFFICULTY },
                     DifficultyTintEnabled = { Value = true },
                     DifficultyTintOpacity = { Value = EzCardBackgroundElement.DEFAULT_DIFFICULTY_TINT_OPACITY },
                 },
@@ -73,7 +70,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             [
                 new EzCardBackgroundElement
                 {
-                    CardHeight = { Value = EzCardComponentBase.DEFAULT_CARD_HEIGHT_STANDALONE },
                     DifficultyTintEnabled = { Value = false },
                 },
                 new EzCardCoverElement(),
@@ -110,60 +106,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                 store.Save(file, existing);
             else
                 store.Capture(file, null, defaults);
-        }
-
-        public static float ResolveCardHeight(EzConfigLayoutStore store, EzSongSelectCardType type)
-        {
-            string file = GetLayoutFile(type);
-            var layout = store.Load(file);
-
-            if (!layout.TryGetDrawableInfo(null, out var infos) || infos.Length == 0)
-                return GetDefaultHeight(type);
-
-            foreach (var info in infos)
-            {
-                if (info.Type == typeof(EzCardBackgroundElement)
-                    && info.Settings.TryGetValue(nameof(EzCardBackgroundElement.CardHeight), out object? raw)
-                    && raw != null)
-                {
-                    if (TryParseFloat(raw, out float parsed))
-                        return Math.Clamp(parsed, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT);
-                }
-            }
-
-            return GetDefaultHeight(type);
-        }
-
-        private static bool TryParseFloat(object raw, out float value)
-        {
-            switch (raw)
-            {
-                case float f when float.IsFinite(f):
-                    value = f;
-                    return true;
-
-                case double d when double.IsFinite(d):
-                    value = (float)d;
-                    return true;
-
-                case int i:
-                    value = i;
-                    return true;
-
-                case long l:
-                    value = l;
-                    return true;
-
-                default:
-                    if (float.TryParse(raw.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float s) && float.IsFinite(s))
-                    {
-                        value = s;
-                        return true;
-                    }
-
-                    value = 0f;
-                    return false;
-            }
         }
 
         private static T place<T>(T component, Anchor anchor, Anchor origin, float x, float y)

@@ -223,10 +223,18 @@ namespace osu.Game.Tests.NonVisual
         [Test]
         public void TestLayoutConfigSerializeRoundTripAndClamp()
         {
+            var defaults = new EzSongSelectLayoutConfig();
+            Assert.That(defaults.SetCardHeight, Is.EqualTo(80f));
+            Assert.That(defaults.DifficultyCardHeight, Is.EqualTo(60f));
+            Assert.That(defaults.SingleCardHeight, Is.EqualTo(80f));
+
             var config = new EzSongSelectCardConfig
             {
                 Layout = new EzSongSelectLayoutConfig
                 {
+                    SetCardHeight = 104f,
+                    DifficultyCardHeight = 72f,
+                    SingleCardHeight = 96f,
                     SpacingSetToSet = 12f,
                     SpacingSetToDifficulty = 6f,
                     SpacingDifficultyToDifficulty = 3f,
@@ -241,14 +249,39 @@ namespace osu.Game.Tests.NonVisual
                 },
             };
 
+            var cloned = config.Layout.Clone();
+            Assert.That(cloned.SetCardHeight, Is.EqualTo(104f));
+            Assert.That(cloned.DifficultyCardHeight, Is.EqualTo(72f));
+            Assert.That(cloned.SingleCardHeight, Is.EqualTo(96f));
+
             var parsed = EzSongSelectCardConfig.Parse(config.Serialize());
+            Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(104f));
+            Assert.That(parsed.Layout.DifficultyCardHeight, Is.EqualTo(72f));
+            Assert.That(parsed.Layout.SingleCardHeight, Is.EqualTo(96f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(12f));
             Assert.That(parsed.Layout.GroupedXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Linear));
             Assert.That(parsed.Layout.FlatXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
 
+            parsed.Layout.SetCardHeight = 5f;
+            parsed.Layout.DifficultyCardHeight = 999f;
+            parsed.Layout.SingleCardHeight = float.NaN;
             parsed.Layout.SpacingSetToSet = 9999f;
             parsed.Normalize();
+            Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
+            Assert.That(parsed.Layout.DifficultyCardHeight, Is.EqualTo(EzSongSelectCardConfig.MAX_CARD_HEIGHT));
+            Assert.That(parsed.Layout.SingleCardHeight, Is.EqualTo(80f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(EzSongSelectCardConfig.MAX_SPACING));
+        }
+
+        [Test]
+        public void TestCardBackgroundElementNoLongerExposesCardHeight()
+        {
+            var bgType = typeof(EzCardBackgroundElement);
+            Assert.That(bgType.GetProperty("CardHeight", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance), Is.Null);
+            Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.CornerRadius), BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly), Is.Not.Null);
+            Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.BackgroundColour), BindingFlags.Public | BindingFlags.Instance), Is.Not.Null);
+            Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.DifficultyTintEnabled), BindingFlags.Public | BindingFlags.Instance), Is.Not.Null);
+            Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.DifficultyTintOpacity), BindingFlags.Public | BindingFlags.Instance), Is.Not.Null);
         }
     }
 }

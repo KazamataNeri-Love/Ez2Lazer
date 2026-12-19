@@ -2,13 +2,13 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
-using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
+using osu.Framework.Platform;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.HUD.SongSelectCard;
@@ -61,6 +61,9 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         [Resolved]
         private EzConfigLayoutStore layoutStore { get; set; } = null!;
 
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
         [Resolved(canBeNull: true)]
         private EzSkinEditorSceneBar? sceneBar { get; set; }
 
@@ -83,6 +86,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         private EzHUDLayer currentLayer = EzHUDLayer.SongSelectCardDifficulty;
         private float currentCardWidth = default_card_width;
+        private EzSongSelectLayoutConfig currentLayout = new EzSongSelectLayoutConfig();
 
         private IBindable<EzHUDLayer>? activeLayerBindable;
 
@@ -119,9 +123,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             EzSongSelectCardDefaults.EnsureDefaultLayout(layoutStore, EzSongSelectCardType.GroupedDifficulty);
             EzSongSelectCardDefaults.EnsureDefaultLayout(layoutStore, EzSongSelectCardType.FlatStandalone);
 
+            currentLayout = EzSongSelectCardConfigStorage.Load(storage).Layout.Clone();
+            currentLayout.Normalize();
+
             setCardHost = createCardHost(EzSongSelectCardType.GroupedSet, out setContainer, out setRightEdgeGuide);
             difficultyCardHost = createCardHost(EzSongSelectCardType.GroupedDifficulty, out difficultyContainer, out difficultyRightEdgeGuide);
             standaloneCardHost = createCardHost(EzSongSelectCardType.FlatStandalone, out standaloneContainer, out standaloneRightEdgeGuide);
+            applyLayoutHeights(currentLayout);
 
             AddInternal(viewport = new Container
             {
@@ -168,6 +176,8 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         {
             base.LoadComplete();
 
+            EzSongSelectCardConfigStorage.ConfigChanged += onCardConfigChanged;
+
             if (sceneBar != null)
             {
                 activeLayerBindable = sceneBar.ActiveLayer.GetBoundCopy();
@@ -177,6 +187,36 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             {
                 applyActiveLayer(EzHUDLayer.SongSelectCardDifficulty);
             }
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing)
+                EzSongSelectCardConfigStorage.ConfigChanged -= onCardConfigChanged;
+
+            base.Dispose(isDisposing);
+        }
+
+        private void onCardConfigChanged(EzSongSelectCardConfig config)
+        {
+            Schedule(() =>
+            {
+                if (IsDisposed)
+                    return;
+
+                applyLayoutHeights(config.Layout);
+            });
+        }
+
+        private void applyLayoutHeights(EzSongSelectLayoutConfig layout)
+        {
+            var normalized = layout.Clone();
+            normalized.Normalize();
+            currentLayout = normalized;
+
+            setCardHost.Height = normalized.SetCardHeight;
+            difficultyCardHost.Height = normalized.DifficultyCardHeight;
+            standaloneCardHost.Height = normalized.SingleCardHeight;
         }
 
         public void ApplyActiveLayer(EzHUDLayer layer) => applyActiveLayer(layer);
@@ -226,10 +266,6 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         {
             base.Update();
 
-            syncCardHeight(setCardHost, setContainer, EzCardComponentBase.DEFAULT_CARD_HEIGHT_SET);
-            syncCardHeight(difficultyCardHost, difficultyContainer, EzCardComponentBase.DEFAULT_CARD_HEIGHT_DIFFICULTY);
-            syncCardHeight(standaloneCardHost, standaloneContainer, EzCardComponentBase.DEFAULT_CARD_HEIGHT_STANDALONE);
-
             if (viewport.DrawWidth <= 0 || viewport.DrawHeight <= 0)
                 return;
 
@@ -253,18 +289,6 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             float fitHeight = availableHeight / Math.Max(1f, stackHeight);
             float fitScale = Math.Clamp(Math.Min(fitWidth, fitHeight), min_fit_zoom, max_fit_zoom);
             zoomContainer.Scale = new Vector2(fitScale);
-        }
-
-        private static void syncCardHeight(Container host, EzLayoutContainer container, float fallbackHeight)
-        {
-            var bg = container.Components.OfType<EzCardBackgroundElement>().FirstOrDefault();
-            float targetHeight = Math.Clamp(
-                bg?.CardHeight.Value ?? fallbackHeight,
-                EzSongSelectCardConfig.MIN_CARD_HEIGHT,
-                EzSongSelectCardConfig.MAX_CARD_HEIGHT);
-
-            if (Math.Abs(host.Height - targetHeight) > 0.01f)
-                host.Height = targetHeight;
         }
 
         private Container createCardHost(EzSongSelectCardType type, out EzLayoutContainer layoutContainer, out RightEdgeGuideOverlay guideOverlay)

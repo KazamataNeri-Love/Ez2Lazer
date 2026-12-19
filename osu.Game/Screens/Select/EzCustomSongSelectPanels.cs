@@ -177,7 +177,7 @@ namespace osu.Game.Screens.Select
         {
             var bg = layoutContainer.Components.OfType<EzCardBackgroundElement>().FirstOrDefault();
             float targetHeight = Math.Clamp(
-                bg?.CardHeight.Value ?? Carousel.GetCustomCardHeight(CardType),
+                Carousel.GetCustomCardHeight(CardType),
                 EzSongSelectCardConfig.MIN_CARD_HEIGHT,
                 EzSongSelectCardConfig.MAX_CARD_HEIGHT);
 
