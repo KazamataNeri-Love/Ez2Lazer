@@ -1289,9 +1289,9 @@ namespace osu.Game.Screens.Select
         private DrawablePool<PanelBeatmap> beatmapPanelPool = null!;
         private DrawablePool<PanelBeatmapStandalone> standalonePanelPool = null!;
         private DrawablePool<PanelBeatmapSet> setPanelPool = null!;
-        private DrawablePool<EzCustomPanelBeatmap> customBeatmapPanelPool = null!;
-        private DrawablePool<EzCustomPanelBeatmapStandalone> customStandalonePanelPool = null!;
-        private DrawablePool<EzCustomPanelBeatmapSet> customSetPanelPool = null!;
+        private DrawablePool<EzCustomPanelBeatmap>? customBeatmapPanelPool;
+        private DrawablePool<EzCustomPanelBeatmapStandalone>? customStandalonePanelPool;
+        private DrawablePool<EzCustomPanelBeatmapSet>? customSetPanelPool;
         private DrawablePool<PanelGroup> groupPanelPool = null!;
         private readonly DrawablePool<PanelGroupStarDifficulty> starsGroupPanelPool = new DrawablePool<PanelGroupStarDifficulty>(11);
         private readonly DrawablePool<PanelGroupRankDisplay> ranksGroupPanelPool = new DrawablePool<PanelGroupRankDisplay>(9);
@@ -1302,9 +1302,6 @@ namespace osu.Game.Screens.Select
             beatmapPanelPool = new DrawablePool<PanelBeatmap>(EzStartupTuning.SongSelectBeatmapPanelPoolInitialSize);
             standalonePanelPool = new DrawablePool<PanelBeatmapStandalone>(EzStartupTuning.SongSelectStandalonePanelPoolInitialSize);
             setPanelPool = new DrawablePool<PanelBeatmapSet>(EzStartupTuning.SongSelectBeatmapSetPanelPoolInitialSize);
-            customBeatmapPanelPool = new DrawablePool<EzCustomPanelBeatmap>(EzStartupTuning.SongSelectBeatmapPanelPoolInitialSize);
-            customStandalonePanelPool = new DrawablePool<EzCustomPanelBeatmapStandalone>(EzStartupTuning.SongSelectStandalonePanelPoolInitialSize);
-            customSetPanelPool = new DrawablePool<EzCustomPanelBeatmapSet>(EzStartupTuning.SongSelectBeatmapSetPanelPoolInitialSize);
             groupPanelPool = new DrawablePool<PanelGroup>(EzStartupTuning.SongSelectGroupPanelPoolInitialSize);
 
             AddInternal(statusGroupPanelPool);
@@ -1314,6 +1311,17 @@ namespace osu.Game.Screens.Select
             AddInternal(beatmapPanelPool);
             AddInternal(standalonePanelPool);
             AddInternal(setPanelPool);
+        }
+
+        private void ensureCustomPools()
+        {
+            if (customBeatmapPanelPool != null && customStandalonePanelPool != null && customSetPanelPool != null)
+                return;
+
+            customBeatmapPanelPool = new DrawablePool<EzCustomPanelBeatmap>(EzStartupTuning.SongSelectBeatmapPanelPoolInitialSize);
+            customStandalonePanelPool = new DrawablePool<EzCustomPanelBeatmapStandalone>(EzStartupTuning.SongSelectStandalonePanelPoolInitialSize);
+            customSetPanelPool = new DrawablePool<EzCustomPanelBeatmapSet>(EzStartupTuning.SongSelectBeatmapSetPanelPoolInitialSize);
+
             AddInternal(customBeatmapPanelPool);
             AddInternal(customStandalonePanelPool);
             AddInternal(customSetPanelPool);
@@ -1384,9 +1392,10 @@ namespace osu.Game.Screens.Select
                 case GroupedBeatmap:
                     if (customCardEnabled.Value)
                     {
+                        ensureCustomPools();
                         drawable = !grouping.BeatmapSetsGroupedTogether
-                            ? customStandalonePanelPool.Get()
-                            : customBeatmapPanelPool.Get();
+                            ? customStandalonePanelPool!.Get()
+                            : customBeatmapPanelPool!.Get();
                     }
                     else
                     {
@@ -1399,7 +1408,8 @@ namespace osu.Game.Screens.Select
                 case GroupedBeatmapSet groupedBeatmapSet:
                     if (customCardEnabled.Value)
                     {
-                        var customSetPanel = customSetPanelPool.Get();
+                        ensureCustomPools();
+                        var customSetPanel = customSetPanelPool!.Get();
                         updateVisibleBeatmaps(groupedBeatmapSet, customSetPanel.VisibleBeatmaps);
                         drawable = customSetPanel;
                     }

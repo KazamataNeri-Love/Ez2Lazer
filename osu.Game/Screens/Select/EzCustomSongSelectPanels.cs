@@ -187,9 +187,18 @@ namespace osu.Game.Screens.Select
                 using (stream)
                 {
                     var upload = new TextureUpload(stream);
-                    var texture = renderer.CreateTexture(upload.Width, upload.Height);
-                    texture.SetData(upload);
-                    return texture;
+
+                    try
+                    {
+                        var texture = renderer.CreateTexture(upload.Width, upload.Height);
+                        texture.SetData(upload);
+                        return texture;
+                    }
+                    catch
+                    {
+                        upload.Dispose();
+                        throw;
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -334,6 +343,7 @@ namespace osu.Game.Screens.Select
 
             if (!string.Equals(requestedPath, loadedBackgroundPath, StringComparison.Ordinal))
             {
+                releaseCustomBackgroundTexture();
                 loadedBackgroundPath = requestedPath;
                 loadedBackgroundTexture = EzCustomCardTextureLoader.LoadFromPath(requestedPath, storage, renderer);
                 CustomBackgroundSprite.Texture = loadedBackgroundTexture;
@@ -399,11 +409,21 @@ namespace osu.Game.Screens.Select
             }
         }
 
+        private void releaseCustomBackgroundTexture()
+        {
+            if (CustomBackgroundSprite != null)
+                CustomBackgroundSprite.Texture = null;
+
+            loadedBackgroundTexture?.Dispose();
+            loadedBackgroundTexture = null;
+        }
+
         protected override void Dispose(bool isDisposing)
         {
             if (subscribedToConfigChanged)
                 Carousel.CustomCardConfigChanged -= onCustomCardConfigChanged;
 
+            releaseCustomBackgroundTexture();
             base.Dispose(isDisposing);
         }
 
