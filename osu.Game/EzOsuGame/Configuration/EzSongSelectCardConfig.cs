@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using osu.Framework.Extensions.Color4Extensions;
+using osu.Framework.Graphics;
 using osu.Framework.Platform;
 using osu.Game.Graphics;
 using osu.Game.Scoring;
@@ -35,17 +36,41 @@ namespace osu.Game.EzOsuGame.Configuration
         public float X { get; set; }
         public float Y { get; set; }
         public float Size { get; set; } = 16f;
+        public Anchor Anchor { get; set; } = Anchor.TopLeft;
+        public Anchor Origin { get; set; } = Anchor.TopLeft;
+
+        /// <summary>
+        /// 仅星级数字组件使用：是否启用主题位图字形；为 <c>null</c> 时默认启用。
+        /// </summary>
+        public bool? UseThemeGlyphs { get; set; }
+
+        /// <summary>
+        /// 仅星级数字组件使用：指定主题名；为 <c>null</c> 或空白时跟随全局 <c>Ez2Setting.GameThemeName</c>。
+        /// </summary>
+        public string? ThemeName { get; set; }
 
         public EzSongSelectCardElementLayout()
         {
         }
 
-        public EzSongSelectCardElementLayout(bool visible, float x, float y, float size)
+        public EzSongSelectCardElementLayout(
+            bool visible,
+            float x,
+            float y,
+            float size,
+            Anchor anchor = Anchor.TopLeft,
+            Anchor origin = Anchor.TopLeft,
+            bool? useThemeGlyphs = null,
+            string? themeName = null)
         {
             Visible = visible;
             X = x;
             Y = y;
             Size = size;
+            Anchor = anchor;
+            Origin = origin;
+            UseThemeGlyphs = useThemeGlyphs;
+            ThemeName = themeName;
         }
 
         public void Normalize()
@@ -53,9 +78,12 @@ namespace osu.Game.EzOsuGame.Configuration
             X = EzSongSelectCardConfig.ClampFinite(X, -2000f, 2000f, 0f);
             Y = EzSongSelectCardConfig.ClampFinite(Y, -2000f, 2000f, 0f);
             Size = EzSongSelectCardConfig.ClampFinite(Size, EzSongSelectCardConfig.MIN_ELEMENT_SIZE, EzSongSelectCardConfig.MAX_ELEMENT_SIZE, 16f);
+            Anchor = EzSongSelectCardConfig.NormalizeAnchor(Anchor);
+            Origin = EzSongSelectCardConfig.NormalizeAnchor(Origin);
+            ThemeName = string.IsNullOrWhiteSpace(ThemeName) ? null : ThemeName.Trim();
         }
 
-        public EzSongSelectCardElementLayout Clone() => new EzSongSelectCardElementLayout(Visible, X, Y, Size);
+        public EzSongSelectCardElementLayout Clone() => new EzSongSelectCardElementLayout(Visible, X, Y, Size, Anchor, Origin, UseThemeGlyphs, ThemeName);
     }
 
     /// <summary>
@@ -158,15 +186,23 @@ namespace osu.Game.EzOsuGame.Configuration
         public static Dictionary<string, EzSongSelectCardElementLayout> CreateDefaultElements() =>
             new Dictionary<string, EzSongSelectCardElementLayout>(StringComparer.Ordinal)
             {
-                ["Title"] = new EzSongSelectCardElementLayout(true, 16f, 8f, 20f),
-                ["Artist"] = new EzSongSelectCardElementLayout(true, 16f, 32f, 14f),
-                ["Creator"] = new EzSongSelectCardElementLayout(true, 16f, 50f, 12f),
-                ["Difficulty"] = new EzSongSelectCardElementLayout(true, 16f, 10f, 16f),
-                ["StarRating"] = new EzSongSelectCardElementLayout(true, 16f, 32f, 14f),
-                ["LocalRank"] = new EzSongSelectCardElementLayout(true, 8f, 8f, 24f),
-                ["KeyMode"] = new EzSongSelectCardElementLayout(true, 80f, 32f, 12f),
-                ["Bpm"] = new EzSongSelectCardElementLayout(false, 130f, 32f, 12f),
-                ["Length"] = new EzSongSelectCardElementLayout(false, 190f, 32f, 12f),
+                ["Title"] = new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft),
+                ["Artist"] = new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft),
+                ["Status"] = new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft),
+                ["Spread"] = new EzSongSelectCardElementLayout(true, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
+                ["LocalRank"] = new EzSongSelectCardElementLayout(true, 12f, 0f, 24f, Anchor.CentreLeft, Anchor.CentreLeft),
+                ["Dan"] = new EzSongSelectCardElementLayout(true, 48f, 6f, 20f, Anchor.TopLeft, Anchor.TopLeft),
+                ["Difficulty"] = new EzSongSelectCardElementLayout(true, 84f, 8f, 16f, Anchor.TopLeft, Anchor.TopLeft),
+                ["Creator"] = new EzSongSelectCardElementLayout(true, 84f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft),
+                ["KeyMode"] = new EzSongSelectCardElementLayout(true, -120f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
+                ["StarRating"] = new EzSongSelectCardElementLayout(true, -16f, 0f, 16f, Anchor.CentreRight, Anchor.CentreRight, useThemeGlyphs: true, themeName: null),
+                ["Bpm"] = new EzSongSelectCardElementLayout(false, -16f, 8f, 12f, Anchor.TopRight, Anchor.TopRight),
+                ["Length"] = new EzSongSelectCardElementLayout(false, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
+                ["StarCounter"] = new EzSongSelectCardElementLayout(false, -16f, -26f, 14f, Anchor.BottomRight, Anchor.BottomRight),
+                ["SR"] = new EzSongSelectCardElementLayout(false, -96f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
+                ["PP"] = new EzSongSelectCardElementLayout(false, -160f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
+                ["KPS"] = new EzSongSelectCardElementLayout(false, -224f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
+                ["Tags"] = new EzSongSelectCardElementLayout(false, 200f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft),
             };
 
         public void Normalize()
@@ -278,11 +314,6 @@ namespace osu.Game.EzOsuGame.Configuration
         public Dictionary<string, string> RankLampColours { get; set; } = CreateDefaultRankLampColours();
 
         /// <summary>
-        /// 星级数字是否启用主题字形；任一字符缺失主题字形时，整段回退普通数字字体（不显示星形图标）。
-        /// </summary>
-        public bool UseThemeStarRatingGlyphs { get; set; } = true;
-
-        /// <summary>
         /// 是否按原始星级值对星级数字动态染色。
         /// </summary>
         public bool UseDynamicStarRatingColour { get; set; } = true;
@@ -366,7 +397,6 @@ namespace osu.Game.EzOsuGame.Configuration
             Grouped = Grouped.Clone(),
             Flat = Flat.Clone(),
             RankLampColours = new Dictionary<string, string>(RankLampColours, StringComparer.Ordinal),
-            UseThemeStarRatingGlyphs = UseThemeStarRatingGlyphs,
             UseDynamicStarRatingColour = UseDynamicStarRatingColour,
         };
 
@@ -403,6 +433,14 @@ namespace osu.Game.EzOsuGame.Configuration
                 return fallback;
 
             return Math.Clamp(value, min, max);
+        }
+
+        internal static Anchor NormalizeAnchor(Anchor anchor)
+        {
+            if (!Enum.IsDefined(anchor) || anchor == Anchor.Custom)
+                return Anchor.TopLeft;
+
+            return anchor;
         }
 
         internal static string NormalizeHexColour(string? raw, string fallback)
