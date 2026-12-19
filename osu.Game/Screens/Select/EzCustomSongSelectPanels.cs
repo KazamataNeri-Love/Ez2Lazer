@@ -455,8 +455,30 @@ namespace osu.Game.Screens.Select
 
         private OsuSpriteText titleText = null!;
         private OsuSpriteText artistText = null!;
+        private Container statusPillSlot = null!;
         private BeatmapSetOnlineStatusPill statusPill = null!;
+        private Container spreadDisplaySlot = null!;
         private PanelBeatmapSet.SpreadDisplay spreadDisplay = null!;
+
+        /// <summary>
+        /// 仅用于测试核验外层槽位显隐与内层数据刷新隔离。
+        /// </summary>
+        internal Container StatusPillSlot => statusPillSlot;
+
+        /// <summary>
+        /// 仅用于测试触发状态胶囊数据刷新。
+        /// </summary>
+        internal BeatmapSetOnlineStatusPill StatusPill => statusPill;
+
+        /// <summary>
+        /// 仅用于测试核验外层槽位显隐与内层数据刷新隔离。
+        /// </summary>
+        internal Container SpreadDisplaySlot => spreadDisplaySlot;
+
+        /// <summary>
+        /// 仅用于测试触发难度分布条数据刷新。
+        /// </summary>
+        internal PanelBeatmapSet.SpreadDisplay SpreadDisplay => spreadDisplay;
 
         [Resolved]
         private BeatmapManager beatmaps { get; set; } = null!;
@@ -511,18 +533,30 @@ namespace osu.Game.Screens.Select
                     Origin = Anchor.TopLeft,
                     Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
                 },
-                statusPill = new BeatmapSetOnlineStatusPill
+                statusPillSlot = new Container
                 {
                     Anchor = Anchor.TopLeft,
                     Origin = Anchor.TopLeft,
-                    TextSize = OsuFont.Style.Caption2.Size,
-                    Animated = false,
+                    AutoSizeAxes = Axes.Both,
+                    Child = statusPill = new BeatmapSetOnlineStatusPill
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        TextSize = OsuFont.Style.Caption2.Size,
+                        Animated = false,
+                    },
                 },
-                spreadDisplay = new PanelBeatmapSet.SpreadDisplay
+                spreadDisplaySlot = new Container
                 {
                     Anchor = Anchor.TopLeft,
                     Origin = Anchor.TopLeft,
-                    VisibleBeatmaps = { BindTarget = VisibleBeatmaps },
+                    AutoSizeAxes = Axes.Both,
+                    Child = spreadDisplay = new PanelBeatmapSet.SpreadDisplay
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        VisibleBeatmaps = { BindTarget = VisibleBeatmaps },
+                    },
                 },
             };
         }
@@ -539,9 +573,9 @@ namespace osu.Game.Screens.Select
                 size => titleText.Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate, size: size));
             ApplyElementLayout(artistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f)),
                 size => artistText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
-            ApplyElementLayout(statusPill, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 54f, 11f)),
-                size => statusPill.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
-            ApplyElementLayout(spreadDisplay, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Spread", new EzSongSelectCardElementLayout(true, 96f, 56f, 12f)));
+            ApplyElementLayout(statusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 54f, 11f)),
+                size => statusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
+            ApplyElementLayout(spreadDisplaySlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Spread", new EzSongSelectCardElementLayout(true, 96f, 56f, 12f)));
         }
 
         protected override void PrepareForUse()
@@ -676,6 +710,7 @@ namespace osu.Game.Screens.Select
     public abstract partial class EzCustomBeatmapCardPanelBase : EzCustomSongSelectPanelBase
     {
         protected PanelLocalRankDisplay LocalRank { get; private set; } = null!;
+        protected Container SkillsDanSlot { get; private set; } = null!;
         protected EzDisplaySkillsDan SkillsDan { get; private set; } = null!;
         protected OsuSpriteText VariantText { get; private set; } = null!;
         protected OsuSpriteText DifficultyText { get; private set; } = null!;
@@ -691,8 +726,29 @@ namespace osu.Game.Screens.Select
 
         protected OsuSpriteText? TitleText { get; set; }
         protected OsuSpriteText? ArtistText { get; set; }
+        protected Container? StatusPillSlot { get; set; }
         protected BeatmapSetOnlineStatusPill? StatusPill { get; set; }
         protected PanelSetBackground? BeatmapCoverBackground { get; set; }
+
+        /// <summary>
+        /// 仅用于测试核验段位外层槽位显隐与内层数据刷新隔离。
+        /// </summary>
+        internal Container DanSlot => SkillsDanSlot;
+
+        /// <summary>
+        /// 仅用于测试触发段位组件数据刷新。
+        /// </summary>
+        internal EzDisplaySkillsDan DanDisplay => SkillsDan;
+
+        /// <summary>
+        /// 仅用于测试核验独立卡状态胶囊外层槽位显隐。
+        /// </summary>
+        internal Container? StatusSlot => StatusPillSlot;
+
+        /// <summary>
+        /// 仅用于测试触发独立卡状态胶囊数据刷新。
+        /// </summary>
+        internal BeatmapSetOnlineStatusPill? StatusDisplay => StatusPill;
 
         private IBindable<StarDifficulty>? starDifficultyBindable;
         private CancellationTokenSource? starDifficultyCancellationSource;
@@ -760,13 +816,19 @@ namespace osu.Game.Screens.Select
                     Anchor = Anchor.TopLeft,
                     Origin = Anchor.TopLeft,
                 },
-                SkillsDan = new EzDisplaySkillsDan
+                SkillsDanSlot = new Container
                 {
                     Anchor = Anchor.TopLeft,
                     Origin = Anchor.TopLeft,
-                    LayoutDirection = FillDirection.Horizontal,
-                    PreferDanImage = true,
-                    Alpha = 0,
+                    AutoSizeAxes = Axes.Both,
+                    Child = SkillsDan = new EzDisplaySkillsDan
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        LayoutDirection = FillDirection.Horizontal,
+                        PreferDanImage = true,
+                        Alpha = 0,
+                    },
                 },
                 VariantText = new OsuSpriteText
                 {
@@ -907,17 +969,17 @@ namespace osu.Game.Screens.Select
                     size => ArtistText.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: size));
             }
 
-            if (StatusPill != null)
+            if (StatusPillSlot != null)
             {
-                ApplyElementLayout(StatusPill, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 48f, 10f)),
-                    size => StatusPill.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
+                ApplyElementLayout(StatusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, 48f, 10f)),
+                    size => StatusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
             }
 
             ApplyElementLayout(LocalRank, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "LocalRank", new EzSongSelectCardElementLayout(true, 12f, 8f, 24f)),
                 size => LocalRank.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
 
-            ApplyElementLayout(SkillsDan, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Dan", new EzSongSelectCardElementLayout(true, 56f, 8f, 20f)),
-                size => SkillsDan.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
+            ApplyElementLayout(SkillsDanSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Dan", new EzSongSelectCardElementLayout(true, 56f, 8f, 20f)),
+                size => SkillsDanSlot.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
 
             ApplyElementLayout(VariantText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KeyMode", new EzSongSelectCardElementLayout(true, 80f, 32f, 12f)),
                 size => VariantText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
@@ -1348,12 +1410,18 @@ namespace osu.Game.Screens.Select
                     Origin = Anchor.TopLeft,
                     Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold),
                 },
-                StatusPill = new BeatmapSetOnlineStatusPill
+                StatusPillSlot = new Container
                 {
                     Anchor = Anchor.TopLeft,
                     Origin = Anchor.TopLeft,
-                    TextSize = OsuFont.Style.Caption2.Size,
-                    Animated = false,
+                    AutoSizeAxes = Axes.Both,
+                    Child = StatusPill = new BeatmapSetOnlineStatusPill
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        TextSize = OsuFont.Style.Caption2.Size,
+                        Animated = false,
+                    },
                 },
             });
         }

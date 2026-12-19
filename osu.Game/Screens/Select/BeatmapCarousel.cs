@@ -91,7 +91,7 @@ namespace osu.Game.Screens.Select
         internal double CurrentSelectionYPosition => CurrentSelectionItem?.CarouselYPosition ?? 0;
 
         /// <summary>
-        /// 更新自定义卡片配置并触发列表重排与池面板重建。
+        /// 更新自定义卡片配置；仅在几何高度、间距、X 轴偏移参数或总开关变更时防抖重排列表。
         /// </summary>
         public void ApplyCustomCardConfig(EzSongSelectCardConfig config, bool? enabled = null)
         {
@@ -99,6 +99,10 @@ namespace osu.Game.Screens.Select
 
             var normalized = config.Clone();
             normalized.Normalize();
+
+            bool geometryChanged = requiresCustomCardRefilter(customCardConfig, normalized);
+            bool enabledChanged = enabled.HasValue && customCardEnabled != null && customCardEnabled.Value != enabled.Value;
+
             customCardConfig = normalized;
 
             if (enabled.HasValue && customCardEnabled != null)
@@ -106,9 +110,28 @@ namespace osu.Game.Screens.Select
 
             CustomCardConfigChanged?.Invoke();
 
-            if (IsLoaded && Criteria != null)
-                FilterAsync(clearExistingPanels: true);
+            if ((geometryChanged || enabledChanged) && IsLoaded && Criteria != null)
+                Scheduler.AddOnce(refilterForCustomCardChange);
         }
+
+        private void refilterForCustomCardChange() => FilterAsync(clearExistingPanels: true);
+
+        private static bool requiresCustomCardRefilter(EzSongSelectCardConfig previous, EzSongSelectCardConfig next) =>
+            requiresStyleRefilter(previous.Grouped.Style, next.Grouped.Style)
+            || requiresStyleRefilter(previous.Flat.Style, next.Flat.Style);
+
+        private static bool requiresStyleRefilter(EzSongSelectCardStyle previous, EzSongSelectCardStyle next) =>
+            previous.SetCardHeight != next.SetCardHeight
+            || previous.DifficultyCardHeight != next.DifficultyCardHeight
+            || previous.SingleCardHeight != next.SingleCardHeight
+            || previous.SpacingSetToSet != next.SpacingSetToSet
+            || previous.SpacingSetToDifficulty != next.SpacingSetToDifficulty
+            || previous.SpacingDifficultyToDifficulty != next.SpacingDifficultyToDifficulty
+            || previous.SpacingDifficultyToSet != next.SpacingDifficultyToSet
+            || previous.SpacingSingleToSingle != next.SpacingSingleToSingle
+            || previous.XOffsetMode != next.XOffsetMode
+            || previous.XOffsetBase != next.XOffsetBase
+            || previous.XOffsetFactor != next.XOffsetFactor;
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationDifficultyCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationPpCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private static readonly IReadOnlyDictionary<BeatmapInfo, double> empty_operation_difficulties = new Dictionary<BeatmapInfo, double>();
@@ -242,7 +265,7 @@ namespace osu.Game.Screens.Select
             customCardEnabled.BindValueChanged(_ =>
             {
                 if (IsLoaded && Criteria != null)
-                    Scheduler.AddOnce(() => FilterAsync(clearExistingPanels: true));
+                    Scheduler.AddOnce(refilterForCustomCardChange);
             });
 
             setupPools();
