@@ -15,6 +15,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Input;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
+using osu.Framework.Logging;
 using osu.Framework.Localisation;
 using osu.Framework.Utils;
 using osu.Game.Database;
@@ -25,6 +26,7 @@ using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Input;
 using osu.Game.Input.Bindings;
 using osu.Game.Localisation;
+using osu.Game.Overlays;
 using osu.Game.Rulesets;
 using osuTK;
 using osuTK.Input;
@@ -116,6 +118,7 @@ namespace osu.Game.Overlays.Settings.Sections.Input
         private FillFlowContainer<KeyButton> buttons = null!;
 
         private KeyButton? bindTarget;
+        private bool pendingFinalise;
         private IAdditionalKeyBindingControl? additionalBindTarget;
         private IAdditionalKeyBindingControl? pendingAdditionalBindTarget;
 
@@ -126,7 +129,7 @@ namespace osu.Game.Overlays.Settings.Sections.Input
         public override bool ReceivePositionalInputAt(Vector2 screenSpacePos) =>
             content.ReceivePositionalInputAt(screenSpacePos);
 
-        public override bool AcceptsFocus => bindTarget == null && additionalBindTarget == null || AdditionalBindingContent?.IsHovered == true;
+        public override bool AcceptsFocus => bindTarget == null && !pendingFinalise && additionalBindTarget == null || AdditionalBindingContent?.IsHovered == true;
 
         /// <summary>
         /// Creates a new <see cref="KeyBindingRow"/>.
@@ -416,6 +419,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
 
         protected override bool OnKeyDown(KeyDownEvent e)
         {
+            logKeyBindingDiag("OnKeyDown", e.Key, KeyCombination.FromInputState(e.CurrentState).ToString());
+
             if (!HasFocus || e.Repeat)
                 return false;
 
@@ -438,6 +443,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
             keypressSamples?[RNG.Next(0, keypressSamples.Length)]?.Play();
 
             bindTarget.UpdateKeyCombination(KeyCombination.FromInputState(e.CurrentState), KeyCombination.FromKey(e.Key));
+            logKeyBindingDiag("OnKeyDown.updated", e.Key);
+            this.FindClosestParent<SettingsPanel>()?.SuppressKeyBindingSearchFocus();
             if (!isModifier(e.Key)) finalise();
 
             return true;
@@ -447,6 +454,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
 
         protected override void OnKeyUp(KeyUpEvent e)
         {
+            logKeyBindingDiag("OnKeyUp", e.Key, KeyCombination.FromInputState(e.CurrentState).ToString());
+
             if (!HasFocus)
             {
                 base.OnKeyUp(e);
@@ -643,14 +652,18 @@ namespace osu.Game.Overlays.Settings.Sections.Input
 
         private void finalise(bool advanceToNextBinding = true)
         {
+            int targetIndex = getBindingTargetIndex();
+            logKeyBindingDiag($"finalise advance={advanceToNextBinding}", combination: bindTarget?.KeyBinding.Value.KeyCombination.ToString(), targetIndex: targetIndex);
+
             if (additionalBindTarget != null)
             {
                 cancelAdditionalBinding();
                 updateIsDefaultValue();
             }
 
-            if (bindTarget != null)
+            if (bindTarget != null && !pendingFinalise)
             {
+                pendingFinalise = true;
                 updateIsDefaultValue();
 
                 bindTarget.IsBinding = false;
@@ -658,8 +671,9 @@ namespace osu.Game.Overlays.Settings.Sections.Input
                 Schedule(() =>
                 {
                     // schedule to ensure we don't instantly get focus back on next OnMouseClick (see AcceptFocus impl.)
+                    pendingFinalise = false;
                     bindTarget = null;
-                    tryPersistKeyBinding(bindingToPersist, advanceToNextBinding);
+                    tryPersistKeyBinding(bindingToPersist, advanceToNextBinding, targetIndex: targetIndex);
                 });
             }
 
@@ -711,8 +725,10 @@ namespace osu.Game.Overlays.Settings.Sections.Input
             return first.KeyCombination.Equals(second.KeyCombination);
         }
 
-        private void tryPersistKeyBinding(RealmKeyBinding keyBinding, bool advanceToNextBinding, bool restoringDefaults = false)
+        private void tryPersistKeyBinding(RealmKeyBinding keyBinding, bool advanceToNextBinding, bool restoringDefaults = false, int targetIndex = -1)
         {
+            logKeyBindingDiag("tryPersist", combination: keyBinding.KeyCombination.ToString(), targetIndex: targetIndex);
+
             List<RealmKeyBinding> bindings = GetAllSectionBindings();
 
             // 检查是否是Mania规则集的操作
@@ -736,6 +752,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
                 new KeyBindingConflictInfo(
                     new ConflictingKeyBinding(existingBinding.ID, existingBinding.GetAction(rulesets), existingBinding.KeyCombination, new KeyCombination(InputKey.None)),
                     new ConflictingKeyBinding(keyBindingBeforeUpdate.ID, Action, keyBinding.KeyCombination, keyBindingBeforeUpdate.KeyCombination)));
+
+            this.FindClosestParent<SettingsPanel>()?.RestoreKeyBindingSearchFocusNextFrame();
         }
 
         /// <summary>
@@ -782,6 +800,15 @@ namespace osu.Game.Overlays.Settings.Sections.Input
             AdditionalBindingContent!.IsBinding = false;
             additionalBindTarget.CancelBinding();
             additionalBindTarget = null;
+        }
+
+        private int getBindingTargetIndex()
+            => bindTarget == null ? -1 : buttons.ToList().IndexOf(bindTarget);
+
+        private void logKeyBindingDiag(string phase, Key? key = null, string? combination = null, int? targetIndex = null)
+        {
+            Drawable? focusedDrawable = GetContainingInputManager()?.FocusedDrawable;
+            Logger.Log($"[KeyBindingDiag] phase={phase} action={Action} rowId={GetHashCode():X8} targetIndex={targetIndex ?? getBindingTargetIndex()} key={key?.ToString() ?? "-"} combination={combination ?? bindTarget?.KeyBinding.Value.KeyCombination.ToString() ?? "-"} hasFocus={HasFocus} focused={focusedDrawable?.GetType().FullName ?? "none"} focusedId={focusedDrawable?.GetHashCode().ToString("X8") ?? "-"} gameTimeMs={Time.Current:0.###} frameTimeMs={Clock.ElapsedFrameTime:0.###}", LoggingTarget.Runtime);
         }
 
         private void beginAdditionalBinding(IAdditionalKeyBindingControl target)
