@@ -6,7 +6,10 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Testing;
+using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Skills.Dan;
+using osu.Game.EzOsuGame.Skills.Mina;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
@@ -202,6 +205,120 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddAssert("never draws any star icon inside EzStarNumberText", () =>
                 !glyphText.ChildrenOfType<StarCounter>().Any()
                 && !partialMissingText.ChildrenOfType<StarCounter>().Any());
+        }
+
+        [Test]
+        public void TestHiddenSlotsResistInternalDataRefresh()
+        {
+            var config = new EzSongSelectCardConfig();
+            config.Grouped.Elements["Status"] = new EzSongSelectCardElementLayout(false, 16f, 54f, 11f);
+            config.Grouped.Elements["Spread"] = new EzSongSelectCardElementLayout(false, 96f, 56f, 12f);
+            config.Grouped.Elements["Dan"] = new EzSongSelectCardElementLayout(false, 56f, 8f, 20f);
+
+            AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
+            AddBeatmaps(1, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply config hiding Status/Spread/Dan", () => Carousel.ApplyCustomCardConfig(config, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+            SelectNextSet();
+            WaitForFiltering();
+
+            AddStep("refresh inner Status, Spread and Dan controls", () =>
+            {
+                var setPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().First(p => p.Item != null);
+                var beatmapSet = ((GroupedBeatmapSet)setPanel.Item!.Model).BeatmapSet;
+                setPanel.StatusPill.Status = BeatmapOnlineStatus.Ranked;
+                setPanel.SpreadDisplay.BeatmapSet.Value = null;
+                setPanel.SpreadDisplay.BeatmapSet.Value = beatmapSet;
+
+                var beatmapPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().First(p => p.Item != null);
+                beatmapPanel.DanDisplay.ApplyChartDan(new EzChartDanVerdict
+                {
+                    RawDan = 7.5,
+                    Label = "7+",
+                    KeyCount = 4,
+                    DominantAxis = EzMinaSkillAxis.Stream,
+                });
+            });
+
+            AddWaitStep("wait for inner state updates", 2);
+
+            AddAssert("outer slots remain hidden (Alpha == 0)", () =>
+            {
+                var setPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                var beatmapPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return setPanel != null
+                       && beatmapPanel != null
+                       && setPanel.StatusPillSlot.Alpha == 0
+                       && setPanel.SpreadDisplaySlot.Alpha == 0
+                       && beatmapPanel.DanSlot.Alpha == 0;
+            });
+        }
+
+        [Test]
+        public void TestPureVisualConfigUpdateSkipsRefilterAndGeometryCoalesces()
+        {
+            var initialConfig = new EzSongSelectCardConfig();
+            initialConfig.Grouped.Style.SetCardHeight = 80f;
+
+            int filterCountBeforeVisualUpdate = 0;
+            EzCustomPanelBeatmapSet? setPanelBefore = null;
+
+            AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
+            AddBeatmaps(2, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply initial config", () => Carousel.ApplyCustomCardConfig(initialConfig, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+
+            AddStep("capture baseline panel and filter count", () =>
+            {
+                filterCountBeforeVisualUpdate = Carousel.FilterCount;
+                setPanelBefore = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                Assert.That(setPanelBefore, Is.Not.Null);
+            });
+
+            AddStep("apply pure visual config changes", () =>
+            {
+                var visualConfig = initialConfig.Clone();
+                visualConfig.Grouped.Style.BackgroundColour = "#334455";
+                visualConfig.Grouped.Style.LampStripWidth = 10f;
+                visualConfig.RankLampColours["S"] = "#11FF99";
+                visualConfig.Grouped.Elements["Title"].X = 32f;
+                Carousel.ApplyCustomCardConfig(visualConfig);
+            });
+
+            AddWaitStep("wait for in-place style refresh", 4);
+
+            AddAssert("pure visual update does not trigger refilter or rebuild panel", () =>
+            {
+                var setPanelAfter = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                return Carousel.FilterCount == filterCountBeforeVisualUpdate
+                       && ReferenceEquals(setPanelBefore, setPanelAfter)
+                       && setPanelAfter != null
+                       && setPanelAfter.LampStripState.Width == 10f;
+            });
+
+            AddStep("apply consecutive geometry changes in same tick", () =>
+            {
+                var first = initialConfig.Clone();
+                first.Grouped.Style.SetCardHeight = 92f;
+                Carousel.ApplyCustomCardConfig(first);
+
+                var second = initialConfig.Clone();
+                second.Grouped.Style.SetCardHeight = 96f;
+                Carousel.ApplyCustomCardConfig(second);
+            });
+
+            WaitForFiltering();
+
+            AddAssert("consecutive geometry changes coalesce to a single refilter", () =>
+                Carousel.FilterCount == filterCountBeforeVisualUpdate + 1);
+
+            AddAssert("set panel height reflects latest geometry config", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                return panel != null && panel.Height == 96f && panel.Item!.DrawHeight == 96f;
+            });
         }
 
         protected override void Dispose(bool isDisposing)
