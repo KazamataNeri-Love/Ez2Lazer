@@ -147,6 +147,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetDefault(Ez2Setting.MenuLogoGlowColour, Colour4.FromHex("FF2E88"));
             SetDefault(Ez2Setting.MenuLogoGlowRadius, 120.0, 20.0, 280.0, 5.0);
             SetDefault(Ez2Setting.SongSelectUseEzBackground, false);
+            SetDefault(Ez2Setting.SongSelectCustomCardEnabled, false);
             SetDefault(Ez2Setting.NotificationBehaviour, EzNotificationBehaviour.InGameFocus);
             SetDefault(Ez2Setting.ScreenshotAction, EzScreenshotAction.SaveAndCopy);
             SetDefault(Ez2Setting.HitObjectLifetimeUsesOwnTime, !DebugUtils.IsNUnitRunning);
@@ -1276,6 +1277,9 @@ namespace osu.Game.EzOsuGame.Configuration
         /// 开启后选歌界面沿用主页背景，不单独加载当前谱面背景。
         /// </summary>
         SongSelectUseEzBackground,
+
+        /// <summary>启用 Song Select 自定义卡片与成绩点灯渲染。</summary>
+        SongSelectCustomCardEnabled,
 
         NotificationBehaviour,
         ScreenshotAction,
