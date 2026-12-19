@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Audio.Sample;
@@ -14,8 +16,10 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Audio;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
+using osu.Framework.Logging;
 using osu.Framework.Screens;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
@@ -780,8 +784,10 @@ namespace osu.Game.EzOsuGame.Courses.Screens
 
         public void LoadTrack(CourseSession session, int trackIndex)
         {
+            logPreviewDiagnostics($"load-track-before:{trackIndex}");
             stopCardPreviews();
             EzQuickRotationAudio.StopGameplayAndMenuAudio(musicController, Beatmap);
+            logPreviewDiagnostics($"load-track-after-stop:{trackIndex}");
 
             var entry = session.Definition.Tracks[trackIndex];
             BeatmapInfo? localBeatmap = CourseBeatmapLookup.TryFindLocal(beatmaps, entry.BeatmapMd5);
@@ -811,6 +817,7 @@ namespace osu.Game.EzOsuGame.Courses.Screens
                                ?? maniaRuleset;
 
             Beatmap.Value = working;
+            logPreviewDiagnostics($"load-track-after-beatmap:{trackIndex}");
 
             if (trackRuleset != null)
                 Ruleset.Value = trackRuleset;
@@ -848,22 +855,28 @@ namespace osu.Game.EzOsuGame.Courses.Screens
 
         public override void OnEntering(ScreenTransitionEvent e)
         {
+            logPreviewDiagnostics("entering-before");
             EzQuickRotationAudio.StopGameplayAndMenuAudio(musicController, Beatmap);
             stopCardPreviews();
+            logPreviewDiagnostics("entering-after");
             base.OnEntering(e);
         }
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
+            logPreviewDiagnostics("suspending-before");
             stopCardPreviews();
+            logPreviewDiagnostics("suspending-after");
             modSelectOverlay.Hide();
             base.OnSuspending(e);
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
+            logPreviewDiagnostics("resuming-before");
             base.OnResuming(e);
             stopCardPreviews();
+            logPreviewDiagnostics("resuming-after-stop");
 
             var session = coordinator.Session;
 
@@ -917,7 +930,9 @@ namespace osu.Game.EzOsuGame.Courses.Screens
 
         public override bool OnExiting(ScreenExitEvent e)
         {
+            logPreviewDiagnostics("exiting-before");
             stopCardPreviews();
+            logPreviewDiagnostics("exiting-after-stop");
             modSelectOverlay.Hide();
 
             // 重置点 4：进行中退出舞台必须中止会话并归位血量 1.0，绝不残留残血或已灰状态。
@@ -954,10 +969,47 @@ namespace osu.Game.EzOsuGame.Courses.Screens
 
         private void stopCardPreviews()
         {
+            logPreviewDiagnostics("stop-card-previews-before");
             previewTrackManager.StopAnyPlaying(this);
 
             foreach (var card in cardHand.GetTrackCards())
+            {
+                card.DiagnosticPreviewTrack?.ForceStopBorrowedTrack();
+                card.DiagnosticPreviewTrack?.Stop();
                 card.SongPreviewEnabled.Value = false;
+            }
+
+            logPreviewDiagnostics("stop-card-previews-after");
+        }
+
+        private void logPreviewDiagnostics(string eventName)
+        {
+            Logger.Log($"[CoursePreviewDiag] screen event={eventName} screenId={RuntimeHelpers.GetHashCode(this)} {describeMusicTrack()}");
+
+            foreach (var card in cardHand.GetTrackCards())
+            {
+                var preview = card.DiagnosticPreviewTrack;
+                Logger.Log($"[CoursePreviewDiag] card event={eventName} index={card.TrackIndex} enabled={card.SongPreviewEnabled.Value} hovered={describeCardHovered(card)} preview={(preview == null ? "null" : preview.DiagnosticState)}");
+            }
+        }
+
+        private string describeMusicTrack()
+        {
+            var current = musicController.CurrentTrack;
+            var field = typeof(DrawableTrack).GetField("track", BindingFlags.Instance | BindingFlags.NonPublic);
+            object? underlying = field?.GetValue(current);
+            int underlyingId = underlying == null ? 0 : RuntimeHelpers.GetHashCode(underlying);
+            return $"musicWrapperId={RuntimeHelpers.GetHashCode(current)} musicTrackId={underlyingId} loaded={current.TrackLoaded} running={current.IsRunning} looping={current.Looping} time={current.CurrentTime:0.###}";
+        }
+
+        private static string describeCardHovered(CourseStageTrackCard card)
+        {
+            var field = typeof(RankedPlayCard).GetField("songPreviewContainer", BindingFlags.Instance | BindingFlags.NonPublic);
+            object? container = field?.GetValue(card);
+            var bindableField = container?.GetType().GetField("CardHovered", BindingFlags.Instance | BindingFlags.Public);
+            object? bindable = bindableField?.GetValue(container);
+            object? value = bindable?.GetType().GetProperty("Value")?.GetValue(bindable);
+            return value is bool hovered ? hovered.ToString() : "unknown";
         }
 
         private void showBanner(string message, Color4 colour, bool showStripModsButton)
