@@ -388,7 +388,7 @@ namespace osu.Game.EzOsuGame.Courses.Screens
                         resolvedByMd5.TryGetValue(def.CoverBeatmapMd5.Trim().ToLowerInvariant(), out cover);
 
                     var missing = CourseBeatmapLookup.FindMissingTracks(def, resolvedByMd5);
-                    int clears = courseStore.LoadRunResults(def.CourseId, def.ContentHash).Count;
+                    int clears = CountClearedRuns(courseStore.LoadRunResults(def.CourseId, def.ContentHash));
 
                     entries.Add(new CourseLobbyEntry(def, cover, missing, clears));
                 }
@@ -410,6 +410,13 @@ namespace osu.Game.EzOsuGame.Courses.Screens
                 });
             }, TaskScheduler.Default);
         }
+
+        internal static int CountClearedRuns(IEnumerable<CourseRunResult> runs)
+            => runs.Count(run => !run.RelationInvalid
+                                  && run.Status == CourseRunStatus.Cleared
+                                  && !string.IsNullOrWhiteSpace(run.EnvironmentSnapshotJson)
+                                  && run.TrackResults.Count > 0
+                                  && run.TrackResults.All(track => track.State == CourseTrackState.Passed && track.ScoreId.HasValue));
 
         private void rebuildCardList()
         {
