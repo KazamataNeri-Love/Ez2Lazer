@@ -144,6 +144,30 @@ namespace osu.Game.EzOsuGame.Edit
             UsesEzLayoutStore = false,
         };
 
+        public static readonly EzSkinEditorLayerDefinition CARD_SET = new EzSkinEditorLayerDefinition
+        {
+            Layer = EzHUDLayer.SongSelectCardSet,
+            RulesetScoped = false,
+            Target = GlobalSkinnableContainers.SongSelectCardSet,
+            UsesEzLayoutStore = true,
+        };
+
+        public static readonly EzSkinEditorLayerDefinition CARD_DIFFICULTY = new EzSkinEditorLayerDefinition
+        {
+            Layer = EzHUDLayer.SongSelectCardDifficulty,
+            RulesetScoped = false,
+            Target = GlobalSkinnableContainers.SongSelectCardDifficulty,
+            UsesEzLayoutStore = true,
+        };
+
+        public static readonly EzSkinEditorLayerDefinition CARD_STANDALONE = new EzSkinEditorLayerDefinition
+        {
+            Layer = EzHUDLayer.SongSelectCardStandalone,
+            RulesetScoped = false,
+            Target = GlobalSkinnableContainers.SongSelectCardStandalone,
+            UsesEzLayoutStore = true,
+        };
+
         private static readonly EzSkinEditorLayerDefinition[] gameplay_layers =
         {
             HUD_OFF,
@@ -158,14 +182,21 @@ namespace osu.Game.EzOsuGame.Edit
             HUD_OFF, EZ_HUD,
         };
 
+        private static readonly EzSkinEditorLayerDefinition[] song_select_card_layers =
+        {
+            HUD_OFF, CARD_SET, CARD_DIFFICULTY, CARD_STANDALONE,
+        };
+
         /// <summary>
         /// Layers offered for a scene. Song select only has the global song-select layout, so it lists
         /// the hidden state and the global Ez / skin HUD layers. Results and music player are Ez JSON
-        /// only. HUD-capable gameplay scenes offer the full layer set.
+        /// only. Song select card exposes the three independent card layers. HUD-capable gameplay
+        /// scenes offer the full layer set.
         /// </summary>
         public static IReadOnlyList<EzSkinEditorLayerDefinition> For(EzEditorSceneType sceneType) => sceneType switch
         {
             EzEditorSceneType.SongSelectHud => new[] { HUD_OFF, EZ_HUD, SKIN_HUD },
+            EzEditorSceneType.SongSelectCard => song_select_card_layers,
             EzEditorSceneType.ResultsHud or EzEditorSceneType.MusicPlayerHud => ez_only_layers,
             _ => gameplay_layers,
         };
@@ -184,6 +215,9 @@ namespace osu.Game.EzOsuGame.Edit
             EzHUDLayer.SkinBackground => SKIN_BACKGROUND,
             EzHUDLayer.SkinBackgroundRuleset => SKIN_BACKGROUND_RULESET,
             EzHUDLayer.SkinGlobalBackground => SKIN_GLOBAL_BACKGROUND,
+            EzHUDLayer.SongSelectCardSet => CARD_SET,
+            EzHUDLayer.SongSelectCardDifficulty => CARD_DIFFICULTY,
+            EzHUDLayer.SongSelectCardStandalone => CARD_STANDALONE,
             _ => HUD_OFF,
         };
 
@@ -210,6 +244,17 @@ namespace osu.Game.EzOsuGame.Edit
 
             if (sceneType == EzEditorSceneType.MusicPlayerHud)
                 return new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.MusicPlayer);
+
+            if (sceneType == EzEditorSceneType.SongSelectCard)
+            {
+                return layer switch
+                {
+                    EzHUDLayer.SongSelectCardSet => new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelectCardSet),
+                    EzHUDLayer.SongSelectCardDifficulty => new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelectCardDifficulty),
+                    EzHUDLayer.SongSelectCardStandalone => new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelectCardStandalone),
+                    _ => null,
+                };
+            }
 
             var definition = Get(layer);
 
@@ -267,6 +312,15 @@ namespace osu.Game.EzOsuGame.Edit
 
                 case EzHUDLayer.SkinGlobalBackground:
                     return EzEditorStrings.LAYER_SKIN_GLOBAL_BACKGROUND;
+
+                case EzHUDLayer.SongSelectCardSet:
+                    return EzEditorStrings.LAYER_CARD_SET;
+
+                case EzHUDLayer.SongSelectCardDifficulty:
+                    return EzEditorStrings.LAYER_CARD_DIFFICULTY;
+
+                case EzHUDLayer.SongSelectCardStandalone:
+                    return EzEditorStrings.LAYER_CARD_STANDALONE;
 
                 default:
                     return EzEditorStrings.LAYER_HUD_OFF;

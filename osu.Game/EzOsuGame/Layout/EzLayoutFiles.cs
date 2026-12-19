@@ -27,6 +27,12 @@ namespace osu.Game.EzOsuGame.Layout
 
         public const string MUSIC_PLAYER = "MusicPlayer.json";
 
+        public const string SONG_SELECT_CARD_SET = "SongSelectCardSet.json";
+
+        public const string SONG_SELECT_CARD_DIFFICULTY = "SongSelectCardDifficulty.json";
+
+        public const string SONG_SELECT_CARD_STANDALONE = "SongSelectCardStandalone.json";
+
         public static GlobalSkinnableContainerLookup? SkinLookup(string layoutFile, RulesetInfo? ruleset)
         {
             GlobalSkinnableContainers? area = layoutFile switch
@@ -38,6 +44,9 @@ namespace osu.Game.EzOsuGame.Layout
                 GLOBAL_BACKGROUND => GlobalSkinnableContainers.GlobalBackground,
                 RESULTS => GlobalSkinnableContainers.Results,
                 MUSIC_PLAYER => GlobalSkinnableContainers.MusicPlayer,
+                SONG_SELECT_CARD_SET => GlobalSkinnableContainers.SongSelectCardSet,
+                SONG_SELECT_CARD_DIFFICULTY => GlobalSkinnableContainers.SongSelectCardDifficulty,
+                SONG_SELECT_CARD_STANDALONE => GlobalSkinnableContainers.SongSelectCardStandalone,
                 _ => null,
             };
 

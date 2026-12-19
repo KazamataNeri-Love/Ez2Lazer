@@ -9,6 +9,7 @@ using osu.Framework.Graphics.Shapes;
 using osu.Framework.Localisation;
 using osu.Framework.Logging;
 using osu.Game.EzOsuGame.Localization;
+using osu.Game.EzOsuGame.UserInterface;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Overlays.SkinEditor;
@@ -125,7 +126,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 if (EzHudComponentFamilyResolver.Resolve(type) != family)
                     continue;
 
-                if (!EzSkinEditorHudWhitelist.IsAllowed(sceneBar.CurrentScene.Value, type))
+                if (!EzSkinEditorHudWhitelist.IsAllowed(sceneBar.CurrentScene.Value, sceneBar.ActiveLayer.Value, type))
                     continue;
 
                 if (attemptAddComponent(list, type))
@@ -185,7 +186,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     return false;
                 }
 
-                list.Add(new EzComponentLibraryCardButton(instance, dependencySource)
+                list.Add(new ComponentPlaceButton(instance, dependencySource)
                 {
                     Action = () => place(type),
                 });
@@ -225,6 +226,125 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 hudLayer.ActiveTargetChanged -= rebuild;
 
             base.Dispose(isDisposing);
+        }
+
+        private partial class ComponentPlaceButton : EzButton
+        {
+            private const float thumbnail_height = 72;
+
+            private readonly Drawable component;
+            private readonly DependencyBorrowingContainer innerContainer;
+
+            public ComponentPlaceButton(Drawable component, CompositeDrawable dependencySource)
+            {
+                this.component = component;
+
+                RelativeSizeAxes = Axes.X;
+                Height = thumbnail_height + 24;
+
+                Add(new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = thumbnail_height,
+                    Anchor = Anchor.TopCentre,
+                    Origin = Anchor.TopCentre,
+                    Masking = true,
+                    Padding = new MarginPadding(8),
+                    Child = innerContainer = new DependencyBorrowingContainer(component, dependencySource)
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Anchor = Anchor.Centre,
+                        Origin = Anchor.Centre,
+                    },
+                });
+
+                Add(new OsuSpriteText
+                {
+                    Text = component.GetType().Name,
+                    Anchor = Anchor.BottomCentre,
+                    Origin = Anchor.BottomCentre,
+                    Font = OsuFont.Default.With(size: 12),
+                });
+
+                component.Anchor = Anchor.Centre;
+                component.Origin = Anchor.Centre;
+            }
+
+            protected override void UpdateAfterChildren()
+            {
+                base.UpdateAfterChildren();
+
+                if (component.DrawSize != Vector2.Zero && component.DrawWidth > 0 && component.DrawHeight > 0)
+                {
+                    float bestScale = Math.Min(
+                        innerContainer.DrawWidth / component.DrawWidth,
+                        innerContainer.DrawHeight / component.DrawHeight);
+
+                    if (float.IsFinite(bestScale) && bestScale > 0)
+                        innerContainer.Scale = new Vector2(bestScale);
+                }
+            }
+
+            protected override void Dispose(bool isDisposing)
+            {
+                if (isDisposing && component.Parent == null)
+                    component.Dispose();
+
+                base.Dispose(isDisposing);
+            }
+
+            private partial class DependencyBorrowingContainer : Container
+            {
+                private readonly Drawable preview;
+                private readonly CompositeDrawable donor;
+
+                public DependencyBorrowingContainer(Drawable preview, CompositeDrawable donor)
+                {
+                    this.preview = preview;
+                    this.donor = donor;
+                }
+
+                [BackgroundDependencyLoader]
+                private void load()
+                {
+                    try
+                    {
+                        LoadComponent(preview);
+                    }
+                    catch (Exception e) when (SkinEditorPreviewDependencies.IsUnplaceable(e))
+                    {
+                        preview.Dispose();
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Log($"Ez skin component {preview.GetType().Name} preview could not be loaded ({e.GetType().Name}).");
+                        preview.Dispose();
+                        return;
+                    }
+
+                    Child = preview;
+                }
+
+                protected override bool ShouldBeConsideredForInput(Drawable child) => false;
+
+                public override bool PropagateNonPositionalInputSubTree => false;
+
+                public override bool PropagatePositionalInputSubTree => false;
+
+                protected override IReadOnlyDependencyContainer CreateChildDependencies(IReadOnlyDependencyContainer parent)
+                {
+                    var baseDependencies = base.CreateChildDependencies(parent);
+                    var dependencies = new DependencyContainer(donor.Dependencies);
+
+                    if (baseDependencies.TryGet<global::osu.Game.Overlays.SkinEditor.SkinEditor>(out var skinEditor))
+                        dependencies.CacheAs(skinEditor);
+
+                    SkinEditorPreviewDependencies.ApplyFallbacks(dependencies, donor.Dependencies);
+
+                    return dependencies;
+                }
+            }
         }
     }
 }

@@ -32,5 +32,14 @@ namespace osu.Game.Skinning
 
         [Description("Global background")]
         GlobalBackground,
+
+        [Description("Song select card (set)")]
+        SongSelectCardSet,
+
+        [Description("Song select card (difficulty)")]
+        SongSelectCardDifficulty,
+
+        [Description("Song select card (standalone)")]
+        SongSelectCardStandalone,
     }
 }
