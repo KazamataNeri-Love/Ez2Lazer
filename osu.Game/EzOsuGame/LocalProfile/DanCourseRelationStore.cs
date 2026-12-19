@@ -8,6 +8,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using osu.Framework.Logging;
+using osu.Game.EzOsuGame.Configuration;
 
 namespace osu.Game.EzOsuGame.LocalProfile
 {
@@ -91,6 +93,10 @@ namespace osu.Game.EzOsuGame.LocalProfile
             ArgumentNullException.ThrowIfNull(run);
             ArgumentNullException.ThrowIfNull(scoreResolver);
 
+            Logger.Log(
+                $"[EzCourseDiag][Relation] save-before runId={run.RunId} courseId={run.CourseId} contentHash={run.CourseContentHash} status={run.Status} startedAt={run.StartedAtMs} completedAt={run.CompletedAtMs?.ToString() ?? "null"} invalidReason={run.InvalidReason} tracks={formatTracks(run.Tracks)}",
+                LoggingTarget.Runtime);
+
             if (run.RunId == Guid.Empty)
                 throw new ArgumentException("RunId must be non-empty.", nameof(run));
 
@@ -120,6 +126,9 @@ namespace osu.Game.EzOsuGame.LocalProfile
                     : track).ToArray();
 
             var persistedRun = withValidationStatus(run, orderedTracks);
+            Logger.Log(
+                $"[EzCourseDiag][Relation] validated runId={persistedRun.RunId} status={persistedRun.Status} completedAt={persistedRun.CompletedAtMs?.ToString() ?? "null"} invalidReason={persistedRun.InvalidReason} tracks={formatTracks(orderedTracks)}",
+                LoggingTarget.Runtime);
             bool saved = false;
 
             database.Write((connection, transaction) =>
@@ -127,6 +136,9 @@ namespace osu.Game.EzOsuGame.LocalProfile
                 StoredRun? existing = readExistingRun(connection, transaction, run.RunId);
                 if (existing == null)
                 {
+                    Logger.Log(
+                        $"[EzCourseDiag][Relation] insert runId={run.RunId} status={persistedRun.Status} completedAt={persistedRun.CompletedAtMs?.ToString() ?? "null"} invalidReason={persistedRun.InvalidReason}",
+                        LoggingTarget.Runtime);
                     insertRun(connection, transaction, persistedRun);
 
                     foreach (var track in orderedTracks)
@@ -155,7 +167,28 @@ namespace osu.Game.EzOsuGame.LocalProfile
                 }
 
                 if (existing.Header.Status == DanCourseRunStatus.Invalid)
+                {
+                    if (canRecoverInvalidRun(existing.Header, persistedRun, orderedTracks))
+                    {
+                        Logger.Log(
+                            $"[EzCourseDiag][Relation] recover-invalid runId={run.RunId} previousReason={existing.Header.InvalidReason} recoveredStatus={persistedRun.Status} recoveredCompletedAt={persistedRun.CompletedAtMs?.ToString() ?? "null"}",
+                            LoggingTarget.Runtime);
+
+                        deleteTracks(connection, transaction, run.RunId);
+                        foreach (var track in orderedTracks)
+                            insertTrack(connection, transaction, track);
+
+                        updateRunHeader(connection, transaction, persistedRun);
+                        refreshFingerprint(connection, transaction, run.RunId);
+                        saved = true;
+                        return;
+                    }
+
+                    Logger.Log(
+                        $"[EzCourseDiag][Relation] short-circuit-existing-invalid runId={run.RunId} existingReason={existing.Header.InvalidReason} incomingStatus={persistedRun.Status} incomingCompletedAt={persistedRun.CompletedAtMs?.ToString() ?? "null"}",
+                        LoggingTarget.Runtime);
                     return;
+                }
 
                 if (isTerminal(existing.Header.Status))
                 {
@@ -223,6 +256,11 @@ namespace osu.Game.EzOsuGame.LocalProfile
                 }
             });
 
+            DanCourseRunRelation? readback = LoadRuns(run.CourseId).FirstOrDefault(candidate => candidate.RunId == run.RunId);
+            Logger.Log(
+                $"[EzCourseDiag][Relation] save-after runId={run.RunId} saved={saved} status={readback?.Status.ToString() ?? "missing"} startedAt={readback?.StartedAtMs.ToString() ?? "null"} completedAt={readback?.CompletedAtMs?.ToString() ?? "null"} invalidReason={readback?.InvalidReason ?? "missing"} tracks={formatTracks(readback?.Tracks)}",
+                LoggingTarget.Runtime);
+
             return saved;
         }
 
@@ -257,6 +295,16 @@ namespace osu.Game.EzOsuGame.LocalProfile
 
         private static bool isTerminal(DanCourseRunStatus status)
             => status is DanCourseRunStatus.Cleared or DanCourseRunStatus.Failed or DanCourseRunStatus.Aborted or DanCourseRunStatus.Invalid;
+
+        private static bool canRecoverInvalidRun(
+            DanCourseRunRelation existing,
+            DanCourseRunRelation incoming,
+            IReadOnlyList<DanCourseTrackRelation> tracks)
+            => existing.InvalidReason == "score_not_found"
+               && incoming.Status is DanCourseRunStatus.InProgress or DanCourseRunStatus.Cleared or DanCourseRunStatus.Failed or DanCourseRunStatus.Aborted
+               && incoming.InvalidReason.Length == 0
+               && tracks.Count > 0
+               && tracks.All(track => track.Status == DanCourseTrackStatus.Passed);
 
         private static bool hasDuplicateScoreIds(IEnumerable<DanCourseTrackRelation> tracks)
             => tracks.Where(t => t.ScoreId.HasValue && t.Status == DanCourseTrackStatus.Passed)
@@ -324,21 +372,50 @@ namespace osu.Game.EzOsuGame.LocalProfile
                 return track;
 
             if (!track.ScoreId.HasValue)
+            {
+                Logger.Log(
+                    $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId=null result=invalid reason=missing_score_id",
+                    LoggingTarget.Runtime);
                 return invalidate(track, "missing_score_id");
+            }
 
             DanCourseScoreIdentity? score = scoreResolver(track.ScoreId.Value);
             if (score == null)
+            {
+                Logger.Log(
+                    $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId={track.ScoreId} result=invalid reason=score_not_found",
+                    LoggingTarget.Runtime);
                 return invalidate(track, "score_not_found");
+            }
 
             if (!string.Equals(score.ScoreHash, track.ScoreHash, StringComparison.Ordinal))
+            {
+                Logger.Log(
+                    $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId={track.ScoreId} result=invalid reason=score_hash_mismatch expected={track.ScoreHash} actual={score.ScoreHash}",
+                    LoggingTarget.Runtime);
                 return invalidate(track, "score_hash_mismatch");
+            }
 
             if (!score.DanMode)
+            {
+                Logger.Log(
+                    $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId={track.ScoreId} result=invalid reason=dan_mode_false",
+                    LoggingTarget.Runtime);
                 return invalidate(track, "dan_mode_false");
+            }
 
             if (string.IsNullOrWhiteSpace(track.BeatmapMd5)
                 || !string.Equals(score.BeatmapMd5, track.BeatmapMd5, StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Log(
+                    $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId={track.ScoreId} result=invalid reason=beatmap_identity_mismatch expected={track.BeatmapMd5} actual={score.BeatmapMd5}",
+                    LoggingTarget.Runtime);
                 return invalidate(track, "beatmap_identity_mismatch");
+            }
+
+            Logger.Log(
+                $"[EzCourseDiag][Relation] validate-track runId={track.RunId} order={track.Order} scoreId={track.ScoreId} result=passed hash={score.ScoreHash} beatmapMd5={score.BeatmapMd5} danMode={score.DanMode}",
+                LoggingTarget.Runtime);
 
             return new DanCourseTrackRelation
             {
@@ -371,6 +448,15 @@ namespace osu.Game.EzOsuGame.LocalProfile
                 EvidenceJson = track.EvidenceJson,
                 InvalidReason = reason,
             };
+
+        private static string formatTracks(IEnumerable<DanCourseTrackRelation>? tracks)
+            => tracks == null
+                ? "missing"
+                : string.Join(
+                    ";",
+                    tracks.OrderBy(track => track.Order)
+                          .Select(track =>
+                              $"order={track.Order},scoreId={track.ScoreId?.ToString() ?? "null"},scoreHash={track.ScoreHash},beatmapMd5={track.BeatmapMd5},status={track.Status},danMode={track.DanMode?.ToString() ?? "null"},invalid={track.InvalidReason}"));
 
         public IReadOnlyList<DanCourseTrackRelation> LoadTracks(Guid runId)
         {
@@ -554,6 +640,15 @@ namespace osu.Game.EzOsuGame.LocalProfile
             command.Parameters.AddWithValue("$evaluation_status", (int)track.Status);
             command.Parameters.AddWithValue("$evidence_json", track.EvidenceJson);
             command.Parameters.AddWithValue("$invalid_reason", track.InvalidReason);
+            command.ExecuteNonQuery();
+        }
+
+        private static void deleteTracks(SqliteConnection connection, SqliteTransaction transaction, Guid runId)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "DELETE FROM dan_run_tracks WHERE run_id = $run_id;";
+            command.Parameters.AddWithValue("$run_id", format(runId));
             command.ExecuteNonQuery();
         }
 

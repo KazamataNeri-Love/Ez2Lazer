@@ -162,6 +162,36 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         }
 
         [Test]
+        public void In_progress_score_not_found_can_advance_to_terminal_diagnostic_run()
+        {
+            using var storage = createStorage(nameof(In_progress_score_not_found_can_advance_to_terminal_diagnostic_run));
+            var store = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+            var firstPass = createRun(
+                new[] { createTrack(scoreId, "score-hash", "map-md5") },
+                status: DanCourseRunStatus.InProgress,
+                completedAtMs: null);
+            var completed = createRun(
+                new[] { createTrack(scoreId, "score-hash", "map-md5") },
+                status: DanCourseRunStatus.Aborted,
+                completedAtMs: 300);
+
+            Assert.That(store.SaveRun(firstPass, _ => null), Is.True);
+            var invalid = store.LoadRuns(courseId).Single();
+            Assert.That(invalid.Status, Is.EqualTo(DanCourseRunStatus.Invalid));
+            Assert.That(invalid.CompletedAtMs, Is.Null);
+            Assert.That(invalid.InvalidReason, Is.EqualTo("score_not_found"));
+
+            Assert.That(store.SaveRun(completed, id => id == scoreId ? identity("score-hash", "map-md5", danMode: true) : null), Is.True);
+
+            var recovered = store.LoadRuns(courseId).Single();
+            Assert.That(recovered.Status, Is.EqualTo(DanCourseRunStatus.Aborted));
+            Assert.That(recovered.CompletedAtMs, Is.EqualTo(300));
+            Assert.That(recovered.InvalidReason, Is.Empty);
+            Assert.That(recovered.Tracks.Single().Status, Is.EqualTo(DanCourseTrackStatus.Passed));
+            Assert.That(recovered.Tracks.Single().InvalidReason, Is.Empty);
+        }
+
+        [Test]
         public void Failed_terminal_transition_keeps_previously_passed_relationships()
         {
             using var storage = createStorage(nameof(Failed_terminal_transition_keeps_previously_passed_relationships));

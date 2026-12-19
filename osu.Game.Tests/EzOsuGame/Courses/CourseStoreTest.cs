@@ -4,15 +4,21 @@
 using System;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using osu.Framework.Platform;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Courses.Models;
+using osu.Game.EzOsuGame.Courses.Screens;
 using osu.Game.EzOsuGame.Courses.Storage;
 using osu.Game.EzOsuGame.LocalProfile;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Scoring;
 using osu.Game.Rulesets;
+using osu.Game.Rulesets.Mania;
+using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 using osu.Game.Tests.Database;
 
@@ -23,6 +29,18 @@ namespace osu.Game.Tests.EzOsuGame.Courses
     {
         private static readonly Guid courseId = Guid.Parse("44444444-4444-4444-4444-444444444444");
         private static readonly Guid otherCourseId = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+        private static GameplayEnvironment createEnvironment() => new GameplayEnvironment
+        {
+            JudgeMode = EzEnumJudgeMode.IIDX_HD,
+            HealthMode = EzEnumHealthMode.IIDX_HD,
+            JudgePrecedence = EzEnumJudgePrecedence.Combo,
+            OffsetPlusMania = 0.375,
+            OffsetPlusNonMania = -0.125,
+            BmsPoorHitResultEnable = true,
+            ApplyInputOffsetViaReplayFrameShift = true,
+            DanHealthMode = true,
+        };
 
         private static CourseDefinition createDefinition(Guid id) => new CourseDefinition
         {
@@ -137,6 +155,308 @@ namespace osu.Game.Tests.EzOsuGame.Courses
         }
 
         [Test]
+        public void LoadVerifiedRelationRestoresEnvironmentEvidence()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore score = createScore(realm, "md5-1", "relation-score");
+
+                GameplayEnvironment environment = createEnvironment();
+                var relationRun = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "新关系记录",
+                    ContentHash = "def-hash",
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(environment),
+                    ModsJson = "[]",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    TrackResults =
+                    {
+                        createTrack(score, startHealth: 0.42, endHealth: 0.76),
+                    },
+                };
+
+                store.SaveDefinition(createDefinition(courseId));
+                store.SaveRunResult(relationRun);
+
+                var loaded = store.LoadRunResults(courseId, "def-hash");
+
+                Assert.That(loaded, Has.Count.EqualTo(1));
+                Assert.That(loaded[0].RunId, Is.EqualTo(relationRun.RunId));
+                Assert.That(loaded[0].TrackResults.Single().ScoreId, Is.EqualTo(score.Id));
+                Assert.That(loaded[0].TrackResults.Single().ScoreHash, Is.EqualTo(score.Hash));
+                Assert.That(loaded[0].TrackResults.Single().StartHealth, Is.EqualTo(0.42).Within(1e-9));
+                Assert.That(loaded[0].TrackResults.Single().EndHealth, Is.EqualTo(0.76).Within(1e-9));
+                Assert.That(JsonConvert.DeserializeObject<GameplayEnvironment>(loaded[0].EnvironmentSnapshotJson), Is.EqualTo(environment));
+
+                ScoreInfo? actual = store.LoadVerifiedScore(loaded[0], loaded[0].TrackResults.Single());
+                Assert.That(actual, Is.Not.Null);
+                Assert.That(actual!.ID, Is.EqualTo(score.Id));
+                Assert.That(actual.Hash, Is.EqualTo(score.Hash));
+                Assert.That(actual.DanMode, Is.True);
+                Assert.That(actual.Ruleset.OnlineID, Is.EqualTo(3));
+            });
+        }
+
+        [Test]
+        public void ProjectsFailedAndAbortedRunsWithVerifiedPassedTracks()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore failedPassed = createScore(realm, "failed-pass-md5", "failed-pass-score", 111);
+                TestScore abortedPassed = createScore(realm, "aborted-pass-md5", "aborted-pass-score", 222);
+                store.SaveDefinition(createDefinition(courseId));
+
+                var failed = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "失败尝试",
+                    ContentHash = "def-hash",
+                    Status = CourseRunStatus.Failed,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(300),
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(createEnvironment()),
+                    TrackResults = { createTrack(failedPassed) },
+                };
+                var aborted = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "中止尝试",
+                    ContentHash = "def-hash",
+                    Status = CourseRunStatus.Aborted,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(400),
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(createEnvironment()),
+                    TrackResults = { createTrack(abortedPassed) },
+                };
+
+                store.SaveRunResult(failed);
+                store.SaveRunResult(aborted);
+
+                var loaded = store.LoadRunResults(courseId);
+                Assert.That(loaded.Select(run => run.Status), Is.EqualTo(new[] { CourseRunStatus.Aborted, CourseRunStatus.Failed }));
+                Assert.That(loaded.Select(run => run.TrackResults.Single().ScoreId), Is.EqualTo(new[] { abortedPassed.Id, failedPassed.Id }));
+                Assert.That(loaded.Select(run => run.Aggregate.TotalScore), Is.EqualTo(new long[] { 222, 111 }));
+            });
+        }
+
+        [Test]
+        public void LoadRunResultsUsesVerifiedScoreModsWhenRunSnapshotHasNone()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore modScore = createScore(realm, "mods-md5", "mods-score", modsJson: """[{"acronym":"DT"}]""");
+                TestScore noModScore = createScore(realm, "nomod-md5", "nomod-score");
+                store.SaveDefinition(createDefinition(courseId));
+
+                var environment = JsonConvert.SerializeObject(createEnvironment());
+                var modRun = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "有 Mod",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(600),
+                    EnvironmentSnapshotJson = environment,
+                    TrackResults = { createTrack(modScore) },
+                };
+                var noModRun = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "无 Mod",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(700),
+                    EnvironmentSnapshotJson = environment,
+                    TrackResults = { createTrack(noModScore) },
+                };
+                store.SaveRunResult(modRun);
+                store.SaveRunResult(noModRun);
+
+                var loaded = store.LoadRunResults(courseId).ToDictionary(run => run.RunId);
+
+                Assert.That(CourseHistoryScreen.GetVerifiedModsSummary(loaded[modRun.RunId]), Is.EqualTo("DT"));
+                Assert.That(CourseHistoryScreen.GetVerifiedModsSummary(loaded[noModRun.RunId]), Is.EqualTo("NoMod"));
+            });
+        }
+
+        [Test]
+        public void MissingOrMismatchedRealmScoresBecomeUnavailableTracks()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                using var store = new CourseStore(storage, database, null, relationStore, realm);
+                TestScore changedScore = createScore(realm, "changed-md5", "before-change");
+                TestScore deletedScore = createScore(realm, "deleted-md5", "deleted-score");
+                store.SaveDefinition(createDefinition(courseId));
+
+                var run = new CourseRunResult
+                {
+                    CourseId = courseId,
+                    CourseName = "降级尝试",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(500),
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(createEnvironment()),
+                    TrackResults =
+                    {
+                        createTrack(changedScore, 1),
+                        createTrack(deletedScore, 2),
+                    },
+                };
+                store.SaveRunResult(run);
+
+                realm.Run(r => r.Write(() =>
+                {
+                    r.Find<ScoreInfo>(changedScore.Id)!.Hash = "after-change";
+                    r.Find<ScoreInfo>(deletedScore.Id)!.DeletePending = true;
+                }));
+
+                var loaded = store.LoadRunResults(courseId).Single();
+
+                Assert.That(loaded.TrackResults.Select(track => track.State), Is.All.EqualTo(CourseTrackState.ImportFailed));
+                Assert.That(loaded.TrackResults.Select(track => track.Statistics.Count), Is.All.EqualTo(0));
+                Assert.That(loaded.TrackResults.All(track => store.LoadVerifiedScore(loaded, track) == null), Is.True);
+                Assert.That(loaded.Aggregate.TotalScore, Is.EqualTo(0));
+            });
+        }
+
+        [Test]
+        public void InvalidRelationRemainsDiagnosableWithoutScoresOrGhostEligibility()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                var index = new CourseScoreIndex(relationStore);
+                using var store = new CourseStore(storage, database, index, relationStore, realm);
+                TestScore firstScore = createScore(realm, "md5-1", "score-hash-1", totalScore: 111);
+                TestScore mismatchedScore = createScore(realm, "md5-2", "score-hash-2", totalScore: 222);
+                CourseDefinition definition = createDefinition(courseId);
+                definition.Tracks.Add(new CourseTrackEntry
+                {
+                    BeatmapMd5 = "md5-2",
+                    Snapshot = new CourseBeatmapSnapshot { RulesetShortName = "mania", Title = "曲目二" },
+                });
+                store.SaveDefinition(definition);
+
+                CourseTrackResult secondTrack = createTrack(mismatchedScore, order: 2);
+                secondTrack.ScoreHash = "wrong-score-hash";
+
+                var source = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = definition.Name,
+                    ContentHash = definition.ContentHash,
+                    Status = CourseRunStatus.Cleared,
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(800),
+                    EnvironmentSnapshotJson = JsonConvert.SerializeObject(createEnvironment()),
+                    TrackResults =
+                    {
+                        createTrack(firstScore, order: 1),
+                        secondTrack,
+                    },
+                };
+
+                store.SaveRunResult(source);
+
+                var persistedRelation = relationStore.LoadRuns(courseId).Single();
+                Assert.That(persistedRelation.Status, Is.EqualTo(DanCourseRunStatus.Invalid));
+                Assert.That(persistedRelation.InvalidReason, Is.EqualTo("score_hash_mismatch"));
+                Assert.That(persistedRelation.Tracks.Select(track => track.Status), Is.All.EqualTo(DanCourseTrackStatus.Invalid));
+                Assert.That(persistedRelation.Tracks.Select(track => track.InvalidReason), Is.All.EqualTo("score_hash_mismatch"));
+                Assert.That(index.IsCourseScore(firstScore.Id), Is.False);
+                Assert.That(index.IsCourseScore(mismatchedScore.Id), Is.False);
+
+                CourseRunResult projected = store.LoadRunResults(courseId).Single();
+                Assert.That(projected.RelationInvalid, Is.True);
+                Assert.That(projected.InvalidReason, Is.EqualTo("score_hash_mismatch"));
+                Assert.That(projected.TrackResults.Select(track => track.State), Is.All.EqualTo(CourseTrackState.ImportFailed));
+                Assert.That(projected.TrackResults.Select(track => track.InvalidReason), Is.All.EqualTo("score_hash_mismatch"));
+                Assert.That(projected.Aggregate.TotalScore, Is.Zero);
+                Assert.That(projected.Aggregate.OverallAccuracy, Is.Zero);
+                Assert.That(projected.Aggregate.EndHealth, Is.Zero);
+                Assert.That(projected.Aggregate.Statistics, Is.Empty);
+                Assert.That(projected.TrackResults.All(track => store.LoadVerifiedScore(projected, track) == null), Is.True);
+                Assert.That(CourseSelectScreen.CountClearedRuns(new[] { projected }), Is.Zero);
+
+                var invalidPanel = new CourseScorePanelContainer(projected.TrackResults);
+                Assert.That(projected.TrackResults.Select(track => track.Order), Is.EqualTo(new[] { 1, 2 }));
+                Assert.That(invalidPanel.VerifiedScoresInTrackOrder, Is.EqualTo(new ScoreInfo?[] { null, null }));
+                Assert.That(CourseScorePanelContainer.GetTrackHealthText(projected.TrackResults[0], hasVerifiedScore: false), Is.EqualTo("不可用"));
+
+                var resultProjection = CourseResultsScreen.CreateVerifiedProjection(store, source, definition.ContentHash);
+                Assert.That(resultProjection.Run.RelationInvalid, Is.True);
+                Assert.That(resultProjection.Run.InvalidReason, Is.EqualTo("score_hash_mismatch"));
+                Assert.That(resultProjection.Scores, Is.Empty);
+                Assert.That(resultProjection.Environment, Is.Null);
+                Assert.That(CourseResultsScreen.GetRunStatusText(resultProjection.Run), Is.EqualTo("关系不可用"));
+                Assert.That(CourseResultsScreen.GetRunDiagnosticText(resultProjection.Run), Does.Contain("score_hash_mismatch"));
+
+                var history = CourseHistoryScreen.LoadHistoryEntries(store, definition);
+                Assert.That(history, Has.Count.EqualTo(1));
+                Assert.That(history[0].Run.RelationInvalid, Is.True);
+                Assert.That(CourseHistoryScreen.HasVerifiedStatistics(history[0].Run), Is.False);
+                Assert.That(CourseHistoryScreen.GetRunStatusText(history[0].Run), Is.EqualTo("关系不可用"));
+                Assert.That(CourseHistoryScreen.GetRunDiagnosticText(history[0].Run), Does.Contain("score_hash_mismatch"));
+                Assert.That(CourseScorePanelContainer.GetUnavailableMessage(projected.TrackResults[0]), Does.Contain("score_hash_mismatch"));
+            });
+        }
+
+        [Test]
+        public void PersistsInProgressScoreNotFoundAsTerminalDiagnosticHistory()
+        {
+            RunTestWithRealm((realm, storage) =>
+            {
+                using var database = new CourseDatabase(storage);
+                var relationStore = new DanCourseRelationStore(new EzLocalProfileDatabase(storage));
+                TestScore score = createScore(realm, "recover-md5", "recover-score");
+                var run = new CourseRunResult
+                {
+                    RunId = Guid.NewGuid(),
+                    CourseId = courseId,
+                    CourseName = "恢复关系",
+                    ContentHash = "def-hash",
+                    Date = DateTimeOffset.FromUnixTimeMilliseconds(200),
+                    Status = CourseRunStatus.InProgress,
+                    TrackResults = { createTrack(score) },
+                };
+
+                using (var missingRealmStore = new CourseStore(storage, database, null, relationStore))
+                    missingRealmStore.SaveRunResult(run);
+
+                var invalid = relationStore.LoadRuns(courseId).Single();
+                Assert.That(invalid.Status, Is.EqualTo(DanCourseRunStatus.Invalid));
+                Assert.That(invalid.CompletedAtMs, Is.Null);
+                Assert.That(invalid.InvalidReason, Is.EqualTo("score_not_found"));
+
+                run.Status = CourseRunStatus.Aborted;
+                run.Date = DateTimeOffset.FromUnixTimeMilliseconds(300);
+                using var recoveredStore = new CourseStore(storage, database, null, relationStore, realm);
+                recoveredStore.SaveRunResult(run);
+
+                var history = recoveredStore.LoadRunResults(courseId, "def-hash");
+                Assert.That(history, Has.Count.EqualTo(1));
+                Assert.That(history[0].RunId, Is.EqualTo(run.RunId));
+                Assert.That(history[0].Status, Is.EqualTo(CourseRunStatus.Aborted));
+                Assert.That(history[0].RelationInvalid, Is.False);
+                Assert.That(history[0].TrackResults.Single().ScoreId, Is.EqualTo(score.Id));
+            });
+        }
+
+        [Test]
         public void LoadRunResultsFiltersByCourse()
         {
             RunTestWithRealm((realm, storage) =>
@@ -245,7 +565,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
 
                 string root = storage.GetFullPath(CourseStore.ROOT_DIRECTORY);
                 Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.DEFINITIONS_DIRECTORY)), Has.Length.EqualTo(1));
-                Assert.That(File.Exists(Path.Combine(root, CourseDatabase.DATABASE_FILENAME)), Is.True);
+                Assert.That(File.Exists(Path.Combine(root, CourseDatabase.DATABASE_FILENAME)), Is.False);
                 Assert.That(Directory.GetFiles(Path.Combine(root, CourseStore.RESULTS_DIRECTORY)), Is.Empty);
                 Assert.That(relationStore.LoadRuns(courseId).Select(r => r.RunId), Is.EqualTo(new[] { run.RunId }));
                 Assert.That(store.SqliteStore.LoadRun(run.RunId), Is.Null);
@@ -452,7 +772,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             Assert.That(indexChanges, Is.EqualTo(0));
         }
 
-        private static TestScore createScore(RealmAccess realm, string beatmapMd5, string scoreHash, long totalScore = 1000)
+        private static TestScore createScore(RealmAccess realm, string beatmapMd5, string scoreHash, long totalScore = 1000, string modsJson = "")
         {
             Guid scoreId = Guid.Empty;
 
@@ -460,10 +780,10 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             {
                 r.Write(() =>
                 {
-                    var ruleset = r.All<RulesetInfo>().FirstOrDefault();
+                    var ruleset = r.All<RulesetInfo>().FirstOrDefault(existing => existing.OnlineID == 3);
                     if (ruleset == null)
                     {
-                        ruleset = CreateRuleset();
+                        ruleset = new ManiaRuleset().RulesetInfo;
                         r.Add(ruleset);
                     }
 
@@ -481,6 +801,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
                         TotalScore = totalScore,
                         Accuracy = 0.98,
                         Rank = ScoreRank.S,
+                        ModsJson = modsJson,
                         StatisticsJson = """{"Good":1,"Perfect":99}""",
                         MaximumStatisticsJson = """{"Perfect":100}""",
                     };
@@ -492,7 +813,7 @@ namespace osu.Game.Tests.EzOsuGame.Courses
             return new TestScore(scoreId, scoreHash, beatmapMd5);
         }
 
-        private static CourseTrackResult createTrack(TestScore score, int order = 1)
+        private static CourseTrackResult createTrack(TestScore score, int order = 1, double startHealth = 1, double endHealth = 0.6)
             => new CourseTrackResult
             {
                 Order = order,
@@ -501,8 +822,8 @@ namespace osu.Game.Tests.EzOsuGame.Courses
                 ScoreHash = score.Hash,
                 State = CourseTrackState.Passed,
                 Date = DateTimeOffset.FromUnixTimeMilliseconds(150 + order),
-                StartHealth = 1,
-                EndHealth = 0.6,
+                StartHealth = startHealth,
+                EndHealth = endHealth,
             };
 
         private readonly record struct TestScore(Guid Id, string Hash, string BeatmapMd5);
