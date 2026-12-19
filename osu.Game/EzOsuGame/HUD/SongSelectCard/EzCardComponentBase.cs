@@ -33,17 +33,11 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     /// <summary>
     /// 选歌谱面卡片原装 HUD 组件基类。
     /// 严格通过 <see cref="EzCardAnchor"/>（9 宫格枚举）暴露锚点/原点设置，禁止裸绑 <see cref="Anchor"/>。
-    /// 固定 <see cref="Drawable.Depth"/> 分桶保证渲染层级恒定：
-    /// Background(-40) &lt; Cover(-30) &lt; Image(-20) &lt; Lamp(-10) &lt; Info(0)。
+    /// 与原装 HUD 编辑器保持一致，所有组件统一使用单一平铺图层（<see cref="Drawable.Depth"/> = 0），
+    /// 渲染 Z-order 完全由子项顺序与右键「置于顶层 / 置于底层」决定。
     /// </summary>
     public abstract partial class EzCardComponentBase : CompositeDrawable, ISerialisableDrawable, IEzCardDataReceiver
     {
-        public const float DEPTH_BACKGROUND = -40f;
-        public const float DEPTH_COVER = -30f;
-        public const float DEPTH_IMAGE = -20f;
-        public const float DEPTH_LAMP = -10f;
-        public const float DEPTH_INFO = 0f;
-
         public const float DEFAULT_CARD_HEIGHT_SET = 80f;
         public const float DEFAULT_CARD_HEIGHT_DIFFICULTY = 60f;
         public const float DEFAULT_CARD_HEIGHT_STANDALONE = 80f;
@@ -58,9 +52,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
         private bool suppressAnchorSync;
 
-        protected EzCardComponentBase(float layerDepth = DEPTH_INFO)
+        protected EzCardComponentBase()
         {
-            Depth = layerDepth;
         }
 
         protected override void LoadComplete()

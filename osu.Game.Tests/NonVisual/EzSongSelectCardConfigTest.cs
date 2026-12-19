@@ -133,27 +133,59 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
-        public void TestDefaultLayoutsAndDepthBucketOrdering()
+        public void TestDefaultLayoutsOrderAndUnifiedZeroDepth()
         {
-            Assert.That(EzCardComponentBase.DEPTH_BACKGROUND, Is.LessThan(EzCardComponentBase.DEPTH_COVER));
-            Assert.That(EzCardComponentBase.DEPTH_COVER, Is.LessThan(EzCardComponentBase.DEPTH_IMAGE));
-            Assert.That(EzCardComponentBase.DEPTH_IMAGE, Is.LessThan(EzCardComponentBase.DEPTH_LAMP));
-            Assert.That(EzCardComponentBase.DEPTH_LAMP, Is.LessThan(EzCardComponentBase.DEPTH_INFO));
-
             var setDefaults = EzSongSelectCardDefaults.CreateDefaultComponents(EzSongSelectCardType.GroupedSet);
             var diffDefaults = EzSongSelectCardDefaults.CreateDefaultComponents(EzSongSelectCardType.GroupedDifficulty);
             var standaloneDefaults = EzSongSelectCardDefaults.CreateDefaultComponents(EzSongSelectCardType.FlatStandalone);
 
-            Assert.That(setDefaults.OfType<EzCardBackgroundElement>().Count(), Is.EqualTo(1));
-            Assert.That(setDefaults.OfType<EzCardCoverElement>().Count(), Is.EqualTo(1));
+            foreach (var group in new[] { setDefaults, diffDefaults, standaloneDefaults })
+            {
+                foreach (var component in group)
+                {
+                    Assert.That(component.Depth, Is.EqualTo(0f),
+                        $"{component.GetType().Name} must use unified Depth == 0f (no hardcoded depth bucket).");
+                }
+            }
+
+            Assert.That(new EzCardImageElement().Depth, Is.EqualTo(0f));
+
+            assertDefaultChildOrder(setDefaults, expectCover: true);
+            assertDefaultChildOrder(diffDefaults, expectCover: false);
+            assertDefaultChildOrder(standaloneDefaults, expectCover: true);
 
             // GroupedDifficulty: difficulty tint enabled by default, no Cover by default
             var diffBg = diffDefaults.OfType<EzCardBackgroundElement>().Single();
             Assert.That(diffBg.DifficultyTintEnabled.Value, Is.True);
-            Assert.That(diffDefaults.OfType<EzCardCoverElement>().Count(), Is.EqualTo(0));
+        }
 
-            Assert.That(standaloneDefaults.OfType<EzCardBackgroundElement>().Count(), Is.EqualTo(1));
-            Assert.That(standaloneDefaults.OfType<EzCardCoverElement>().Count(), Is.EqualTo(1));
+        private static void assertDefaultChildOrder(Drawable[] components, bool expectCover)
+        {
+            int bgIndex = Array.FindIndex(components, c => c is EzCardBackgroundElement);
+            int coverIndex = Array.FindIndex(components, c => c is EzCardCoverElement);
+            int imageIndex = Array.FindIndex(components, c => c is EzCardImageElement);
+            int lampIndex = Array.FindIndex(components, c => c is EzCardLampElement);
+            int firstInfoIndex = Array.FindIndex(components, c => c is not (EzCardBackgroundElement or EzCardCoverElement or EzCardImageElement or EzCardLampElement));
+
+            Assert.That(bgIndex, Is.EqualTo(0));
+            Assert.That(lampIndex, Is.GreaterThan(bgIndex));
+            Assert.That(firstInfoIndex, Is.GreaterThan(lampIndex));
+
+            if (expectCover)
+            {
+                Assert.That(coverIndex, Is.GreaterThan(bgIndex));
+                Assert.That(coverIndex, Is.LessThan(lampIndex));
+            }
+            else
+            {
+                Assert.That(coverIndex, Is.EqualTo(-1));
+            }
+
+            if (imageIndex >= 0)
+            {
+                Assert.That(imageIndex, Is.GreaterThan(coverIndex >= 0 ? coverIndex : bgIndex));
+                Assert.That(imageIndex, Is.LessThan(lampIndex));
+            }
         }
 
         [Test]

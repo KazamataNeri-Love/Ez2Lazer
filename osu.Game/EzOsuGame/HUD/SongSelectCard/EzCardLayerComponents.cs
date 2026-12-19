@@ -27,7 +27,7 @@ using osuTK.Graphics;
 namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 {
     /// <summary>
-    /// 卡片背景底色 + 原版 <see cref="PanelBeatmap"/> 水平难度渐变染色层（Depth = -40）。
+    /// 卡片背景底色 + 原版 <see cref="PanelBeatmap"/> 水平难度渐变染色层。
     /// 持有卡片高度 <see cref="CardHeight"/>、圆角 <see cref="CornerRadius"/> 与难度染色开关/透明度。
     /// </summary>
     public partial class EzCardBackgroundElement : EzCardComponentBase
@@ -82,7 +82,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         internal (ColourInfo Colour, float Alpha) DifficultyTintState => (difficultyTintLayer.Colour, difficultyTintLayer.Alpha);
 
         public EzCardBackgroundElement()
-            : base(DEPTH_BACKGROUND)
         {
             RelativeSizeAxes = Axes.Both;
             Anchor = Anchor.Centre;
@@ -161,7 +160,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     }
 
     /// <summary>
-    /// 卡片封面层（Depth = -30），复用真实 <see cref="PanelSetBackground"/>，允许 X/Y 双轴自由缩放（绝不锁死 Scale.Y = 1）。
+    /// 卡片封面层，复用真实 <see cref="PanelSetBackground"/>，允许 X/Y 双轴自由缩放（绝不锁死 Scale.Y = 1）。
     /// </summary>
     public partial class EzCardCoverElement : EzCardComponentBase
     {
@@ -177,7 +176,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         }
 
         public EzCardCoverElement()
-            : base(DEPTH_COVER)
         {
             RelativeSizeAxes = Axes.Both;
             Anchor = Anchor.CentreRight;
@@ -201,7 +199,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     }
 
     /// <summary>
-    /// 卡片自定义底图 PNG 层（Depth = -20）。
+    /// 卡片自定义底图 PNG 层。
     /// 下拉仅扫描 <c>EzResources/SongSelect</c> 下的 PNG 文件，存储与显示均去掉固定目录前缀，加载时防御 <c>..</c> 路径穿越。
     /// </summary>
     public partial class EzCardImageElement : EzCardComponentBase
@@ -225,7 +223,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         public IReadOnlyList<string> AvailableImages => EzSongSelectCardPathHelper.ListAvailableBackgrounds(storage);
 
         public EzCardImageElement()
-            : base(DEPTH_IMAGE)
         {
             AutoSizeAxes = Axes.Both;
             Anchor = Anchor.CentreLeft;
@@ -293,7 +290,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     }
 
     /// <summary>
-    /// 卡片成绩灯带层（Depth = -10），持有灯带宽度与九键灯色表（F/D/C/B/A/S/SH/X/XH）。
+    /// 卡片成绩灯带层，持有灯带宽度与九键灯色表（F/D/C/B/A/S/SH/X/XH）。
     /// </summary>
     public partial class EzCardLampElement : EzCardComponentBase
     {
@@ -338,7 +335,6 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         internal (Color4 Colour, float Alpha, float Width) StripState => (strip.Colour, strip.Alpha, strip.Width);
 
         public EzCardLampElement()
-            : base(DEPTH_LAMP)
         {
             RelativeSizeAxes = Axes.Y;
             Width = LampStripWidth.Value;
