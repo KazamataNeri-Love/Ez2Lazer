@@ -193,11 +193,22 @@ namespace osu.Game.EzOsuGame.Configuration
     {
         public const string DEFAULT_BACKGROUND_COLOUR = "#22222A";
         public const string DEFAULT_TINT_COLOUR = "#FFFFFF";
+        public const float DEFAULT_DIFFICULTY_TINT_OPACITY = 0.25f;
 
         public float Height { get; set; } = 80f;
         public float CornerRadius { get; set; } = 10f;
         public string BackgroundColour { get; set; } = DEFAULT_BACKGROUND_COLOUR;
         public string TintColour { get; set; } = DEFAULT_TINT_COLOUR;
+
+        /// <summary>
+        /// 是否启用与原版 <c>PanelBeatmap</c> 对齐的左侧难度渐变染色层。
+        /// </summary>
+        public bool DifficultyTintEnabled { get; set; }
+
+        /// <summary>
+        /// 难度渐变染色层起始透明度（0–1），向右渐隐至 0。
+        /// </summary>
+        public float DifficultyTintOpacity { get; set; } = DEFAULT_DIFFICULTY_TINT_OPACITY;
 
         /// <summary>
         /// 自定义底图相对 <c>EzResources/SongSelect</c> 的子路径（不含固定目录前缀）。
@@ -227,6 +238,8 @@ namespace osu.Game.EzOsuGame.Configuration
             EzSongSelectCardType.GroupedSet => new EzSongSelectCardTypeConfig
             {
                 Height = 80f,
+                DifficultyTintEnabled = false,
+                DifficultyTintOpacity = DEFAULT_DIFFICULTY_TINT_OPACITY,
                 Cover = new EzCardLayerTransform
                 {
                     Visible = true,
@@ -244,6 +257,8 @@ namespace osu.Game.EzOsuGame.Configuration
             EzSongSelectCardType.GroupedDifficulty => new EzSongSelectCardTypeConfig
             {
                 Height = 60f,
+                DifficultyTintEnabled = true,
+                DifficultyTintOpacity = DEFAULT_DIFFICULTY_TINT_OPACITY,
                 Cover = new EzCardLayerTransform
                 {
                     Visible = false,
@@ -261,6 +276,8 @@ namespace osu.Game.EzOsuGame.Configuration
             _ => new EzSongSelectCardTypeConfig
             {
                 Height = 80f,
+                DifficultyTintEnabled = false,
+                DifficultyTintOpacity = DEFAULT_DIFFICULTY_TINT_OPACITY,
                 Cover = new EzCardLayerTransform
                 {
                     Visible = true,
@@ -360,6 +377,7 @@ namespace osu.Game.EzOsuGame.Configuration
             CornerRadius = EzSongSelectCardConfig.ClampFinite(CornerRadius, 0f, EzSongSelectCardConfig.MAX_CORNER_RADIUS, 10f);
             BackgroundColour = EzSongSelectCardConfig.NormalizeHexColour(BackgroundColour, DEFAULT_BACKGROUND_COLOUR);
             TintColour = EzSongSelectCardConfig.NormalizeHexColour(TintColour, DEFAULT_TINT_COLOUR);
+            DifficultyTintOpacity = EzSongSelectCardConfig.ClampFinite(DifficultyTintOpacity, 0f, 1f, DEFAULT_DIFFICULTY_TINT_OPACITY);
             CustomBackgroundPath = EzSongSelectCardConfig.NormalizeBackgroundRelativePath(CustomBackgroundPath);
             LampStripWidth = EzSongSelectCardConfig.ClampFinite(LampStripWidth, 0f, EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH, 6f);
 
@@ -410,6 +428,8 @@ namespace osu.Game.EzOsuGame.Configuration
             CornerRadius = CornerRadius,
             BackgroundColour = BackgroundColour,
             TintColour = TintColour,
+            DifficultyTintEnabled = DifficultyTintEnabled,
+            DifficultyTintOpacity = DifficultyTintOpacity,
             CustomBackgroundPath = CustomBackgroundPath,
             LampStripWidth = LampStripWidth,
             Cover = Cover.Clone(),

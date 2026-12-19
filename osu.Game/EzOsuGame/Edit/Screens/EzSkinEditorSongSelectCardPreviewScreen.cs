@@ -8,18 +8,23 @@ using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Platform;
+using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics;
+using osu.Game.Graphics.Cursor;
 using osu.Game.Graphics.Sprites;
+using osu.Game.Online.Leaderboards;
+using osu.Game.Overlays.SkinEditor;
 using osu.Game.Scoring;
 using osu.Game.Screens;
 using osu.Game.Screens.Menu;
@@ -39,7 +44,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
     {
         private const float preview_card_width = 620f;
         private const float preview_zoom = 1.45f;
-        private const double sample_star_rating = 6.42;
+        private const double sample_star_rating = EzSongSelectCardVisualFactory.SAMPLE_STAR_RATING;
 
         public override bool AllowExternalScreenChange => true;
 
@@ -57,6 +62,9 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         [Resolved(canBeNull: true)]
         private IRenderer? renderer { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private IBindable<WorkingBeatmap>? workingBeatmap { get; set; }
 
         private Container viewport = null!;
         private Container zoomContainer = null!;
@@ -89,36 +97,40 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             EzSongSelectCardEditorState.EnsureLoaded(storage);
             gameThemeName = ezConfig.GetBindable<string>(Ez2Setting.GameThemeName);
 
-            AddInternal(viewport = new Container
+            AddInternal(new OsuContextMenuContainer
             {
                 RelativeSizeAxes = Axes.Both,
-                Children = new Drawable[]
+                Child = viewport = new Container
                 {
-                    new Box
+                    RelativeSizeAxes = Axes.Both,
+                    Children = new Drawable[]
                     {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = new Color4(0.06f, 0.06f, 0.09f, 1f),
-                    },
-                    headerHint = new OsuSpriteText
-                    {
-                        Anchor = Anchor.TopCentre,
-                        Origin = Anchor.TopCentre,
-                        Y = 22,
-                        Font = OsuFont.Default.With(size: 13),
-                        Colour = Color4.White.Opacity(0.65f),
-                        Text = "点击选中 · 拖拽移动 · 8 向边角缩放 · 旋转手柄 · 右键 9 宫格 Anchor / Origin、置顶/置底与真删",
-                    },
-                    zoomContainer = new Container
-                    {
-                        Anchor = Anchor.Centre,
-                        Origin = Anchor.Centre,
-                        AutoSizeAxes = Axes.Both,
-                        Scale = new Vector2(preview_zoom),
-                        Child = cardStack = new FillFlowContainer
+                        new Box
                         {
+                            RelativeSizeAxes = Axes.Both,
+                            Colour = new Color4(0.06f, 0.06f, 0.09f, 1f),
+                        },
+                        headerHint = new OsuSpriteText
+                        {
+                            Anchor = Anchor.TopCentre,
+                            Origin = Anchor.TopCentre,
+                            Y = 22,
+                            Font = OsuFont.Default.With(size: 13),
+                            Colour = Color4.White.Opacity(0.65f),
+                            Text = "点击选中 · 拖拽移动 · 8 向边角缩放 · 旋转手柄 · 右键 9 宫格 Anchor / Origin、置顶/置底与真删",
+                        },
+                        zoomContainer = new Container
+                        {
+                            Anchor = Anchor.Centre,
+                            Origin = Anchor.Centre,
                             AutoSizeAxes = Axes.Both,
-                            Direction = FillDirection.Vertical,
-                            Spacing = new Vector2(0, 10),
+                            Scale = new Vector2(preview_zoom),
+                            Child = cardStack = new FillFlowContainer
+                            {
+                                AutoSizeAxes = Axes.Both,
+                                Direction = FillDirection.Vertical,
+                                Spacing = new Vector2(0, 10),
+                            },
                         },
                     },
                 },
@@ -349,9 +361,17 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             private readonly IRenderer? renderer;
             private readonly string initialTheme;
 
+            [Resolved]
+            private OsuColour colours { get; set; } = null!;
+
+            [Resolved(canBeNull: true)]
+            private IBindable<WorkingBeatmap>? workingBeatmap { get; set; }
+
             private readonly Container clipContainer;
             private readonly Box backgroundBox;
+            private readonly Box difficultyTintLayer;
             private readonly Container coverLayer;
+            private readonly PanelSetBackground coverBackground;
             private readonly Sprite customBackgroundSprite;
             private readonly Box lampStrip;
             private readonly Container elementsContainer;
@@ -360,10 +380,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             private string loadedBackgroundPath = string.Empty;
             private Texture? loadedBackgroundTexture;
             private string currentComponentsSignature = "\0";
+            private ScoreRank currentPreviewRank = ScoreRank.S;
 
             internal string[] LayerChildNames => clipContainer.Children.Select(c => c.Name).ToArray();
 
             internal Container CoverLayerDrawable => coverLayer;
+
+            internal (ColourInfo Colour, float Alpha) DifficultyTintState => (difficultyTintLayer.Colour, difficultyTintLayer.Alpha);
 
             public PreviewCardDrawable(EzSongSelectCardType cardType, Storage storage, IRenderer? renderer, string initialTheme)
             {
@@ -374,7 +397,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
                 Height = cardType == EzSongSelectCardType.GroupedDifficulty ? 60f : 80f;
 
-                // 严格固化图层顺序：BackgroundBox < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
+                // 严格固化图层顺序：BackgroundBox < DifficultyTintLayer < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
                 InternalChild = clipContainer = new Container
                 {
                     RelativeSizeAxes = Axes.Both,
@@ -388,35 +411,19 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                             RelativeSizeAxes = Axes.Both,
                             Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(EzSongSelectCardTypeConfig.DEFAULT_BACKGROUND_COLOUR, Color4.Black),
                         },
+                        difficultyTintLayer = new Box
+                        {
+                            Name = EzCustomCardLayoutCalculator.LAYER_DIFFICULTY_TINT,
+                            RelativeSizeAxes = Axes.Both,
+                            Alpha = 0,
+                        },
                         coverLayer = new Container
                         {
                             Name = EzCustomCardLayoutCalculator.LAYER_COVER,
                             RelativeSizeAxes = Axes.Both,
                             Anchor = Anchor.CentreRight,
                             Origin = Anchor.CentreRight,
-                            Child = new Container
-                            {
-                                Anchor = Anchor.CentreRight,
-                                Origin = Anchor.CentreRight,
-                                Width = 240,
-                                RelativeSizeAxes = Axes.Y,
-                                Children = new Drawable[]
-                                {
-                                    new Box
-                                    {
-                                        RelativeSizeAxes = Axes.Both,
-                                        Colour = new Color4(0.28f, 0.34f, 0.48f, 0.35f),
-                                    },
-                                    new OsuSpriteText
-                                    {
-                                        Anchor = Anchor.Centre,
-                                        Origin = Anchor.Centre,
-                                        Text = "COVER",
-                                        Font = OsuFont.Default.With(size: 11, weight: FontWeight.SemiBold),
-                                        Colour = Color4.White.Opacity(0.35f),
-                                    },
-                                },
-                            },
+                            Child = coverBackground = new PanelSetBackground(),
                         },
                         customBackgroundSprite = new Sprite
                         {
@@ -443,6 +450,20 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 };
             }
 
+            protected override IReadOnlyDependencyContainer CreateChildDependencies(IReadOnlyDependencyContainer parent)
+            {
+                var dependencies = new DependencyContainer(base.CreateChildDependencies(parent));
+                SkinEditorPreviewDependencies.ApplyFallbacks(dependencies, parent);
+                return dependencies;
+            }
+
+            [BackgroundDependencyLoader]
+            private void load()
+            {
+                if (workingBeatmap != null)
+                    coverBackground.Beatmap = workingBeatmap.Value;
+            }
+
             public void AttachBlueprintContainer(EzSongSelectCardBlueprintContainer container) => AddInternal(container);
 
             public IReadOnlyList<EzSongSelectCardBlueprintProxy> GetBlueprintProxies() => proxies;
@@ -453,10 +474,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             public bool ApplyConfig(EzSongSelectCardConfig config, ScoreRank previewRank, string globalTheme)
             {
                 var typeConfig = config.GetCardConfig(cardType);
+                currentPreviewRank = previewRank;
 
                 Height = typeConfig.Height;
                 clipContainer.CornerRadius = typeConfig.CornerRadius;
                 backgroundBox.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.BackgroundColour, Color4.Black);
+
+                applyDifficultyTint(typeConfig);
 
                 EzCustomCardLayoutCalculator.ApplyLayerTransform(coverLayer, typeConfig.Cover);
 
@@ -489,6 +513,11 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                         starText.ThemeName.Value = string.IsNullOrWhiteSpace(instance.ThemeName) ? globalTheme : instance.ThemeName.Trim();
                         starText.UseDynamicColour.Value = config.UseDynamicStarRatingColour;
                     }
+                    else if (proxy.VisualContent is UpdateableRank updateableRank)
+                    {
+                        updateableRank.Rank = previewRank;
+                        updateableRank.Scale = new Vector2(Math.Max(0.25f, instance.Size / 16f));
+                    }
                     else
                     {
                         proxy.VisualContent.Scale = new Vector2(Math.Max(0.25f, instance.Size / 16f));
@@ -500,6 +529,26 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 return rebuilt;
             }
 
+            private void applyDifficultyTint(EzSongSelectCardTypeConfig typeConfig)
+            {
+                float opacity = Math.Clamp(typeConfig.DifficultyTintOpacity, 0f, 1f);
+
+                if (!typeConfig.DifficultyTintEnabled || opacity <= 0f)
+                {
+                    difficultyTintLayer.Alpha = 0f;
+                    return;
+                }
+
+                double sampleStar = workingBeatmap?.Value?.BeatmapInfo?.StarRating > 0
+                    ? workingBeatmap.Value.BeatmapInfo.StarRating
+                    : sample_star_rating;
+
+                Color4 diffColour = colours?.ForStarDifficulty(sampleStar) ?? Color4.White;
+                ColourInfo tint = ColourInfo.GradientHorizontal(diffColour.Opacity(opacity), diffColour.Opacity(0f));
+                difficultyTintLayer.Colour = tint;
+                difficultyTintLayer.Alpha = 1f;
+            }
+
             private void rebuildProxies(IReadOnlyList<EzCardComponentInstance> components)
             {
                 proxies.Clear();
@@ -507,7 +556,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
                 foreach (var instance in components)
                 {
-                    Drawable visual = createVisualForType(instance.Type, initialTheme);
+                    Drawable visual = EzSongSelectCardVisualFactory.Create(instance.Type, workingBeatmap?.Value, currentPreviewRank, initialTheme);
                     var proxy = new EzSongSelectCardBlueprintProxy(instance.Id, instance.Type, visual);
                     proxies.Add(proxy);
                     elementsContainer.Add(proxy);
@@ -560,61 +609,6 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 releaseTexture();
                 base.Dispose(isDisposing);
             }
-
-            private static Drawable createVisualForType(string type, string initialTheme) => type switch
-            {
-                "Title" => createText("Sample Song Title", 20f, FontWeight.Bold),
-                "Artist" => createText("Sample Artist", 14f, FontWeight.SemiBold, Color4.White.Opacity(0.85f)),
-                "Status" => createBadge("RANKED", new Color4(0.24f, 0.65f, 0.96f, 1f)),
-                "Spread" => createBadge("● ● ● ●", new Color4(0.35f, 0.35f, 0.42f, 0.9f)),
-                "LocalRank" => createBadge("S", new Color4(0.95f, 0.78f, 0.25f, 1f)),
-                "Dan" => createBadge("DAN", new Color4(0.55f, 0.36f, 0.95f, 1f)),
-                EzSongSelectCardElementCatalog.KEY_DIFFICULTY => createText("ANOTHER", 16f, FontWeight.SemiBold),
-                "Creator" => createText("Mapper Name", 12f, FontWeight.Medium, Color4.White.Opacity(0.75f)),
-                "KeyMode" => createBadge("4K", new Color4(0.22f, 0.24f, 0.32f, 0.95f)),
-                EzSongSelectCardElementCatalog.KEY_STAR_RATING => new EzStarNumberText
-                {
-                    StarRating = sample_star_rating,
-                    ThemeName = { Value = initialTheme },
-                },
-                "Bpm" => createText("180 BPM", 12f, FontWeight.SemiBold),
-                "Length" => createText("2:15", 12f, FontWeight.SemiBold),
-                "StarCounter" => createText("★ ★ ★", 14f, FontWeight.Bold, new Color4(1f, 0.85f, 0.3f, 1f)),
-                "SR" => createBadge("6.42*", new Color4(0.90f, 0.45f, 0.28f, 1f)),
-                "PP" => createBadge("412pp", new Color4(0.25f, 0.62f, 0.85f, 1f)),
-                "KPS" => createBadge("18.5", new Color4(0.28f, 0.72f, 0.56f, 1f)),
-                "Tags" => createBadge("STREAM / TECH", new Color4(0.32f, 0.32f, 0.42f, 0.9f)),
-                _ => createText(type, 14f, FontWeight.SemiBold),
-            };
-
-            private static OsuSpriteText createText(string text, float size, FontWeight weight, Color4? colour = null) => new OsuSpriteText
-            {
-                Text = text,
-                Font = OsuFont.Default.With(size: size, weight: weight),
-                Colour = colour ?? Color4.White,
-            };
-
-            private static Container createBadge(string label, Color4 backgroundColour) => new Container
-            {
-                AutoSizeAxes = Axes.Both,
-                Masking = true,
-                CornerRadius = 4f,
-                Children = new Drawable[]
-                {
-                    new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = backgroundColour,
-                    },
-                    new OsuSpriteText
-                    {
-                        Text = label,
-                        Margin = new MarginPadding { Horizontal = 6, Vertical = 2 },
-                        Font = OsuFont.Default.With(size: 11, weight: FontWeight.Bold),
-                        Colour = Color4.White,
-                    },
-                },
-            };
         }
     }
 }

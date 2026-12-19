@@ -30,7 +30,9 @@ namespace osu.Game.EzOsuGame.Edit.Scenes
 
         public IReadOnlyList<EzSkinEditorSettingsGroup> Sections => sections ??= new EzSkinEditorSettingsGroup[]
         {
-            new EzSongSelectCardComponentsSection(),
+            new EzSongSelectCardGeneralSection(),
+            new EzSongSelectCardInspectorSection(),
+            new EzSongSelectCardLibrarySection(),
             new EzSongSelectCardBackgroundSection(),
             new EzSongSelectCardLampSection(),
         };

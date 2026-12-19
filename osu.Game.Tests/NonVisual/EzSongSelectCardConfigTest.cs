@@ -417,5 +417,41 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "C:\\Windows\\system32\\evil.png"), Is.Null);
             Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "EzResources/SongSelect/alpha.png"), Is.Null);
         }
+
+        [Test]
+        public void TestDifficultyTintDefaultsAndClampAndRoundTrip()
+        {
+            var config = new EzSongSelectCardConfig();
+
+            Assert.That(config.GroupedDifficulty.DifficultyTintEnabled, Is.True);
+            Assert.That(config.GroupedDifficulty.DifficultyTintOpacity, Is.EqualTo(0.25f));
+            Assert.That(config.GroupedSet.DifficultyTintEnabled, Is.False);
+            Assert.That(config.GroupedSet.DifficultyTintOpacity, Is.EqualTo(0.25f));
+            Assert.That(config.FlatStandalone.DifficultyTintEnabled, Is.False);
+            Assert.That(config.FlatStandalone.DifficultyTintOpacity, Is.EqualTo(0.25f));
+
+            config.GroupedDifficulty.DifficultyTintOpacity = 2.5f;
+            config.GroupedSet.DifficultyTintOpacity = -0.3f;
+            config.FlatStandalone.DifficultyTintOpacity = float.NaN;
+            config.Normalize();
+
+            Assert.That(config.GroupedDifficulty.DifficultyTintOpacity, Is.EqualTo(1f));
+            Assert.That(config.GroupedSet.DifficultyTintOpacity, Is.EqualTo(0f));
+            Assert.That(config.FlatStandalone.DifficultyTintOpacity, Is.EqualTo(EzSongSelectCardTypeConfig.DEFAULT_DIFFICULTY_TINT_OPACITY));
+
+            using var storage = new TemporaryNativeStorage("ez-song-select-diff-tint");
+            config.GroupedSet.DifficultyTintEnabled = true;
+            config.GroupedSet.DifficultyTintOpacity = 0.42f;
+            config.GroupedDifficulty.DifficultyTintEnabled = false;
+            config.GroupedDifficulty.DifficultyTintOpacity = 0.15f;
+
+            EzSongSelectCardConfigStorage.Save(storage, config);
+            var loaded = EzSongSelectCardConfigStorage.Load(storage);
+
+            Assert.That(loaded.GroupedSet.DifficultyTintEnabled, Is.True);
+            Assert.That(loaded.GroupedSet.DifficultyTintOpacity, Is.EqualTo(0.42f).Within(0.001f));
+            Assert.That(loaded.GroupedDifficulty.DifficultyTintEnabled, Is.False);
+            Assert.That(loaded.GroupedDifficulty.DifficultyTintOpacity, Is.EqualTo(0.15f).Within(0.001f));
+        }
     }
 }
