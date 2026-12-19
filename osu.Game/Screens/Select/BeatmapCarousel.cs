@@ -430,6 +430,8 @@ namespace osu.Game.Screens.Select
 
             materialUiMode.BindValueChanged(_ => InvalidateSelectionLayout());
 
+            EzSongSelectCardConfigStorage.ConfigChanged += onExternalCustomCardConfigChanged;
+
             activeSongsBranchVersion = ezAnalysisCache.ActiveSongsBranchVersion.GetBoundCopy();
             activeSongsBranchVersion.BindValueChanged(_ =>
             {
@@ -453,10 +455,24 @@ namespace osu.Game.Screens.Select
 
         protected override void Dispose(bool isDisposing)
         {
-            if (isDisposing && skillProvider != null)
-                skillProvider.SongSelectSkillFiltersInvalidated -= songSelectSkillFiltersInvalidated;
+            if (isDisposing)
+            {
+                EzSongSelectCardConfigStorage.ConfigChanged -= onExternalCustomCardConfigChanged;
+
+                if (skillProvider != null)
+                    skillProvider.SongSelectSkillFiltersInvalidated -= songSelectSkillFiltersInvalidated;
+            }
 
             base.Dispose(isDisposing);
+        }
+
+        private void onExternalCustomCardConfigChanged(EzSongSelectCardConfig config)
+        {
+            Schedule(() =>
+            {
+                if (!IsDisposed)
+                    ApplyCustomCardConfig(config);
+            });
         }
 
         #region Beatmap source hookup
