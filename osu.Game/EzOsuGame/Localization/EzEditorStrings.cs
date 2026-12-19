@@ -733,5 +733,33 @@ namespace osu.Game.EzOsuGame.Localization
             "Base colours");
 
         #endregion
+
+        #region Song select card & layout
+
+        public static readonly LocalisableString TAB_SONG_SELECT_CARD = new EzLocalizationManager.EzLocalisableString(
+            "谱面卡片",
+            "Song select card");
+
+        public static readonly LocalisableString TAB_SONG_SELECT_LAYOUT = new EzLocalizationManager.EzLocalisableString(
+            "谱面布局",
+            "Song select layout");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_COMPONENTS = new EzLocalizationManager.EzLocalisableString(
+            "组件布局",
+            "Component layout");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_BACKGROUND = new EzLocalizationManager.EzLocalisableString(
+            "背景布局",
+            "Background layout");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_LAMP = new EzLocalizationManager.EzLocalisableString(
+            "点灯样式",
+            "Lamp style");
+
+        public static readonly LocalisableString GROUP_SONG_SELECT_CARD_LAYOUT = new EzLocalizationManager.EzLocalisableString(
+            "谱面布局",
+            "Beatmap layout");
+
+        #endregion
     }
 }

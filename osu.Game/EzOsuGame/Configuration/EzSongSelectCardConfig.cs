@@ -505,6 +505,11 @@ namespace osu.Game.EzOsuGame.Configuration
     /// </summary>
     public static class EzSongSelectCardConfigStorage
     {
+        /// <summary>
+        /// 配置成功写入磁盘后触发，参数为规范化后的配置副本。
+        /// </summary>
+        public static event Action<EzSongSelectCardConfig>? ConfigChanged;
+
         public static EzSongSelectCardConfig Load(Storage storage)
         {
             ArgumentNullException.ThrowIfNull(storage);
@@ -538,6 +543,8 @@ namespace osu.Game.EzOsuGame.Configuration
             using var stream = storage.CreateFileSafely(EzSongSelectCardConfig.FILENAME);
             using var writer = new StreamWriter(stream, Encoding.UTF8);
             writer.Write(json);
+
+            ConfigChanged?.Invoke(EzSongSelectCardConfig.Parse(json));
         }
     }
 }

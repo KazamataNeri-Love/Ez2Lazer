@@ -285,7 +285,7 @@ namespace osu.Game.EzOsuGame.Edit
 
         private void initializeSceneCoordinator(EzSkinEditorScreen workspace)
         {
-            sceneCoordinator = new EzSkinEditorSceneCoordinator(scalingContainer, workspace, layoutLayer, updateScreenSizing, canPresentScene, () => game.ScreenStack.CurrentScreen, enterSongSelect, enterGameplay, enterFullMapPreview, enterBeatmapCompose, enterResults, enterMusicPlayer);
+            sceneCoordinator = new EzSkinEditorSceneCoordinator(scalingContainer, workspace, layoutLayer, updateScreenSizing, canPresentScene, () => game.ScreenStack.CurrentScreen, enterSongSelect, enterSongSelectCardPreview, enterGameplay, enterFullMapPreview, enterBeatmapCompose, enterResults, enterMusicPlayer);
             workspace.SceneApplied = scene => sceneCoordinator?.Present(scene, game.ScreenStack.CurrentScreen as OsuScreen);
             workspace.CanPresentScene = canPresentScene;
 
@@ -322,6 +322,17 @@ namespace osu.Game.EzOsuGame.Edit
 
                 screen.Push(new SoloSongSelect());
             }, new[] { typeof(SongSelect) });
+        }
+
+        private void enterSongSelectCardPreview()
+        {
+            performer?.PerformFromScreen(screen =>
+            {
+                if (screen is EzSkinEditorSongSelectCardPreviewScreen || State.Value != Visibility.Visible)
+                    return;
+
+                screen.Push(new EzSkinEditorSongSelectCardPreviewScreen());
+            }, new[] { typeof(MainMenu) });
         }
 
         /// <summary>

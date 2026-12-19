@@ -268,6 +268,20 @@ Mod 选择界面新增 **NeriMod** 分类列（橙色标识）。
 - `osu.Game/EzOsuGame/Layout/EzLayoutLayer.cs`
 - `osu.Game/EzOsuGame/Edit/Components/EzEditorLayerButton.cs`
 
+### 谱面卡片与谱面布局编辑器
+
+Ez Skin 编辑器选歌分组新增两个独立场景，直连全局 `SongSelectCardConfig.json`（不写入 per-skin `EzSkin.json`）：
+
+- **谱面卡片**（`EzEditorSceneType.SongSelectCard`）：独立空背景放大预览单卡（分组模式下展示 Set + 差分），原地刷新不触发 `BeatmapCarousel.FilterAsync`；内置 **组件布局**（卡片组件库、点击启用与选中、画布拖拽改 X/Y、右键 9 宫格 Anchor/Origin 菜单与隐藏、`StarRating` 星级数字专属主题字形开关与主题下拉）、**背景布局**（`EzResources/SongSelect` 相对目录 PNG 快速下拉、底图/封面偏移缩放、圆角与带 Alpha 取色）与 **点灯样式**（左侧灯带宽度与 `F/D/C/B/A/S/SH/X/XH` 九键带 Alpha 灯色）。
+- **谱面布局**（`EzEditorSceneType.SongSelectLayout`）：联动真实 Song Select 列表实时调整三类卡片高度、5 组相邻间距与 X 轴偏移公式。
+- 两个场景内全部下拉控件均采用 ~80ms 快速下拉（`EzFastSettingsDropdown` 系列），全部颜色控件采用支持 `#RRGGBBAA` 的 `EzSettingsColour`。
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Edit/Scenes/SongSelectCardSceneStrategy.cs`、`SongSelectLayoutSceneStrategy.cs`
+- `osu.Game/EzOsuGame/Edit/Screens/EzSkinEditorSongSelectCardPreviewScreen.cs`
+- `osu.Game/EzOsuGame/Edit/Components/EzSongSelectCardBlueprintContainer.cs`
+- `osu.Game/EzOsuGame/Edit/Settings/Sections/EzSkinEditorSongSelectCardSections.cs`
+
 ### NeriHUDSpritePlus
 
 在保持与上游 `EzHUDSpritePlus` 完全同源的资源目录、混合模式与 BPM 推进原设（`UseBeatmapBPM` / `BeatDivision`）前提下，新增独立 HUD 组件 `NeriHUDSpritePlus`：
