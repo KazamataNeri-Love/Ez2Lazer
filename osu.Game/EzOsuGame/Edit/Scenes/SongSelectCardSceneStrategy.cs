@@ -10,7 +10,7 @@ using osu.Game.EzOsuGame.Localization;
 namespace osu.Game.EzOsuGame.Edit.Scenes
 {
     /// <summary>
-    /// 选歌组「谱面卡片」场景：独立空背景放大预览单卡或 Set+差分，提供组件布局、背景布局与点灯样式编辑。
+    /// 选歌组「谱面卡片」场景：独立空背景放大预览三类卡片，提供高度、多实例组件 HUD 蓝图、统一背景/封面变换与点灯样式编辑。
     /// </summary>
     public class SongSelectCardSceneStrategy : IEzSkinEditorSceneStrategy
     {

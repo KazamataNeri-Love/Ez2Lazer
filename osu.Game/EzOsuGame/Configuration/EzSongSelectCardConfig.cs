@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,16 +29,85 @@ namespace osu.Game.EzOsuGame.Configuration
     }
 
     /// <summary>
-    /// 选歌卡片单个信息组件的布局配置。
+    /// 选歌卡片标准 9 宫格锚点/原点枚举（避免直接暴露 <see cref="Anchor"/> 的标志位与 Custom）。
     /// </summary>
-    public sealed class EzSongSelectCardElementLayout
+    public enum EzCardAnchor
+    {
+        TopLeft,
+        TopCentre,
+        TopRight,
+        CentreLeft,
+        Centre,
+        CentreRight,
+        BottomLeft,
+        BottomCentre,
+        BottomRight,
+    }
+
+    /// <summary>
+    /// 选歌卡片三种独立配置类型。
+    /// </summary>
+    public enum EzSongSelectCardType
+    {
+        GroupedSet,
+        GroupedDifficulty,
+        FlatStandalone,
+    }
+
+    /// <summary>
+    /// 自定义底图与谱面封面共用的统一图层变换配置。
+    /// </summary>
+    public sealed class EzCardLayerTransform
     {
         public bool Visible { get; set; } = true;
         public float X { get; set; }
         public float Y { get; set; }
+        public float ScaleX { get; set; } = 1f;
+        public float ScaleY { get; set; } = 1f;
+        public float Rotation { get; set; }
+        public EzCardAnchor Anchor { get; set; } = EzCardAnchor.CentreLeft;
+        public EzCardAnchor Origin { get; set; } = EzCardAnchor.CentreLeft;
+
+        public void Normalize()
+        {
+            X = EzSongSelectCardConfig.ClampFinite(X, -2000f, 2000f, 0f);
+            Y = EzSongSelectCardConfig.ClampFinite(Y, -2000f, 2000f, 0f);
+            ScaleX = EzSongSelectCardConfig.ClampScale(ScaleX);
+            ScaleY = EzSongSelectCardConfig.ClampScale(ScaleY);
+            Rotation = EzSongSelectCardConfig.NormalizeRotation(Rotation);
+            Anchor = EzSongSelectCardConfig.NormalizeCardAnchor(Anchor);
+            Origin = EzSongSelectCardConfig.NormalizeCardAnchor(Origin);
+        }
+
+        public EzCardLayerTransform Clone() => new EzCardLayerTransform
+        {
+            Visible = Visible,
+            X = X,
+            Y = Y,
+            ScaleX = ScaleX,
+            ScaleY = ScaleY,
+            Rotation = Rotation,
+            Anchor = Anchor,
+            Origin = Origin,
+        };
+    }
+
+    /// <summary>
+    /// 选歌卡片单个多实例信息组件配置；列表顺序即为渲染 Z-order（后项在上）。
+    /// </summary>
+    public sealed class EzCardComponentInstance
+    {
+        public string Id { get; set; } = NewId();
+        public string Type { get; set; } = "Title";
+        public bool Visible { get; set; } = true;
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float ScaleX { get; set; } = 1f;
+        public float ScaleY { get; set; } = 1f;
+        public float Rotation { get; set; }
         public float Size { get; set; } = 16f;
-        public Anchor Anchor { get; set; } = Anchor.TopLeft;
-        public Anchor Origin { get; set; } = Anchor.TopLeft;
+        public EzCardAnchor Anchor { get; set; } = EzCardAnchor.TopLeft;
+        public EzCardAnchor Origin { get; set; } = EzCardAnchor.TopLeft;
 
         /// <summary>
         /// 仅星级数字组件使用：是否启用主题位图字形；为 <c>null</c> 时默认启用。
@@ -49,23 +119,33 @@ namespace osu.Game.EzOsuGame.Configuration
         /// </summary>
         public string? ThemeName { get; set; }
 
-        public EzSongSelectCardElementLayout()
+        public EzCardComponentInstance()
         {
         }
 
-        public EzSongSelectCardElementLayout(
+        public EzCardComponentInstance(
+            string type,
             bool visible,
             float x,
             float y,
             float size,
-            Anchor anchor = Anchor.TopLeft,
-            Anchor origin = Anchor.TopLeft,
+            EzCardAnchor anchor = EzCardAnchor.TopLeft,
+            EzCardAnchor origin = EzCardAnchor.TopLeft,
+            float scaleX = 1f,
+            float scaleY = 1f,
+            float rotation = 0f,
             bool? useThemeGlyphs = null,
-            string? themeName = null)
+            string? themeName = null,
+            string? id = null)
         {
+            Id = string.IsNullOrWhiteSpace(id) ? NewId() : id.Trim();
+            Type = string.IsNullOrWhiteSpace(type) ? "Title" : type.Trim();
             Visible = visible;
             X = x;
             Y = y;
+            ScaleX = scaleX;
+            ScaleY = scaleY;
+            Rotation = rotation;
             Size = size;
             Anchor = anchor;
             Origin = origin;
@@ -73,185 +153,325 @@ namespace osu.Game.EzOsuGame.Configuration
             ThemeName = themeName;
         }
 
+        public static string NewId() => Guid.NewGuid().ToString("N")[..8];
+
         public void Normalize()
         {
+            Id = string.IsNullOrWhiteSpace(Id) ? NewId() : Id.Trim();
+            Type = string.IsNullOrWhiteSpace(Type) ? "Title" : Type.Trim();
             X = EzSongSelectCardConfig.ClampFinite(X, -2000f, 2000f, 0f);
             Y = EzSongSelectCardConfig.ClampFinite(Y, -2000f, 2000f, 0f);
+            ScaleX = EzSongSelectCardConfig.ClampScale(ScaleX);
+            ScaleY = EzSongSelectCardConfig.ClampScale(ScaleY);
+            Rotation = EzSongSelectCardConfig.NormalizeRotation(Rotation);
             Size = EzSongSelectCardConfig.ClampFinite(Size, EzSongSelectCardConfig.MIN_ELEMENT_SIZE, EzSongSelectCardConfig.MAX_ELEMENT_SIZE, 16f);
-            Anchor = EzSongSelectCardConfig.NormalizeAnchor(Anchor);
-            Origin = EzSongSelectCardConfig.NormalizeAnchor(Origin);
+            Anchor = EzSongSelectCardConfig.NormalizeCardAnchor(Anchor);
+            Origin = EzSongSelectCardConfig.NormalizeCardAnchor(Origin);
             ThemeName = string.IsNullOrWhiteSpace(ThemeName) ? null : ThemeName.Trim();
         }
 
-        public EzSongSelectCardElementLayout Clone() => new EzSongSelectCardElementLayout(Visible, X, Y, Size, Anchor, Origin, UseThemeGlyphs, ThemeName);
+        public EzCardComponentInstance Clone() => new EzCardComponentInstance(
+            Type,
+            Visible,
+            X,
+            Y,
+            Size,
+            Anchor,
+            Origin,
+            ScaleX,
+            ScaleY,
+            Rotation,
+            UseThemeGlyphs,
+            ThemeName,
+            Id);
     }
 
     /// <summary>
-    /// 选歌卡片视觉样式与几何尺寸配置。
+    /// 单一卡片类型（曲包卡 / 难度卡 / 独立卡）的完全独立配置。
     /// </summary>
-    public sealed class EzSongSelectCardStyle
+    public sealed class EzSongSelectCardTypeConfig
     {
         public const string DEFAULT_BACKGROUND_COLOUR = "#22222A";
         public const string DEFAULT_TINT_COLOUR = "#FFFFFF";
 
-        public float BackgroundOffsetX { get; set; }
-        public float BackgroundScaleX { get; set; } = 1f;
-        public float CoverOffsetX { get; set; }
-        public float CoverScaleX { get; set; } = 1f;
-        public string CustomBackgroundPath { get; set; } = string.Empty;
+        public float Height { get; set; } = 80f;
+        public float CornerRadius { get; set; } = 10f;
         public string BackgroundColour { get; set; } = DEFAULT_BACKGROUND_COLOUR;
         public string TintColour { get; set; } = DEFAULT_TINT_COLOUR;
 
-        public float SetCardHeight { get; set; } = 80f;
-        public float DifficultyCardHeight { get; set; } = 60f;
-        public float SingleCardHeight { get; set; } = 80f;
-        public float CornerRadius { get; set; } = 10f;
+        /// <summary>
+        /// 自定义底图相对 <c>EzResources/SongSelect</c> 的子路径（不含固定目录前缀）。
+        /// </summary>
+        public string CustomBackgroundPath { get; set; } = string.Empty;
 
+        public float LampStripWidth { get; set; } = 6f;
+
+        public EzCardLayerTransform Cover { get; set; } = new EzCardLayerTransform
+        {
+            Visible = true,
+            Anchor = EzCardAnchor.CentreRight,
+            Origin = EzCardAnchor.CentreRight,
+        };
+
+        public EzCardLayerTransform Background { get; set; } = new EzCardLayerTransform
+        {
+            Visible = true,
+            Anchor = EzCardAnchor.CentreLeft,
+            Origin = EzCardAnchor.CentreLeft,
+        };
+
+        public List<EzCardComponentInstance> Components { get; set; } = new List<EzCardComponentInstance>();
+
+        public static EzSongSelectCardTypeConfig CreateDefault(EzSongSelectCardType type) => type switch
+        {
+            EzSongSelectCardType.GroupedSet => new EzSongSelectCardTypeConfig
+            {
+                Height = 80f,
+                Cover = new EzCardLayerTransform
+                {
+                    Visible = true,
+                    Anchor = EzCardAnchor.CentreRight,
+                    Origin = EzCardAnchor.CentreRight,
+                },
+                Background = new EzCardLayerTransform
+                {
+                    Visible = true,
+                    Anchor = EzCardAnchor.CentreLeft,
+                    Origin = EzCardAnchor.CentreLeft,
+                },
+                Components = CreateDefaultComponents(EzSongSelectCardType.GroupedSet),
+            },
+            EzSongSelectCardType.GroupedDifficulty => new EzSongSelectCardTypeConfig
+            {
+                Height = 60f,
+                Cover = new EzCardLayerTransform
+                {
+                    Visible = false,
+                    Anchor = EzCardAnchor.CentreRight,
+                    Origin = EzCardAnchor.CentreRight,
+                },
+                Background = new EzCardLayerTransform
+                {
+                    Visible = true,
+                    Anchor = EzCardAnchor.CentreLeft,
+                    Origin = EzCardAnchor.CentreLeft,
+                },
+                Components = CreateDefaultComponents(EzSongSelectCardType.GroupedDifficulty),
+            },
+            _ => new EzSongSelectCardTypeConfig
+            {
+                Height = 80f,
+                Cover = new EzCardLayerTransform
+                {
+                    Visible = true,
+                    Anchor = EzCardAnchor.CentreRight,
+                    Origin = EzCardAnchor.CentreRight,
+                },
+                Background = new EzCardLayerTransform
+                {
+                    Visible = true,
+                    Anchor = EzCardAnchor.CentreLeft,
+                    Origin = EzCardAnchor.CentreLeft,
+                },
+                Components = CreateDefaultComponents(EzSongSelectCardType.FlatStandalone),
+            },
+        };
+
+        public static List<EzCardComponentInstance> CreateDefaultComponents(EzSongSelectCardType type) => type switch
+        {
+            EzSongSelectCardType.GroupedSet => new List<EzCardComponentInstance>
+            {
+                new EzCardComponentInstance("Title", true, 16f, 8f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Artist", true, 16f, 32f, 14f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Status", true, 16f, -8f, 11f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                new EzCardComponentInstance("Spread", true, -16f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+            },
+            EzSongSelectCardType.GroupedDifficulty => new List<EzCardComponentInstance>
+            {
+                new EzCardComponentInstance("LocalRank", true, 12f, 0f, 24f, EzCardAnchor.CentreLeft, EzCardAnchor.CentreLeft),
+                new EzCardComponentInstance("Dan", true, 48f, 6f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Difficulty", true, 84f, 8f, 16f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Creator", true, 84f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                new EzCardComponentInstance("KeyMode", true, -120f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("StarRating", true, -16f, 0f, 16f, EzCardAnchor.CentreRight, EzCardAnchor.CentreRight, useThemeGlyphs: true, themeName: null),
+                new EzCardComponentInstance("Bpm", false, -16f, 8f, 12f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("Length", false, -16f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("StarCounter", false, -16f, -26f, 14f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("SR", false, -96f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("PP", false, -160f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("KPS", false, -224f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("Tags", false, 200f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+            },
+            _ => new List<EzCardComponentInstance>
+            {
+                new EzCardComponentInstance("Title", true, 16f, 8f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Artist", true, 16f, 32f, 14f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Status", true, 16f, -8f, 11f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                new EzCardComponentInstance("LocalRank", true, 12f, 0f, 24f, EzCardAnchor.CentreLeft, EzCardAnchor.CentreLeft),
+                new EzCardComponentInstance("Dan", true, 48f, 6f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Difficulty", true, 84f, 8f, 16f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                new EzCardComponentInstance("Creator", true, 84f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                new EzCardComponentInstance("KeyMode", true, -120f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("StarRating", true, -16f, 0f, 16f, EzCardAnchor.CentreRight, EzCardAnchor.CentreRight, useThemeGlyphs: true, themeName: null),
+                new EzCardComponentInstance("Bpm", false, -16f, 8f, 12f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("Length", false, -16f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("StarCounter", false, -16f, -26f, 14f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                new EzCardComponentInstance("SR", false, -96f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("PP", false, -160f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("KPS", false, -224f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                new EzCardComponentInstance("Tags", false, 200f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+            },
+        };
+
+        public static EzCardComponentInstance CreateComponentTemplate(string type, string? id = null)
+        {
+            var template = type switch
+            {
+                "Title" => new EzCardComponentInstance("Title", true, 16f, 8f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                "Artist" => new EzCardComponentInstance("Artist", true, 16f, 32f, 14f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                "Status" => new EzCardComponentInstance("Status", true, 16f, -8f, 11f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                "Spread" => new EzCardComponentInstance("Spread", true, -16f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                "LocalRank" => new EzCardComponentInstance("LocalRank", true, 12f, 0f, 24f, EzCardAnchor.CentreLeft, EzCardAnchor.CentreLeft),
+                "Dan" => new EzCardComponentInstance("Dan", true, 48f, 6f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                "Difficulty" => new EzCardComponentInstance("Difficulty", true, 84f, 8f, 16f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+                "Creator" => new EzCardComponentInstance("Creator", true, 84f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                "KeyMode" => new EzCardComponentInstance("KeyMode", true, -120f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                "StarRating" => new EzCardComponentInstance("StarRating", true, -16f, 0f, 16f, EzCardAnchor.CentreRight, EzCardAnchor.CentreRight, useThemeGlyphs: true, themeName: null),
+                "Bpm" => new EzCardComponentInstance("Bpm", true, -16f, 8f, 12f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                "Length" => new EzCardComponentInstance("Length", true, -16f, -8f, 12f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                "StarCounter" => new EzCardComponentInstance("StarCounter", true, -16f, -26f, 14f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight),
+                "SR" => new EzCardComponentInstance("SR", true, -96f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                "PP" => new EzCardComponentInstance("PP", true, -160f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                "KPS" => new EzCardComponentInstance("KPS", true, -224f, 8f, 14f, EzCardAnchor.TopRight, EzCardAnchor.TopRight),
+                "Tags" => new EzCardComponentInstance("Tags", true, 200f, -8f, 12f, EzCardAnchor.BottomLeft, EzCardAnchor.BottomLeft),
+                _ => new EzCardComponentInstance(type, true, 16f, 16f, 16f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft),
+            };
+
+            if (!string.IsNullOrWhiteSpace(id))
+                template.Id = id.Trim();
+
+            return template;
+        }
+
+        public void Normalize(EzSongSelectCardType type)
+        {
+            float defaultHeight = type == EzSongSelectCardType.GroupedDifficulty ? 60f : 80f;
+            Height = EzSongSelectCardConfig.ClampFinite(Height, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, defaultHeight);
+            CornerRadius = EzSongSelectCardConfig.ClampFinite(CornerRadius, 0f, EzSongSelectCardConfig.MAX_CORNER_RADIUS, 10f);
+            BackgroundColour = EzSongSelectCardConfig.NormalizeHexColour(BackgroundColour, DEFAULT_BACKGROUND_COLOUR);
+            TintColour = EzSongSelectCardConfig.NormalizeHexColour(TintColour, DEFAULT_TINT_COLOUR);
+            CustomBackgroundPath = EzSongSelectCardConfig.NormalizeBackgroundRelativePath(CustomBackgroundPath);
+            LampStripWidth = EzSongSelectCardConfig.ClampFinite(LampStripWidth, 0f, EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH, 6f);
+
+            Cover ??= new EzCardLayerTransform
+            {
+                Visible = type != EzSongSelectCardType.GroupedDifficulty,
+                Anchor = EzCardAnchor.CentreRight,
+                Origin = EzCardAnchor.CentreRight,
+            };
+            Cover.Normalize();
+
+            Background ??= new EzCardLayerTransform
+            {
+                Visible = true,
+                Anchor = EzCardAnchor.CentreLeft,
+                Origin = EzCardAnchor.CentreLeft,
+            };
+            Background.Normalize();
+
+            if (Components == null)
+            {
+                Components = CreateDefaultComponents(type);
+                return;
+            }
+
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            var cleaned = new List<EzCardComponentInstance>(Components.Count);
+
+            foreach (var component in Components)
+            {
+                if (component == null)
+                    continue;
+
+                component.Normalize();
+
+                while (!seenIds.Add(component.Id))
+                    component.Id = EzCardComponentInstance.NewId();
+
+                cleaned.Add(component);
+            }
+
+            Components = cleaned;
+        }
+
+        public EzSongSelectCardTypeConfig Clone() => new EzSongSelectCardTypeConfig
+        {
+            Height = Height,
+            CornerRadius = CornerRadius,
+            BackgroundColour = BackgroundColour,
+            TintColour = TintColour,
+            CustomBackgroundPath = CustomBackgroundPath,
+            LampStripWidth = LampStripWidth,
+            Cover = Cover.Clone(),
+            Background = Background.Clone(),
+            Components = Components.Select(c => c.Clone()).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// 选歌列表「谱面布局」参数：5 组间距 + Grouped/Flat X 轴偏移公式。
+    /// </summary>
+    public sealed class EzSongSelectLayoutConfig
+    {
         public float SpacingSetToSet { get; set; } = 4f;
         public float SpacingSetToDifficulty { get; set; } = 4f;
         public float SpacingDifficultyToDifficulty { get; set; } = 2f;
         public float SpacingDifficultyToSet { get; set; } = 4f;
         public float SpacingSingleToSingle { get; set; } = 4f;
 
-        public EzSongSelectCardXOffsetMode XOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
-        public float XOffsetBase { get; set; }
-        public float XOffsetFactor { get; set; } = 1f;
+        public EzSongSelectCardXOffsetMode GroupedXOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
+        public float GroupedXOffsetBase { get; set; }
+        public float GroupedXOffsetFactor { get; set; } = 1f;
 
-        public float LampStripWidth { get; set; } = 6f;
+        public EzSongSelectCardXOffsetMode FlatXOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
+        public float FlatXOffsetBase { get; set; }
+        public float FlatXOffsetFactor { get; set; } = 1f;
 
         public void Normalize()
         {
-            BackgroundOffsetX = EzSongSelectCardConfig.ClampFinite(BackgroundOffsetX, -2000f, 2000f, 0f);
-            BackgroundScaleX = EzSongSelectCardConfig.ClampFinite(BackgroundScaleX, 0.1f, 5f, 1f);
-            CoverOffsetX = EzSongSelectCardConfig.ClampFinite(CoverOffsetX, -2000f, 2000f, 0f);
-            CoverScaleX = EzSongSelectCardConfig.ClampFinite(CoverScaleX, 0.1f, 5f, 1f);
-
-            CustomBackgroundPath ??= string.Empty;
-            BackgroundColour = EzSongSelectCardConfig.NormalizeHexColour(BackgroundColour, DEFAULT_BACKGROUND_COLOUR);
-            TintColour = EzSongSelectCardConfig.NormalizeHexColour(TintColour, DEFAULT_TINT_COLOUR);
-
-            SetCardHeight = EzSongSelectCardConfig.ClampFinite(SetCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, 80f);
-            DifficultyCardHeight = EzSongSelectCardConfig.ClampFinite(DifficultyCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, 60f);
-            SingleCardHeight = EzSongSelectCardConfig.ClampFinite(SingleCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, 80f);
-            CornerRadius = EzSongSelectCardConfig.ClampFinite(CornerRadius, 0f, EzSongSelectCardConfig.MAX_CORNER_RADIUS, 10f);
-
             SpacingSetToSet = EzSongSelectCardConfig.ClampFinite(SpacingSetToSet, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingSetToDifficulty = EzSongSelectCardConfig.ClampFinite(SpacingSetToDifficulty, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingDifficultyToDifficulty = EzSongSelectCardConfig.ClampFinite(SpacingDifficultyToDifficulty, 0f, EzSongSelectCardConfig.MAX_SPACING, 2f);
             SpacingDifficultyToSet = EzSongSelectCardConfig.ClampFinite(SpacingDifficultyToSet, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingSingleToSingle = EzSongSelectCardConfig.ClampFinite(SpacingSingleToSingle, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
 
-            if (!Enum.IsDefined(XOffsetMode))
-                XOffsetMode = EzSongSelectCardXOffsetMode.Default;
+            if (!Enum.IsDefined(GroupedXOffsetMode))
+                GroupedXOffsetMode = EzSongSelectCardXOffsetMode.Default;
 
-            XOffsetBase = EzSongSelectCardConfig.ClampFinite(XOffsetBase, -1000f, 1000f, 0f);
-            XOffsetFactor = EzSongSelectCardConfig.ClampFinite(XOffsetFactor, -100f, 100f, 1f);
-            LampStripWidth = EzSongSelectCardConfig.ClampFinite(LampStripWidth, 0f, EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH, 6f);
+            GroupedXOffsetBase = EzSongSelectCardConfig.ClampFinite(GroupedXOffsetBase, -1000f, 1000f, 0f);
+            GroupedXOffsetFactor = EzSongSelectCardConfig.ClampFinite(GroupedXOffsetFactor, -100f, 100f, 1f);
+
+            if (!Enum.IsDefined(FlatXOffsetMode))
+                FlatXOffsetMode = EzSongSelectCardXOffsetMode.Default;
+
+            FlatXOffsetBase = EzSongSelectCardConfig.ClampFinite(FlatXOffsetBase, -1000f, 1000f, 0f);
+            FlatXOffsetFactor = EzSongSelectCardConfig.ClampFinite(FlatXOffsetFactor, -100f, 100f, 1f);
         }
 
-        public EzSongSelectCardStyle Clone() => new EzSongSelectCardStyle
+        public EzSongSelectLayoutConfig Clone() => new EzSongSelectLayoutConfig
         {
-            BackgroundOffsetX = BackgroundOffsetX,
-            BackgroundScaleX = BackgroundScaleX,
-            CoverOffsetX = CoverOffsetX,
-            CoverScaleX = CoverScaleX,
-            CustomBackgroundPath = CustomBackgroundPath,
-            BackgroundColour = BackgroundColour,
-            TintColour = TintColour,
-            SetCardHeight = SetCardHeight,
-            DifficultyCardHeight = DifficultyCardHeight,
-            SingleCardHeight = SingleCardHeight,
-            CornerRadius = CornerRadius,
             SpacingSetToSet = SpacingSetToSet,
             SpacingSetToDifficulty = SpacingSetToDifficulty,
             SpacingDifficultyToDifficulty = SpacingDifficultyToDifficulty,
             SpacingDifficultyToSet = SpacingDifficultyToSet,
             SpacingSingleToSingle = SpacingSingleToSingle,
-            XOffsetMode = XOffsetMode,
-            XOffsetBase = XOffsetBase,
-            XOffsetFactor = XOffsetFactor,
-            LampStripWidth = LampStripWidth,
+            GroupedXOffsetMode = GroupedXOffsetMode,
+            GroupedXOffsetBase = GroupedXOffsetBase,
+            GroupedXOffsetFactor = GroupedXOffsetFactor,
+            FlatXOffsetMode = FlatXOffsetMode,
+            FlatXOffsetBase = FlatXOffsetBase,
+            FlatXOffsetFactor = FlatXOffsetFactor,
         };
-    }
-
-    /// <summary>
-    /// 单一展示形式（分组展开形式或不展开形式）下的组件布局与卡片样式。
-    /// </summary>
-    public sealed class EzSongSelectCardModeConfig
-    {
-        public EzSongSelectCardStyle Style { get; set; } = new EzSongSelectCardStyle();
-
-        public Dictionary<string, EzSongSelectCardElementLayout> Elements { get; set; } = CreateDefaultElements();
-
-        public static Dictionary<string, EzSongSelectCardElementLayout> CreateDefaultElements() =>
-            new Dictionary<string, EzSongSelectCardElementLayout>(StringComparer.Ordinal)
-            {
-                ["Title"] = new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft),
-                ["Artist"] = new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft),
-                ["Status"] = new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft),
-                ["Spread"] = new EzSongSelectCardElementLayout(true, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
-                ["LocalRank"] = new EzSongSelectCardElementLayout(true, 12f, 0f, 24f, Anchor.CentreLeft, Anchor.CentreLeft),
-                ["Dan"] = new EzSongSelectCardElementLayout(true, 48f, 6f, 20f, Anchor.TopLeft, Anchor.TopLeft),
-                ["Difficulty"] = new EzSongSelectCardElementLayout(true, 84f, 8f, 16f, Anchor.TopLeft, Anchor.TopLeft),
-                ["Creator"] = new EzSongSelectCardElementLayout(true, 84f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft),
-                ["KeyMode"] = new EzSongSelectCardElementLayout(true, -120f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
-                ["StarRating"] = new EzSongSelectCardElementLayout(true, -16f, 0f, 16f, Anchor.CentreRight, Anchor.CentreRight, useThemeGlyphs: true, themeName: null),
-                ["Bpm"] = new EzSongSelectCardElementLayout(false, -16f, 8f, 12f, Anchor.TopRight, Anchor.TopRight),
-                ["Length"] = new EzSongSelectCardElementLayout(false, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight),
-                ["StarCounter"] = new EzSongSelectCardElementLayout(false, -16f, -26f, 14f, Anchor.BottomRight, Anchor.BottomRight),
-                ["SR"] = new EzSongSelectCardElementLayout(false, -96f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
-                ["PP"] = new EzSongSelectCardElementLayout(false, -160f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
-                ["KPS"] = new EzSongSelectCardElementLayout(false, -224f, 8f, 14f, Anchor.TopRight, Anchor.TopRight),
-                ["Tags"] = new EzSongSelectCardElementLayout(false, 200f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft),
-            };
-
-        public void Normalize()
-        {
-            Style ??= new EzSongSelectCardStyle();
-            Style.Normalize();
-
-            var defaults = CreateDefaultElements();
-
-            if (Elements == null)
-            {
-                Elements = defaults;
-                return;
-            }
-
-            foreach (var (key, defaultLayout) in defaults)
-            {
-                if (!Elements.TryGetValue(key, out EzSongSelectCardElementLayout? layout) || layout == null)
-                {
-                    Elements[key] = defaultLayout;
-                }
-                else
-                {
-                    layout.Normalize();
-                }
-            }
-
-            foreach (var key in new List<string>(Elements.Keys))
-            {
-                if (Elements[key] == null)
-                    Elements.Remove(key);
-                else if (!defaults.ContainsKey(key))
-                    Elements[key].Normalize();
-            }
-        }
-
-        public EzSongSelectCardModeConfig Clone()
-        {
-            var elements = new Dictionary<string, EzSongSelectCardElementLayout>(Elements.Count, StringComparer.Ordinal);
-
-            foreach (var (key, value) in Elements)
-                elements[key] = value.Clone();
-
-            return new EzSongSelectCardModeConfig
-            {
-                Style = Style.Clone(),
-                Elements = elements,
-            };
-        }
     }
 
     /// <summary>
@@ -268,6 +488,8 @@ namespace osu.Game.EzOsuGame.Configuration
         public const float MAX_LAMP_STRIP_WIDTH = 80f;
         public const float MIN_ELEMENT_SIZE = 1f;
         public const float MAX_ELEMENT_SIZE = 200f;
+        public const float MIN_SCALE_MAGNITUDE = 0.1f;
+        public const float MAX_SCALE_MAGNITUDE = 5f;
 
         /// <summary>
         /// 九键成绩灯色表键顺序：<c>F/D/C/B/A/S/SH/X/XH</c>。
@@ -298,14 +520,24 @@ namespace osu.Game.EzOsuGame.Configuration
         };
 
         /// <summary>
-        /// 分组展开形式配置。
+        /// 分组展开模式下的曲包标题卡配置。
         /// </summary>
-        public EzSongSelectCardModeConfig Grouped { get; set; } = new EzSongSelectCardModeConfig();
+        public EzSongSelectCardTypeConfig GroupedSet { get; set; } = EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.GroupedSet);
 
         /// <summary>
-        /// 不展开形式配置。
+        /// 分组展开模式下的难度子卡配置。
         /// </summary>
-        public EzSongSelectCardModeConfig Flat { get; set; } = new EzSongSelectCardModeConfig();
+        public EzSongSelectCardTypeConfig GroupedDifficulty { get; set; } = EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.GroupedDifficulty);
+
+        /// <summary>
+        /// 不展开模式下的独立卡配置。
+        /// </summary>
+        public EzSongSelectCardTypeConfig FlatStandalone { get; set; } = EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.FlatStandalone);
+
+        /// <summary>
+        /// 谱面列表间距与 X 轴偏移公式配置。
+        /// </summary>
+        public EzSongSelectLayoutConfig Layout { get; set; } = new EzSongSelectLayoutConfig();
 
         /// <summary>
         /// 九键独立灯色表（键为 F/D/C/B/A/S/SH/X/XH，值为 #RRGGBB 或 #RRGGBBAA）。
@@ -317,6 +549,56 @@ namespace osu.Game.EzOsuGame.Configuration
         /// 是否按原始星级值对星级数字动态染色。
         /// </summary>
         public bool UseDynamicStarRatingColour { get; set; } = true;
+
+        /// <summary>
+        /// 按卡片类型取得对应的独立配置对象。
+        /// </summary>
+        public EzSongSelectCardTypeConfig GetCardConfig(EzSongSelectCardType type) => type switch
+        {
+            EzSongSelectCardType.GroupedSet => GroupedSet,
+            EzSongSelectCardType.GroupedDifficulty => GroupedDifficulty,
+            _ => FlatStandalone,
+        };
+
+        /// <summary>
+        /// 将标准 9 宫格 <see cref="EzCardAnchor"/> 转换为框架 <see cref="Anchor"/>。
+        /// </summary>
+        public static Anchor ToFrameworkAnchor(EzCardAnchor anchor) => anchor switch
+        {
+            EzCardAnchor.TopLeft => Anchor.TopLeft,
+            EzCardAnchor.TopCentre => Anchor.TopCentre,
+            EzCardAnchor.TopRight => Anchor.TopRight,
+            EzCardAnchor.CentreLeft => Anchor.CentreLeft,
+            EzCardAnchor.Centre => Anchor.Centre,
+            EzCardAnchor.CentreRight => Anchor.CentreRight,
+            EzCardAnchor.BottomLeft => Anchor.BottomLeft,
+            EzCardAnchor.BottomCentre => Anchor.BottomCentre,
+            EzCardAnchor.BottomRight => Anchor.BottomRight,
+            _ => Anchor.TopLeft,
+        };
+
+        /// <summary>
+        /// 将框架 <see cref="Anchor"/> 映射为标准 9 宫格 <see cref="EzCardAnchor"/>；标志位或 Custom 回退 <see cref="EzCardAnchor.TopLeft"/>。
+        /// </summary>
+        public static EzCardAnchor FromFrameworkAnchor(Anchor anchor) => anchor switch
+        {
+            Anchor.TopLeft => EzCardAnchor.TopLeft,
+            Anchor.TopCentre => EzCardAnchor.TopCentre,
+            Anchor.TopRight => EzCardAnchor.TopRight,
+            Anchor.CentreLeft => EzCardAnchor.CentreLeft,
+            Anchor.Centre => EzCardAnchor.Centre,
+            Anchor.CentreRight => EzCardAnchor.CentreRight,
+            Anchor.BottomLeft => EzCardAnchor.BottomLeft,
+            Anchor.BottomCentre => EzCardAnchor.BottomCentre,
+            Anchor.BottomRight => EzCardAnchor.BottomRight,
+            _ => EzCardAnchor.TopLeft,
+        };
+
+        /// <summary>
+        /// 规范化 <see cref="EzCardAnchor"/>；非法值安全回退 <see cref="EzCardAnchor.TopLeft"/>。
+        /// </summary>
+        public static EzCardAnchor NormalizeCardAnchor(EzCardAnchor anchor) =>
+            Enum.IsDefined(anchor) ? anchor : EzCardAnchor.TopLeft;
 
         /// <summary>
         /// 创建与 <see cref="OsuColour.ForRank(ScoreRank)"/> 对齐的默认九键灯色表。
@@ -365,11 +647,17 @@ namespace osu.Game.EzOsuGame.Configuration
         /// </summary>
         public void Normalize()
         {
-            Grouped ??= new EzSongSelectCardModeConfig();
-            Grouped.Normalize();
+            GroupedSet ??= EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.GroupedSet);
+            GroupedSet.Normalize(EzSongSelectCardType.GroupedSet);
 
-            Flat ??= new EzSongSelectCardModeConfig();
-            Flat.Normalize();
+            GroupedDifficulty ??= EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.GroupedDifficulty);
+            GroupedDifficulty.Normalize(EzSongSelectCardType.GroupedDifficulty);
+
+            FlatStandalone ??= EzSongSelectCardTypeConfig.CreateDefault(EzSongSelectCardType.FlatStandalone);
+            FlatStandalone.Normalize(EzSongSelectCardType.FlatStandalone);
+
+            Layout ??= new EzSongSelectLayoutConfig();
+            Layout.Normalize();
 
             var defaultColours = CreateDefaultRankLampColours();
 
@@ -394,8 +682,10 @@ namespace osu.Game.EzOsuGame.Configuration
 
         public EzSongSelectCardConfig Clone() => new EzSongSelectCardConfig
         {
-            Grouped = Grouped.Clone(),
-            Flat = Flat.Clone(),
+            GroupedSet = GroupedSet.Clone(),
+            GroupedDifficulty = GroupedDifficulty.Clone(),
+            FlatStandalone = FlatStandalone.Clone(),
+            Layout = Layout.Clone(),
             RankLampColours = new Dictionary<string, string>(RankLampColours, StringComparer.Ordinal),
             UseDynamicStarRatingColour = UseDynamicStarRatingColour,
         };
@@ -435,12 +725,37 @@ namespace osu.Game.EzOsuGame.Configuration
             return Math.Clamp(value, min, max);
         }
 
-        internal static Anchor NormalizeAnchor(Anchor anchor)
+        internal static float ClampScale(float value)
         {
-            if (!Enum.IsDefined(anchor) || anchor == Anchor.Custom)
-                return Anchor.TopLeft;
+            if (!float.IsFinite(value))
+                return 1f;
 
-            return anchor;
+            if (value < 0f)
+                return Math.Clamp(value, -MAX_SCALE_MAGNITUDE, -MIN_SCALE_MAGNITUDE);
+
+            return Math.Clamp(value, MIN_SCALE_MAGNITUDE, MAX_SCALE_MAGNITUDE);
+        }
+
+        internal static float NormalizeRotation(float value)
+        {
+            if (!float.IsFinite(value))
+                return 0f;
+
+            float wrapped = value % 360f;
+            if (wrapped > 180f)
+                wrapped -= 360f;
+            else if (wrapped < -180f)
+                wrapped += 360f;
+
+            return wrapped;
+        }
+
+        internal static string NormalizeBackgroundRelativePath(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return string.Empty;
+
+            return raw.Trim().Replace('\\', '/').TrimStart('/');
         }
 
         internal static string NormalizeHexColour(string? raw, string fallback)
