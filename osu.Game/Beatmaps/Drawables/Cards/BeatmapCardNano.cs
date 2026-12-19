@@ -50,6 +50,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         [Resolved]
         private OverlayColourProvider colourProvider { get; set; } = null!;
 
+        [Resolved(canBeNull: true)]
+        private IMobileBeatmapCardPolicy? mobileCardPolicy { get; set; }
+
         public BeatmapCardNano(APIBeatmapSet beatmapSet)
             : base(beatmapSet, false)
         {
@@ -61,6 +64,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         [BackgroundDependencyLoader]
         private void load()
         {
+            if (mobileCardPolicy?.UseTapToToggleExpansion == true)
+                EnableExpansion();
+
             Width = width;
             Height = height;
 
@@ -167,7 +173,7 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         {
             base.UpdateState();
 
-            bool showDetails = IsHovered;
+            bool showDetails = IsHovered || (mobileCardPolicy?.UseTapToToggleExpansion == true && Expanded.Value);
 
             buttonContainer.ShowDetails.Value = showDetails;
         }

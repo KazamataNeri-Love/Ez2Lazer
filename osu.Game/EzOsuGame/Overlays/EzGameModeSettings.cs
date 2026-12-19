@@ -121,7 +121,6 @@ namespace osu.Game.EzOsuGame.Overlays
                     // 该项同时是「转盘选曲」的开关（见 EzSongSelectScratchAxisHandler），故补上转盘相关关键字。
                     Keywords = new[] { "ez", "skip", "empty", "column", "scratch", "转盘", "选曲", "选歌", "songselect" }
                 },
-                new EzScratchAxisSettings(),
             };
 
             maniaHealthModeBindable.BindValueChanged(e =>

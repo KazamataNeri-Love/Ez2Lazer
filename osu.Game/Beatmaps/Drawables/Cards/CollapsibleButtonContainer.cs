@@ -66,6 +66,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
         [Resolved]
         private OverlayColourProvider colourProvider { get; set; } = null!;
 
+        [Resolved(canBeNull: true)]
+        private IMobileBeatmapCardPolicy? mobileCardPolicy { get; set; }
+
         public CollapsibleButtonContainer(APIBeatmapSet beatmapSet, bool allowNavigationToBeatmap = true, bool keepBackgroundLoaded = false)
         {
             downloadTracker = new BeatmapDownloadTracker(beatmapSet);
@@ -165,9 +168,10 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         private void updateState()
         {
+            float buttonsExpandedWidth = mobileCardPolicy?.UseTapToToggleExpansion == true ? mobileCardPolicy.ButtonsExpandedWidth : ButtonsExpandedWidth;
             buttonArea.Width = buttonsExpandedWidth;
 
-            float buttonAreaWidth = ShowDetails.Value ? ButtonsExpandedWidth : ButtonsCollapsedWidth;
+            float buttonAreaWidth = ShowDetails.Value ? buttonsExpandedWidth : ButtonsCollapsedWidth;
             float mainAreaWidth = Width - buttonAreaWidth;
 
             mainArea.ResizeWidthTo(mainAreaWidth, BeatmapCard.TRANSITION_DURATION, Easing.OutQuint);

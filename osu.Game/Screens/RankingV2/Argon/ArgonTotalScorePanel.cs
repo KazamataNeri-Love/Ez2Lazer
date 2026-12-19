@@ -229,7 +229,7 @@ namespace osu.Game.Screens.RankingV2.Argon
             scoreContainer.FadeOut()
                           .MoveToOffset(new Vector2(-50, 0));
 
-            double latestTransformEndTime = startTime;
+            double latestTransformEndTime = startTime - ArgonScoreRankDisplay.TRANSITION_OVERLAP;
 
             using (BeginAbsoluteSequence(latestTransformEndTime))
             {
@@ -237,11 +237,8 @@ namespace osu.Game.Screens.RankingV2.Argon
                               .MoveToOffset(new Vector2(50, 0), transition_duration, Easing.OutQuint);
                 totalScoreText.ResetCount();
 
-                using (BeginDelayedSequence(ArgonScoreRankDisplay.SWOOSH_PRE_DELAY))
-                {
-                    totalScoreText.Current.Value = score.Value.GetDisplayScore(scoringMode.Value);
-                    latestTransformEndTime = totalScoreText.LatestTransformEndTime;
-                }
+                totalScoreText.Current.Value = score.Value.GetDisplayScore(scoringMode.Value);
+                latestTransformEndTime = totalScoreText.LatestTransformEndTime;
             }
 
             if (score.Value.MaxCombo == score.Value.GetMaximumAchievableCombo())
@@ -383,7 +380,7 @@ namespace osu.Game.Screens.RankingV2.Argon
                 {
                     Anchor = Anchor.CentreRight,
                     Origin = Anchor.CentreRight,
-                    Font = OsuFont.TorusAlternate.With(size: 120, weight: FontWeight.Light, fixedWidth: true),
+                    Font = OsuFont.TitleAlternate.With(size: 120, weight: FontWeight.Light, fixedWidth: true),
                     Spacing = new Vector2(-5),
                     Colour = TEXT_GRADIENT,
                     Margin = new MarginPadding { Bottom = 15, },

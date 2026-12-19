@@ -50,6 +50,7 @@ using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Background.Pixiv;
 using osu.Game.EzOsuGame.Camera;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Courses.Storage;
 using osu.Game.EzOsuGame.ExternalRulesets;
 using osu.Game.EzOsuGame.Fonts;
 using osu.Game.EzOsuGame.Input;
@@ -266,6 +267,7 @@ namespace osu.Game
         private Bindable<FrameSync> ezUpdateFrameLimiter = null!;
         private Bindable<FrameSync> ezDrawFrameLimiter = null!;
         private Bindable<double> ezBaseFrameLimiter = null!;
+        private Bindable<ExecutionMode> ezExecutionMode = null!;
         private bool ezFrameLimiterDisplayModeBound;
 
         private Bindable<bool> ezAnalysisSqliteEnabled = null!;
@@ -303,8 +305,11 @@ namespace osu.Game
 
         private BeatmapDifficultyCache difficultyCache;
         private EzAnalysisPersistentStore ezAnalysisPersistentStore;
+        private CourseDatabase courseDatabase;
         private EzAnalysisCache ezAnalysisCache;
         private EzChartSkillStore chartSkillStore;
+
+        private LocalCachedBeatmapMetadataSource localMetadataCache;
         private IBeatmapUpdater beatmapUpdater;
         private OnlineAssetCachingStore onlineAssetStore;
 
@@ -434,7 +439,7 @@ namespace osu.Game
             // The catalog scan opens every installed font; reuse the persisted name map when possible.
             EzSystemFontCatalog.AttachCache(Storage);
             InitialiseFonts();
-            EzUiFontBootstrap.Apply(this, Ez2ConfigManager);
+            EzFontBootstrap.ApplySettings(this, Ez2ConfigManager);
 
             addFilesWarning();
 
@@ -491,6 +496,28 @@ namespace osu.Game
 
             var localProfileDatabase = new EzLocalProfileDatabase(Storage);
             var localProfileStore = new EzLocalProfileStore(localProfileDatabase);
+            var danCourseRelationStore = new DanCourseRelationStore(localProfileDatabase);
+            dependencies.Cache(localProfileDatabase);
+            dependencies.Cache(localProfileStore);
+            dependencies.Cache(danCourseRelationStore);
+
+            courseDatabase = new CourseDatabase(Storage);
+            var courseSqliteStore = new CourseSqliteStore(courseDatabase);
+            var courseScoreIndex = new CourseScoreIndex(danCourseRelationStore);
+            foreach (var definition in new CourseStore(Storage, courseDatabase, null, danCourseRelationStore, realm).LoadAllDefinitions())
+                courseScoreIndex.SetCourseName(definition.CourseId, definition.Name);
+            courseScoreIndex.Reload(track => track.ScoreId.HasValue
+                                                && realm.Run(r =>
+                                                {
+                                                    var score = r.Find<ScoreInfo>(track.ScoreId.Value);
+                                                    return score != null
+                                                           && string.Equals(score.Hash, track.ScoreHash, StringComparison.Ordinal)
+                                                           && score.DanMode
+                                                           && string.Equals(score.BeatmapInfo?.MD5Hash, track.BeatmapMd5, StringComparison.OrdinalIgnoreCase);
+                                                }));
+            dependencies.Cache(courseDatabase);
+            dependencies.Cache(courseSqliteStore);
+            dependencies.Cache(courseScoreIndex);
             chartSkillStore = new EzChartSkillStore(realm);
             var playerSkillStore = new EzPlayerSkillStore(localProfileDatabase);
             EzPlayerSkillStore.Configure(playerSkillStore);
@@ -539,6 +566,7 @@ namespace osu.Game
             base.Content.Add(ezAnalysisCache);
 
             // TODO: OsuGame or OsuGameBase?
+            dependencies.CacheAs(localMetadataCache = new LocalCachedBeatmapMetadataSource(Storage));
             dependencies.CacheAs(beatmapUpdater = CreateBeatmapUpdater());
             dependencies.CacheAs(SpectatorClient = new OnlineSpectatorClient(endpoints));
             dependencies.CacheAs(MultiplayerClient = new OnlineMultiplayerClient(endpoints));
@@ -691,52 +719,22 @@ namespace osu.Game
 
         protected virtual void InitialiseFonts()
         {
-            EzBundledFontBootstrap.RegisterInter(this);
-
-            // Localized system outline faces must precede packaged Noto TTF in the empty-name fallback chain.
-            EzUiFontBootstrap.RegisterLocalizedFallbacks(this, Ez2ConfigManager);
-
-            EzBundledFontBootstrap.RegisterNotoOutlines(this);
-
-            // Emoji fallback (empty FontName): system colour emoji, then bundled colour and monochrome outlines.
-            EzUiFontBootstrap.RegisterSystemEmojiFallback(this, Ez2ConfigManager);
-
-            tryAddPackagedOutlineFont(@"Fonts/Emoji/Twemoji.Mozilla");
-            tryAddPackagedOutlineFont(@"Fonts/Emoji/NotoColorEmoji-Regular");
-            tryAddPackagedOutlineFont(@"Fonts/Emoji/NotoEmoji-Regular");
-
-            Fonts.AddStore(new OsuIcon.OsuIconStore(Textures));
+            EzFontBootstrap.Initialise(this, Ez2ConfigManager);
         }
 
         /// <summary>Whether an outline/bitmap font asset exists under <see cref="Resources"/> (probes common extensions).</summary>
         internal bool ResourcesContainFont(string assetName)
         {
-            // OutlineFont ResourceStore probes these extensions.
-            foreach (string ext in new[] { ".ttf", ".otf", ".ttc", ".woff", string.Empty })
-            {
-                using var stream = Resources.GetStream(assetName + ext);
-
-                if (stream != null)
-                    return true;
-            }
-
-            return false;
+            using var stream = TryOpenResourceFontStream(assetName);
+            return stream != null;
         }
 
-        private void tryAddPackagedOutlineFont(string assetName)
-        {
-            if (!ResourcesContainFont(assetName))
-                return;
+        /// <summary>Opens a packaged font stream from <see cref="Resources"/> if present.</summary>
+        internal Stream TryOpenResourceFontStream(string assetName)
+            => EzBundledFontMaterializer.OpenResourceFontStream(Resources, assetName);
 
-            try
-            {
-                AddOutlineFont(Resources, assetName);
-            }
-            catch
-            {
-                // Packaged colour/outline emoji is optional.
-            }
-        }
+        internal string MaterializeBundledFontToCache(string assetName)
+            => EzBundledFontMaterializer.MaterializeToCache(Storage, Resources, assetName);
 
         protected override void LoadComplete()
         {
@@ -788,6 +786,7 @@ namespace osu.Game
                 ? new DevelopmentOsuConfigManager(Storage)
                 : new OsuConfigManager(Storage);
 
+            host.ExternalFrameRateLimitControl = true;
             host.ExceptionThrown += onExceptionThrown;
         }
 
@@ -796,10 +795,12 @@ namespace osu.Game
             ezUpdateFrameLimiter = ezConfig.GetBindable<FrameSync>(Ez2Setting.UpdateFrameLimiter);
             ezDrawFrameLimiter = frameworkConfig.GetBindable<FrameSync>(FrameworkSetting.FrameSync);
             ezBaseFrameLimiter = ezConfig.GetBindable<double>(Ez2Setting.FrameLimiterBase);
+            ezExecutionMode = frameworkConfig.GetBindable<ExecutionMode>(FrameworkSetting.ExecutionMode);
 
             ezUpdateFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
             ezDrawFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
             ezBaseFrameLimiter.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
+            ezExecutionMode.BindValueChanged(_ => scheduleFrameLimiterApply(), true);
 
             ensureFrameLimiterDisplayModeBinding();
         }
@@ -828,6 +829,48 @@ namespace osu.Game
         }
 
         #region Exit handling
+
+        /// <summary>
+        /// Whether a confirmed in-process restart was requested for this game instance.
+        /// </summary>
+        public bool SoftRestartConfirmed { get; private set; }
+
+        /// <summary>
+        /// Whether an in-process restart is currently waiting for the normal exit confirmation flow.
+        /// </summary>
+        public bool SoftRestartPending { get; private set; }
+
+        /// <summary>
+        /// Starts the normal exit flow with the intent to restart the game in-process.
+        /// </summary>
+        public void RequestSoftRestart()
+        {
+            if (SoftRestartPending || SoftRestartConfirmed)
+                return;
+
+            SoftRestartPending = true;
+            AttemptExit();
+        }
+
+        /// <summary>
+        /// Confirms the pending in-process restart.
+        /// </summary>
+        public void ConfirmSoftRestart()
+        {
+            if (!SoftRestartPending)
+                return;
+
+            SoftRestartPending = false;
+            SoftRestartConfirmed = true;
+        }
+
+        /// <summary>
+        /// Cancels a pending in-process restart.
+        /// </summary>
+        public void CancelSoftRestart()
+        {
+            SoftRestartPending = false;
+        }
 
         /// <summary>
         /// Use to programatically exit the game as if the user was triggering via alt-f4.
@@ -911,7 +954,7 @@ namespace osu.Game
             }
         }
 
-        protected virtual IBeatmapUpdater CreateBeatmapUpdater() => new BeatmapUpdater(BeatmapManager, difficultyCache, ezAnalysisCache, chartSkillStore, API, Storage);
+        protected virtual IBeatmapUpdater CreateBeatmapUpdater() => new BeatmapUpdater(BeatmapManager, difficultyCache, ezAnalysisCache, chartSkillStore, API, localMetadataCache);
 
         protected override UserInputManager CreateUserInputManager() => CreateOsuUserInputManager();
 
@@ -1068,6 +1111,7 @@ namespace osu.Game
 
             EzResourceStore?.Dispose();
             ezAnalysisPersistentStore?.Dispose();
+            courseDatabase?.Dispose();
             ezCameraHost?.Dispose();
 
             RulesetStore?.Dispose();

@@ -33,7 +33,6 @@ using osu.Game.Graphics.Containers;
 using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Localisation;
-using osu.Game.Online.API;
 using osu.Game.Online.Matchmaking;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Dialog;
@@ -78,13 +77,7 @@ namespace osu.Game.Screens.Menu
         private MusicController musicController { get; set; }
 
         [Resolved]
-        private IAPIProvider api { get; set; }
-
-        [Resolved]
         private Storage storage { get; set; }
-
-        [Resolved(canBeNull: true)]
-        private LoginOverlay login { get; set; }
 
         [Resolved(canBeNull: true)]
         private IDialogOverlay dialogOverlay { get; set; }
@@ -113,7 +106,6 @@ namespace osu.Game.Screens.Menu
         private OnlineMenuBanner onlineMenuBanner;
         private MenuTipDisplay menuTipDisplay;
         private FillFlowContainer bottomElementsFlow;
-        private SupporterDisplay supporterDisplay;
 
         private Sample reappearSampleSwoosh;
 
@@ -219,12 +211,6 @@ namespace osu.Game.Screens.Menu
                         }
                     }
                 },
-                supporterDisplay = new SupporterDisplay
-                {
-                    Margin = new MarginPadding(5),
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                },
                 holdToExitGameOverlay?.CreateProxy() ?? Empty()
             });
 
@@ -277,7 +263,7 @@ namespace osu.Game.Screens.Menu
             double enterBegin = Clock.CurrentTime;
 
             base.OnEntering(e);
-            setBackgroundWeatherContext(isMainMenu: true);
+            setBackgroundAtmosphereContext(isMainMenu: true);
 
             NotifyMainMenuEnteredForStartup();
             startupWorkCoordinator?.OnMainMenuEntered(this);
@@ -410,7 +396,7 @@ namespace osu.Game.Screens.Menu
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
-            setBackgroundWeatherContext(isMainMenu: false);
+            setBackgroundAtmosphereContext(isMainMenu: false);
             base.OnSuspending(e);
 
             Buttons.State = ButtonSystemState.EnteringMode;
@@ -422,16 +408,13 @@ namespace osu.Game.Screens.Menu
                 .ScaleTo(0.9f, 1000, Easing.OutQuint)
                 .FadeOut(500, Easing.OutQuint);
 
-            supporterDisplay
-                .FadeOut(500, Easing.OutQuint);
-
             samplePlaybackDisabled.Value = true;
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
             base.OnResuming(e);
-            setBackgroundWeatherContext(isMainMenu: true);
+            setBackgroundAtmosphereContext(isMainMenu: true);
 
             // Ensures any playing `ButtonSystem` samples are stopped when returning to MainMenu (as to not overlap with the 'back' sample)
             Buttons.StopSamplePlayback();
@@ -462,13 +445,16 @@ namespace osu.Game.Screens.Menu
                 dialogOverlay != null
                 // if the dialog has already displayed and been accepted by the user, we are good.
                 && !exitConfirmedViaDialog
-                // Only require confirmation if there is either an ongoing operation or the user exited via a non-hold escape press.
-                && (sunnyRecomputePending || notifications.HasOngoingOperations || !exitConfirmedViaHoldOrClick);
+                // Only require confirmation if a restart, recompute, or operation is pending, or the user exited via a non-hold escape press.
+                && (Game.SoftRestartPending || sunnyRecomputePending || notifications.HasOngoingOperations || !exitConfirmedViaHoldOrClick);
 
             if (requiresConfirmation)
             {
                 if (dialogOverlay.CurrentDialog is EzSunnyRecomputeExitDialog recomputeDialog)
                 {
+                    // A new exit request (alt-f4 / hold) supersedes a pending soft restart.
+                    Game.CancelSoftRestart();
+
                     if (recomputeDialog.Buttons.OfType<PopupDialogOkButton>().FirstOrDefault() != null)
                         recomputeDialog.PerformOkAction();
                     else
@@ -476,6 +462,9 @@ namespace osu.Game.Screens.Menu
                 }
                 else if (dialogOverlay.CurrentDialog is ConfirmExitDialog exitDialog)
                 {
+                    // A new exit request (alt-f4 / hold) supersedes a pending soft restart.
+                    Game.CancelSoftRestart();
+
                     if (exitDialog.Buttons.OfType<PopupDialogOkButton>().FirstOrDefault() != null)
                         exitDialog.PerformOkAction();
                     else
@@ -485,25 +474,32 @@ namespace osu.Game.Screens.Menu
                 {
                     dialogOverlay.Push(new EzSunnyRecomputeExitDialog(() =>
                     {
+                        Game.ConfirmSoftRestart();
                         exitConfirmedViaDialog = true;
                         this.Exit();
                     }, () =>
                     {
                         holdToExitGameOverlay.Abort();
                         Game.CancelRestartOnExit();
+                        Game.CancelSoftRestart();
                     }));
                 }
                 else
                 {
-                    dialogOverlay.Push(new ConfirmExitDialog(() =>
-                    {
-                        exitConfirmedViaDialog = true;
-                        this.Exit();
-                    }, () =>
-                    {
-                        holdToExitGameOverlay.Abort();
-                        Game.CancelRestartOnExit();
-                    }));
+                    dialogOverlay.Push(new ConfirmExitDialog(
+                        () =>
+                        {
+                            Game.ConfirmSoftRestart();
+                            exitConfirmedViaDialog = true;
+                            this.Exit();
+                        },
+                        () =>
+                        {
+                            holdToExitGameOverlay.Abort();
+                            Game.CancelRestartOnExit();
+                            Game.CancelSoftRestart();
+                        },
+                        Game.SoftRestartPending));
                 }
 
                 return true;
@@ -517,9 +513,6 @@ namespace osu.Game.Screens.Menu
             this.FadeOut(3000);
 
             bottomElementsFlow
-                .FadeOut(500, Easing.OutQuint);
-
-            supporterDisplay
                 .FadeOut(500, Easing.OutQuint);
 
             return base.OnExiting(e);
@@ -569,7 +562,7 @@ namespace osu.Game.Screens.Menu
                 this.Push(new SoloSongSelect());
         }
 
-        private void setBackgroundWeatherContext(bool isMainMenu)
+        private void setBackgroundAtmosphereContext(bool isMainMenu)
         {
             if (CurrentBackgroundScreen is BackgroundScreenDefault background)
                 background.SetMainMenuContext(isMainMenu);

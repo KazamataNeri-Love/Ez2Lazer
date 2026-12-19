@@ -30,6 +30,7 @@ using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Background;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Identity;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.Performance;
 using osu.Game.EzOsuGame.Scoring;
@@ -46,19 +47,22 @@ using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI;
 using osu.Game.Rulesets.UI.Scrolling;
-using osu.Game.Screens.Backgrounds;
 using osu.Game.Scoring;
-using osu.Game.Screens.Ranking;
+using osu.Game.Screens.Backgrounds;
 using osu.Game.Skinning;
 using osu.Game.Users;
 using osu.Game.Utils;
 using osuTK.Graphics;
+using AtmosphereEffectContainer = osu.Framework.Graphics.Containers.WeatherEffectContainer;
+using AtmosphereEffectScope = osu.Framework.Graphics.Containers.WeatherEffectScope;
 
 namespace osu.Game.Screens.Play
 {
     [Cached]
     public abstract partial class Player : ScreenWithBeatmapBackground, ISamplePlaybackDisabler, ILocalUserPlayInfo
     {
+        internal override BackgroundAtmosphereUsage AtmosphereUsage => BackgroundAtmosphereUsage.Gameplay;
+
         /// <summary>
         /// The delay upon completion of the beatmap before displaying the results screen.
         /// </summary>
@@ -106,8 +110,8 @@ namespace osu.Game.Screens.Play
 
         private readonly Bindable<bool> samplePlaybackDisabled = new Bindable<bool>();
 
-        private WeatherEffectContainer playfieldWeatherContainer;
-        private WeatherEffectSettingsBinding playfieldWeatherSettings;
+        private AtmosphereEffectContainer playfieldAtmosphereContainer;
+        private AtmosphereEffectSettingsBinding playfieldAtmosphereSettings;
 
         /// <summary>
         /// Whether gameplay should pause when the game window focus is lost.
@@ -180,6 +184,9 @@ namespace osu.Game.Screens.Play
         /// Whether the <see cref="HUDOverlay"/> is currently visible.
         /// </summary>
         public IBindable<bool> ShowingOverlayComponents = new Bindable<bool>();
+
+        protected IBindable<bool> UseResultsV2 => useResultsV2;
+        private readonly Bindable<bool> useResultsV2 = new Bindable<bool>();
 
         /// <summary>
         /// A flag which can be checked to decide whether we are in a state where settings that affect
@@ -283,6 +290,31 @@ namespace osu.Game.Screens.Play
         protected override IReadOnlyDependencyContainer CreateChildDependencies(IReadOnlyDependencyContainer parent)
             => dependencies = new DependencyContainer(base.CreateChildDependencies(parent));
 
+        #nullable enable
+
+        /// <summary>
+        /// [Ez] Course 等派生模式注入的统一只读游玩环境快照；常规游玩路径恒为 null，行为与上游一致。
+        /// 非空时基类在创建 DrawableRuleset 与判定/血量处理器之前把它注册进本屏私有依赖容器（供
+        /// <c>DrawableManiaRuleset</c> 等下游优先消费），并转发给实现了 <see cref="IEzGameplaySnapshotConsumer"/>
+        /// 的处理器（Mania 由此钉 JudgeModeOverride / 血槽模式）。
+        /// </summary>
+        protected virtual GameplayEnvironment? EzGameplayEnvironmentSnapshot => null;
+
+        /// <summary>
+        /// [Ez] 接收 <see cref="EzGameplayEnvironmentSnapshot"/> 的处理器契约；快照只读。
+        /// </summary>
+        /// <remarks>
+        /// 调用方保证在各自的 <see cref="JudgementProcessor.ApplyBeatmap"/> 之前完成转发，
+        /// 实现方应把快照钉进实例状态，局内一律读冻结值、不再回读全局配置。
+        /// </remarks>
+        public interface IEzGameplaySnapshotConsumer
+        {
+            void ApplyEzGameplayEnvironmentSnapshot(GameplayEnvironment snapshot);
+        }
+
+        // 本文件整体处于 #nullable disable（文件头），此处显式恢复该状态：restore 会回落到项目级的 enable。
+        #nullable disable
+
         protected override void LoadComplete()
         {
             base.LoadComplete();
@@ -309,7 +341,7 @@ namespace osu.Game.Screens.Play
         }
 
         [BackgroundDependencyLoader(true)]
-        private void load(OsuConfigManager config, OsuGameBase game, CancellationToken cancellationToken, Ez2ConfigManager ez2Config)
+        private void load(OsuConfigManager config, OsuGameBase game, CancellationToken cancellationToken, Ez2ConfigManager ez2Config, EzConfigStore configStore)
         {
             var gameplayMods = Mods.Value.Select(m => m.DeepClone()).ToArray();
 
@@ -341,6 +373,13 @@ namespace osu.Game.Screens.Play
             EzOsuGame.Diagnostics.EzDiagnosticSwitches.Enabled = ez2Config.Get<bool>(Ez2Setting.EzJudgmentDiagEnabled);
             EzOsuGame.Diagnostics.EzTimingTrace.Enabled = ez2Config.Get<bool>(Ez2Setting.EzTimingTraceEnabled);
 
+            // [Ez] Course 等派生模式的环境快照：先于处理器与 Drawable 的创建注册进私有依赖容器，
+            // 供下游（DrawableManiaRuleset 判定上下文等）优先消费；向处理器的转发在下方各创建点完成。
+            GameplayEnvironment ezEnvironmentSnapshot = EzGameplayEnvironmentSnapshot;
+
+            if (ezEnvironmentSnapshot != null)
+                dependencies.CacheAs(ezEnvironmentSnapshot);
+
             DrawableRuleset = ruleset.CreateDrawableRulesetWith(playableBeatmap, gameplayMods);
             dependencies.CacheAs(DrawableRuleset);
 
@@ -348,6 +387,11 @@ namespace osu.Game.Screens.Play
                 dependencies.CacheAs(scrollingRuleset.ScrollingInfo);
 
             ScoreProcessor = ruleset.CreateScoreProcessor();
+
+            // [Ez] 环境快照优先于全局配置：转发给实现了消费契约的判定处理器（Mania 钉 JudgeModeOverride）。
+            // 必须先于 ApplyEzGameplayEnvironment / ApplyBeatmap；前者的 `??=` 会保留快照值。
+            if (ezEnvironmentSnapshot != null && ScoreProcessor is IEzGameplaySnapshotConsumer snapshotScoreConsumer)
+                snapshotScoreConsumer.ApplyEzGameplayEnvironmentSnapshot(ezEnvironmentSnapshot);
 
             // [Ez] aspire 谱面按 stable 的规则游玩，判定档随之固定。只作用于本局的内存值，不写回配置：
             // ApplyEzGameplayEnvironment 内部的 `??=` 会让这个强制值优先，退出对局后配置原样。
@@ -375,6 +419,11 @@ namespace osu.Game.Screens.Play
             HealthProcessor ??= ruleset.CreateHealthProcessor(playableBeatmap.HitObjects[0].StartTime);
             // [Ez] 与 ScoreProcessor 同源：冻结当前全局游玩环境（血量模式等）；必须先于 ApplyBeatmap。
             HealthProcessor.ApplyEzGameplayEnvironment();
+
+            // [Ez] 环境快照覆盖上一步刚读入的全局血量档（Mania 钉血槽模式）；仍须先于 ApplyBeatmap。
+            if (ezEnvironmentSnapshot != null && HealthProcessor is IEzGameplaySnapshotConsumer snapshotHealthConsumer)
+                snapshotHealthConsumer.ApplyEzGameplayEnvironmentSnapshot(ezEnvironmentSnapshot);
+
             HealthProcessor.ApplyBeatmap(playableBeatmap);
 
             dependencies.CacheAs(HealthProcessor);
@@ -431,17 +480,15 @@ namespace osu.Game.Screens.Play
                 FailOverlay = new FailOverlay
                 {
                     SaveReplay = Configuration.AllowUserInteraction ? async () => await prepareAndImportScoreAsync(true).ConfigureAwait(false) : null,
-                    OnRetry = Configuration.AllowUserInteraction ? () => Restart() : null,
+                    OnRetry = Configuration.AllowUserInteraction && Configuration.AllowRestart ? () => Restart() : null,
                     OnQuit = () => PerformExitWithConfirmation(),
                 },
             });
 
-            playfieldWeatherSettings = new WeatherEffectSettingsBinding(
-                playfieldWeatherContainer,
-                ez2Config,
-                Ez2Setting.PlayfieldWeatherEffect,
-                Ez2Setting.PlayfieldWeatherIntensity,
-                Ez2Setting.PlayfieldWeatherAnimationSpeed);
+            playfieldAtmosphereSettings = new AtmosphereEffectSettingsBinding(
+                playfieldAtmosphereContainer,
+                configStore.Atmosphere,
+                AtmosphereConfigScope.Playfield);
 
             if (cancellationToken.IsCancellationRequested)
                 return;
@@ -548,6 +595,8 @@ namespace osu.Game.Screens.Play
 
             IsBreakTime.BindTo(breakTracker.IsBreakTime);
             IsBreakTime.BindValueChanged(onBreakTimeChanged, true);
+
+            config.BindWith(OsuSetting.UseResultsV2, useResultsV2);
         }
 
         protected virtual GameplayClockContainer CreateGameplayClockContainer(WorkingBeatmap beatmap, double gameplayStart) => new MasterGameplayClockContainer(beatmap, gameplayStart);
@@ -593,10 +642,10 @@ namespace osu.Game.Screens.Play
         {
             Children = new Drawable[]
             {
-                playfieldWeatherContainer = new WeatherEffectContainer
+                playfieldAtmosphereContainer = new AtmosphereEffectContainer
                 {
                     RelativeSizeAxes = Axes.Both,
-                    Scope = WeatherEffectScope.Gameplay,
+                    Scope = AtmosphereEffectScope.Gameplay,
                     IsGameplay = true,
                     Child = DrawableRuleset.With(r =>
                         r.FrameStableComponents.Children = new Drawable[]
@@ -665,7 +714,9 @@ namespace osu.Game.Screens.Play
                     {
                         OnResume = Resume,
                         Retries = RestartCount,
-                        OnRetry = () => Restart(),
+                        // [Ez] AllowRestart=false（Course 等）时不再绑定 Retry：GameplayMenuOverlay 只在
+                        // OnRetry 非空时才添加 Retry 按钮，暂停界面随之同步隐藏。
+                        OnRetry = Configuration.AllowRestart ? () => Restart() : null,
                         OnQuit = () => PerformExitWithConfirmation(),
                     },
                 },
@@ -908,7 +959,7 @@ namespace osu.Game.Screens.Play
         {
             if (isDisposing)
             {
-                playfieldWeatherSettings?.Dispose();
+                playfieldAtmosphereSettings?.Dispose();
 
                 LatencyTracker?.Dispose();
                 LatencyTracker = null;
@@ -1687,11 +1738,10 @@ namespace osu.Game.Screens.Play
         protected virtual Task PrepareScoreForResultsAsync(Score score) => Task.CompletedTask;
 
         /// <summary>
-        /// Creates the <see cref="ResultsScreen"/> for a <see cref="ScoreInfo"/>.
+        /// Creates the results screen for a <see cref="ScoreInfo"/>.
         /// </summary>
         /// <param name="score">The <see cref="ScoreInfo"/> to be displayed in the results screen.</param>
-        /// <returns>The <see cref="ResultsScreen"/>.</returns>
-        protected abstract ResultsScreen CreateResults(ScoreInfo score);
+        protected abstract IOsuScreen CreateResults(ScoreInfo score);
 
         private void fadeOut()
         {

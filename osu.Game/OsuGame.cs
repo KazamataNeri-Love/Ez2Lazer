@@ -42,6 +42,7 @@ using osu.Game.Database;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Background.Pixiv;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Courses.Screens;
 using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Input;
 using osu.Game.EzOsuGame.Layout;
@@ -91,6 +92,7 @@ using osu.Game.Screens.OnlinePlay.Playlists;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Play.Leaderboards;
 using osu.Game.Screens.Ranking;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Screens.Select;
 using osu.Game.Seasonal;
 using osu.Game.Skinning;
@@ -872,9 +874,20 @@ namespace osu.Game
         /// Present a score's replay immediately.
         /// The user should have already requested this interactively.
         /// </summary>
-        public void PresentScore(IScoreInfo score, ScorePresentType presentType = ScorePresentType.Results)
+        public void PresentScore(
+            IScoreInfo score,
+            ScorePresentType presentType = ScorePresentType.Results,
+            GameplayEnvironment courseEnvironment = null,
+            double? courseStartHealth = null)
         {
             Logger.Log($"Beginning {nameof(PresentScore)} with score {score}");
+
+            bool hasCourseReplayContext = courseEnvironment != null || courseStartHealth.HasValue;
+            if (hasCourseReplayContext && !HasValidCourseReplayContext(courseEnvironment, courseStartHealth))
+            {
+                Logger.Log("The Course replay cannot be played because its stored environment or starting health is unavailable.", LoggingTarget.Information);
+                return;
+            }
 
             Score databasedScore;
 
@@ -901,6 +914,12 @@ namespace osu.Game
                 return;
             }
 
+            if (hasCourseReplayContext && !CanPlayCourseReplay(databasedScore, courseEnvironment, courseStartHealth))
+            {
+                Logger.Log("The Course replay cannot be played because the stored replay has no frames.", LoggingTarget.Information, LogLevel.Important);
+                return;
+            }
+
             var databasedBeatmap = databasedScore.ScoreInfo.BeatmapInfo;
             Debug.Assert(databasedBeatmap != null);
 
@@ -916,8 +935,8 @@ namespace osu.Game
             // which may not match the score, and thus crash.
             IEnumerable<Type> validScreens =
                 Beatmap.Value.BeatmapInfo.Equals(databasedBeatmap) && Ruleset.Value.Equals(databasedScore.ScoreInfo.Ruleset)
-                    ? new[] { typeof(SongSelect), typeof(DailyChallenge) }
-                    : Array.Empty<Type>();
+                    ? new[] { typeof(SongSelect), typeof(DailyChallenge), typeof(CourseTrackResultsScreen), typeof(CourseResultsScreen), typeof(CourseHistoryScreen) }
+                    : new[] { typeof(CourseTrackResultsScreen), typeof(CourseResultsScreen), typeof(CourseHistoryScreen) };
 
             PerformFromScreen(screen =>
             {
@@ -951,14 +970,38 @@ namespace osu.Game
                 switch (presentType)
                 {
                     case ScorePresentType.Gameplay:
-                        screen.Push(new ReplayPlayerLoader(databasedScore));
+                        screen.Push(hasCourseReplayContext
+                            ? CreateCourseReplayLoader(databasedScore, courseEnvironment!, courseStartHealth!.Value)
+                            : new ReplayPlayerLoader(databasedScore));
                         break;
 
                     case ScorePresentType.Results:
-                        screen.Push(new SoloResultsScreen(databasedScore.ScoreInfo));
+                        if (LocalConfig.Get<bool>(OsuSetting.UseResultsV2))
+                            screen.Push(new SoloResultsScreenV2(databasedScore.ScoreInfo));
+                        else
+                            screen.Push(new SoloResultsScreen(databasedScore.ScoreInfo));
                         break;
                 }
             }, validScreens: validScreens);
+        }
+
+        internal static bool HasValidCourseReplayContext(GameplayEnvironment environment, double? startHealth)
+            => environment != null && startHealth.HasValue
+                                   && double.IsFinite(startHealth.Value)
+                                   && startHealth.Value is >= 0 and <= 1;
+
+        internal static bool CanPlayCourseReplay(Score score, GameplayEnvironment environment, double? startHealth)
+            => HasValidCourseReplayContext(environment, startHealth)
+               && score?.Replay is { Frames.Count: > 0 };
+
+        internal static ReplayPlayerLoader CreateCourseReplayLoader(Score score, GameplayEnvironment environment, double startHealth)
+        {
+            ArgumentNullException.ThrowIfNull(score);
+
+            if (!CanPlayCourseReplay(score, environment, startHealth))
+                throw new ArgumentException("A Course replay requires stored replay frames, environment, and starting health.");
+
+            return new ReplayPlayerLoader(score, environment, startHealth);
         }
 
         public override Task Import(ImportTask[] imports, ImportParameters parameters = default)
@@ -1043,14 +1086,19 @@ namespace osu.Game
 
         public void PerformFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens = null)
         {
+            performFromScreen(action, validScreens, null);
+        }
+
+        private void performFromScreen(Action<IScreen> action, IEnumerable<Type> validScreens, Action onCancelled)
+        {
             performFromMainMenuTask?.Cancel();
-            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen));
+            Add(performFromMainMenuTask = new PerformFromMenuRunner(action, validScreens, () => ScreenStack.CurrentScreen, onCancelled));
         }
 
         public override void AttemptExit()
         {
             // The main menu exit implementation gives the user a chance to interrupt the exit process if needed.
-            PerformFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) });
+            performFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) }, SoftRestartPending ? new Action(CancelSoftRestart) : null);
         }
 
         /// <summary>
@@ -1101,6 +1149,7 @@ namespace osu.Game
                 { FrameworkSetting.VolumeMusic, 0.6 },
                 { FrameworkSetting.VolumeEffect, 0.6 },
                 { FrameworkSetting.AudioUseExperimentalWasapi, false }, // Ez2Lazer 默认使用传统音频，针对 ASIO / BASS 设备调优
+                { FrameworkSetting.GlyphRenderingMode, GlyphRenderingMode.RGBAGlyph },
             };
         }
 
@@ -1136,6 +1185,9 @@ namespace osu.Game
             BeatmapManager.PostNotification = n => Notifications.Post(n);
             BeatmapManager.PresentImport = items => PresentBeatmap(items.First().Value);
 
+            BeatmapDownloader.PresentDialog = d => dialogOverlay.Push(d);
+            LocalConfig.BindWith(OsuSetting.PreferNoVideo, BeatmapDownloader.PreferNoVideo);
+
             BeatmapDownloader.PostNotification = n => Notifications.Post(n);
             ScoreDownloader.PostNotification = n => Notifications.Post(n);
 
@@ -1148,7 +1200,7 @@ namespace osu.Game
             if (API is APIAccess api)
                 api.PostNotification = n => Notifications.Post(n);
 
-            ScreenFooter.BackReceptor backReceptor;
+            ScreenFooter.InputReceptor inputReceptor;
 
             Dependencies.CacheAs(idleTracker = new GameIdleTracker(6000));
 
@@ -1177,8 +1229,8 @@ namespace osu.Game
                             Origin = Anchor.Centre,
                             Children = new Drawable[]
                             {
-                                backReceptor = new ScreenFooter.BackReceptor(),
-                                // Footer / Mod 覆盖层位于 ScreenStack 之外，但必须共享相同的离屏缓冲区，以便 AcrylicBackdropDrawable 可以对歌曲选择界面进行采样。
+                                inputReceptor = new ScreenFooter.InputReceptor(),
+                                // Footer and mod overlays share the capture buffer so acrylic backdrops can sample the song select screen.
                                 materialCaptureScope = new MaterialCaptureScope(screenCaptureContent = new Container
                                 {
                                     RelativeSizeAxes = Axes.Both,
@@ -1203,9 +1255,8 @@ namespace osu.Game
                                             // Ensure the footer is displayed above any content and/or overlays.
                                             Depth = -1,
                                             RelativeSizeAxes = Axes.Both,
-                                            Child = screenStackFooter = new ScreenStackFooter(ScreenStack, backReceptor)
+                                            Child = screenStackFooter = new ScreenStackFooter(ScreenStack, inputReceptor)
                                             {
-                                                // TODO: this is really really weird and should not exist.
                                                 RequestLogoInFront = inFront => screenCaptureContent.ChangeChildDepth(logoContainer, inFront ? float.MinValue : 0),
                                                 BackButtonPressed = handleBackButton
                                             },

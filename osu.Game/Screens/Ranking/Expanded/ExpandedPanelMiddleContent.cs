@@ -175,10 +175,10 @@ namespace osu.Game.Screens.Ranking.Expanded
                                         Anchor = Anchor.TopCentre,
                                         Origin = Anchor.TopCentre,
                                         Text = beatmap.DifficultyName,
-                                        Font = OsuFont.Torus.With(size: 16, weight: FontWeight.SemiBold),
+                                        Font = OsuFont.UiDefault.With(size: 16, weight: FontWeight.SemiBold),
                                         MaxWidth = ScorePanel.EXPANDED_WIDTH - padding * 2,
                                     },
-                                    new OsuTextFlowContainer(s => s.Font = OsuFont.Torus.With(size: 12))
+                                    new OsuTextFlowContainer(s => s.Font = OsuFont.UiDefault.With(size: 12))
                                     {
                                         Anchor = Anchor.TopCentre,
                                         Origin = Anchor.TopCentre,
@@ -331,7 +331,7 @@ namespace osu.Game.Screens.Ranking.Expanded
 
             protected override Drawable CreateContent() => new OsuSpriteText
             {
-                Font = OsuFont.Torus.With(size: 16, weight: FontWeight.SemiBold),
+                Font = OsuFont.UiDefault.With(size: 16, weight: FontWeight.SemiBold),
                 Text = value,
             };
         }
@@ -359,7 +359,7 @@ namespace osu.Game.Screens.Ranking.Expanded
                             Anchor = Anchor.TopCentre,
                             Origin = Anchor.TopCentre,
                             Text = new RomanisableString(metadata.TitleUnicode, metadata.Title),
-                            Font = OsuFont.Torus.With(size: 20, weight: FontWeight.SemiBold),
+                            Font = OsuFont.UiDefault.With(size: 20, weight: FontWeight.SemiBold),
                             MaxWidth = ScorePanel.EXPANDED_WIDTH - padding * 2,
                         },
                         new TruncatingSpriteText
@@ -367,7 +367,7 @@ namespace osu.Game.Screens.Ranking.Expanded
                             Anchor = Anchor.TopCentre,
                             Origin = Anchor.TopCentre,
                             Text = new RomanisableString(metadata.ArtistUnicode, metadata.Artist),
-                            Font = OsuFont.Torus.With(size: 14, weight: FontWeight.SemiBold),
+                            Font = OsuFont.UiDefault.With(size: 14, weight: FontWeight.SemiBold),
                             MaxWidth = ScorePanel.EXPANDED_WIDTH - padding * 2,
                         }
                     }

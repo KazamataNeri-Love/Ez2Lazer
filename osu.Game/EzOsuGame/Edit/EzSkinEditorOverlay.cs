@@ -64,6 +64,9 @@ namespace osu.Game.EzOsuGame.Edit
         private SkinEditorOverlay? officialSkinEditor { get; set; }
 
         [Resolved(canBeNull: true)]
+        private IEzSkinEditorLayoutPolicy? layoutPolicy { get; set; }
+
+        [Resolved(canBeNull: true)]
         private IPerformFromScreenRunner? performer { get; set; }
 
         [Resolved]
@@ -465,11 +468,16 @@ namespace osu.Game.EzOsuGame.Edit
             if (State.Value != Visibility.Visible)
                 return;
 
-            const float toolbar_height = EzSkinEditorSceneBar.HEIGHT + global::osu.Game.Overlays.SkinEditor.SkinEditor.MENU_HEIGHT;
-            float leftRailWidth = Workspace?.IsLoaded == true ? Workspace.SceneRailReservedWidth : EzVerticalRail.WIDTH;
+            float toolbarHeight = Workspace?.IsLoaded == true
+                ? Workspace.TopChromeReservedHeight
+                : EzSkinEditorSceneBar.HEIGHT + global::osu.Game.Overlays.SkinEditor.SkinEditor.MENU_HEIGHT
+                  + (layoutPolicy?.UseHorizontalSceneSelector == true ? layoutPolicy.HorizontalSceneSelectorHeight : 0);
+            float leftRailWidth = Workspace?.IsLoaded == true
+                ? Workspace.SceneRailReservedWidth
+                : layoutPolicy?.UseHorizontalSceneSelector == true ? 0 : EzVerticalRail.WIDTH;
             float reservedWidth = Workspace?.IsLoaded == true ? Workspace.SidebarReservedWidth.Value : 0;
 
-            scalingContainer.SetCustomRect(EzSkinEditorSceneSizing.ComputeSceneRect(DrawSize, toolbar_height, leftRailWidth, reservedWidth), true);
+            scalingContainer.SetCustomRect(EzSkinEditorSceneSizing.ComputeSceneRect(DrawSize, toolbarHeight, leftRailWidth, reservedWidth), true);
         }
 
         private bool tryUseBeatmapForActiveRuleset()

@@ -16,6 +16,9 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 {
     public partial class BeatmapCardContent : CompositeDrawable
     {
+        [Resolved(canBeNull: true)]
+        private IMobileBeatmapCardPolicy? mobileCardPolicy { get; set; }
+
         public Drawable MainContent
         {
             set => bodyContent.Child = value;
@@ -116,12 +119,27 @@ namespace osu.Game.Beatmaps.Drawables.Cards
 
         private ScheduledDelegate? scheduledExpandedChange;
 
-        public void ExpandAfterDelay() => queueExpandedStateChange(true, 100);
+        public void ExpandAfterDelay()
+        {
+            if (mobileCardPolicy?.UseTapToToggleExpansion != true)
+                queueExpandedStateChange(true, 100);
+        }
 
-        public void CancelExpand() => scheduledExpandedChange?.Cancel();
+        public void CancelExpand()
+        {
+            if (mobileCardPolicy?.UseTapToToggleExpansion != true)
+                scheduledExpandedChange?.Cancel();
+        }
 
-        private void updateFromHoverChange() =>
+        public void SetExpandedImmediately(bool value) => expanded.Value = value;
+
+        private void updateFromHoverChange()
+        {
+            if (mobileCardPolicy?.UseTapToToggleExpansion == true)
+                return;
+
             queueExpandedStateChange(content.IsHovered || dropdownContent.IsHovered, 100);
+        }
 
         private void queueExpandedStateChange(bool newState, int delay = 0)
         {
@@ -129,7 +147,7 @@ namespace osu.Game.Beatmaps.Drawables.Cards
                 return;
 
             scheduledExpandedChange?.Cancel();
-            scheduledExpandedChange = Scheduler.AddDelayed(() => expanded.Value = newState, delay);
+            scheduledExpandedChange = Scheduler.AddDelayed(() => SetExpandedImmediately(newState), delay);
         }
 
         private void updateState()

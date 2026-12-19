@@ -4,6 +4,7 @@
 using System.Threading;
 using System.Threading.Tasks;
 using osu.Game.Beatmaps;
+using osu.Game.Rulesets.Mods;
 using osu.Game.Scoring;
 
 namespace osu.Game.Rulesets.Difficulty
@@ -17,20 +18,24 @@ namespace osu.Game.Rulesets.Difficulty
             Ruleset = ruleset;
         }
 
-        public Task<PerformanceAttributes> CalculateAsync(ScoreInfo score, DifficultyAttributes attributes, CancellationToken cancellationToken)
-            => Task.Run(() => CreatePerformanceAttributes(score, attributes), cancellationToken);
+        public Task<PerformanceAttributes> CalculateAsync(IScoreInfo score, DifficultyAttributes attributes, CancellationToken cancellationToken)
+            => Task.Run(() => CreatePerformanceAttributes(score, score.Mods.ToMods(Ruleset), attributes), cancellationToken);
 
-        public PerformanceAttributes Calculate(ScoreInfo score, DifficultyAttributes attributes)
-            => CreatePerformanceAttributes(score, attributes);
+        public PerformanceAttributes Calculate(IScoreInfo score, DifficultyAttributes attributes)
+            => CreatePerformanceAttributes(score, score.Mods.ToMods(Ruleset), attributes);
 
-        public PerformanceAttributes Calculate(ScoreInfo score, IWorkingBeatmap beatmap)
-            => Calculate(score, Ruleset.CreateDifficultyCalculator(beatmap).Calculate(score.Mods));
+        public PerformanceAttributes Calculate(IScoreInfo score, IWorkingBeatmap beatmap)
+        {
+            var mods = score.Mods.ToMods(Ruleset);
+            return Calculate(score, Ruleset.CreateDifficultyCalculator(beatmap).Calculate(mods));
+        }
 
         /// <summary>
         /// Creates <see cref="PerformanceAttributes"/> to describe a score's performance.
         /// </summary>
         /// <param name="score">The score to create the attributes for.</param>
+        /// <param name="mods">The instantiated mods for the score.</param>
         /// <param name="attributes">The difficulty attributes for the beatmap relating to the score.</param>
-        protected abstract PerformanceAttributes CreatePerformanceAttributes(ScoreInfo score, DifficultyAttributes attributes);
+        protected abstract PerformanceAttributes CreatePerformanceAttributes(IScoreInfo score, Mod[] mods, DifficultyAttributes attributes);
     }
 }

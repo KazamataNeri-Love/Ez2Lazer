@@ -64,6 +64,11 @@ namespace osu.Game.EzOsuGame.Overlays
                 },
             };
 
+            // 重建时先还原已保存的显示状态，再注册导入监听：还原赋值不得触发重新导入或覆盖用户音频。
+            string savedPath = EzIntroMusic.GetConfiguredPath(ezConfig);
+            if (!string.IsNullOrEmpty(savedPath))
+                selectedFile.Value = new FileInfo(storage.GetFullPath($"{EzModifyPath.RESOURCES_PATH}/{savedPath}"));
+
             selectedFile.BindValueChanged(change => { if (change.NewValue != null) ImportFile(change.NewValue); });
         }
 

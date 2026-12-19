@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps.Drawables.Cards;
@@ -32,6 +33,8 @@ namespace osu.Game.Tests.Visual.Online
         private BeatmapListingOverlay overlay;
 
         private BeatmapListingSearchControl searchControl => overlay.ChildrenOfType<BeatmapListingSearchControl>().Single();
+
+        private OverlayScrollContainer scrollFlow => this.ChildrenOfType<OverlayScrollContainer>().Single();
 
         private OsuConfigManager localConfig;
 
@@ -370,6 +373,139 @@ namespace osu.Game.Tests.Visual.Online
                 var expandedContent = this.ChildrenOfType<ExpandedContentScrollContainer>().Single();
                 return expandedContent.ScreenSpaceDrawQuad.GetVertices().ToArray().All(v => cardContainer!.ScreenSpaceDrawQuad.Contains(v));
             });
+        }
+
+        [Test]
+        public void TestMobilePolicyCollapsesPreviousCardAndBlankClick()
+        {
+            TestMobileBeatmapCardPolicy policy = null;
+            BeatmapCard[] cards = null;
+
+            AddStep("setup overlay with mobile policy", () => setupMobileOverlay(policy = new TestMobileBeatmapCardPolicy()));
+            AddStep("show two beatmaps", () => fetchFor(getManyBeatmaps(2)));
+            AddUntilStep("wait for two cards", () => this.ChildrenOfType<BeatmapCard>().Count() == 2);
+            AddStep("capture cards", () => cards = this.ChildrenOfType<BeatmapCard>().ToArray());
+
+            tapCard(() => cards[0]);
+            AddUntilStep("first card expands", () => cards[0].Expanded.Value);
+            tapCard(() => cards[1]);
+            AddUntilStep("second card expands", () => cards[1].Expanded.Value);
+            AddAssert("previous card collapses", () => !cards[0].Expanded.Value);
+            AddAssert("policy tracks current card", () => ReferenceEquals(policy.ExpandedCard, cards[1]));
+
+            tapBlankListingArea(() => cards[1]);
+            AddUntilStep("blank click collapses current card", () => !cards[1].Expanded.Value);
+            AddAssert("policy releases collapsed card", () => policy.ExpandedCard == null);
+        }
+
+        [Test]
+        public void TestMobilePolicyCollapsesCardWhenListingScrolls()
+        {
+            TestMobileBeatmapCardPolicy policy = null;
+            BeatmapCard card = null;
+
+            AddStep("setup overlay with mobile policy", () => setupMobileOverlay(policy = new TestMobileBeatmapCardPolicy()));
+            AddStep("show many beatmaps", () => fetchFor(getManyBeatmaps(20)));
+            AddUntilStep("wait for cards", () => this.ChildrenOfType<BeatmapCard>().Count() == 20);
+            AddUntilStep("capture visible card", () =>
+            {
+                card = this.ChildrenOfType<BeatmapCard>().FirstOrDefault(c => c.IsLoaded
+                                                                              && c.IsPresent
+                                                                              && c.DrawWidth > 0
+                                                                              && c.DrawHeight > 0
+                                                                              && scrollFlow.ScreenSpaceDrawQuad.Contains(c.ScreenSpaceDrawQuad.Centre));
+                return card != null;
+            });
+            tapCard(() => card);
+            AddUntilStep("card expands", () => card.Expanded.Value);
+
+            AddStep("scroll listing", () =>
+            {
+                InputManager.MoveMouseTo(scrollFlow.ScreenSpaceDrawQuad.TopLeft + new osuTK.Vector2(15, 250));
+                InputManager.ScrollVerticalBy(-5);
+            });
+            AddUntilStep("listing position changes", () => scrollFlow.Current != 0);
+            AddUntilStep("scroll collapses card", () => !card.Expanded.Value);
+            AddAssert("policy clears current card", () => policy.ExpandedCard == null);
+        }
+
+        private void setupMobileOverlay(TestMobileBeatmapCardPolicy policy)
+        {
+            overlay = new BeatmapListingOverlay { State = { Value = Visibility.Visible } };
+            Child = new DependencyProvidingContainer
+            {
+                RelativeSizeAxes = osu.Framework.Graphics.Axes.Both,
+                CachedDependencies = new[] { (typeof(IMobileBeatmapCardPolicy), (object)policy) },
+                Child = overlay,
+            };
+        }
+
+        private void tapCard(Func<BeatmapCard> getCard)
+        {
+            AddStep("move pointer to card", () => InputManager.MoveMouseTo(getCard().ScreenSpaceDrawQuad.Centre));
+            AddAssert("diagnose card hit target", () =>
+            {
+                BeatmapCard card = getCard();
+                var position = card.ScreenSpaceDrawQuad.Centre;
+                var queue = InputManager.PositionalInputQueue;
+
+                if (!queue.Any(d => ReferenceEquals(d, card)))
+                {
+                    string ancestors = string.Join(" <- ", enumerateAncestors(card).Select(d => $"{d.GetType().Name}[{d.DrawWidth:0.##}x{d.DrawHeight:0.##}, present={d.IsPresent}, contains={d.ReceivePositionalInputAt(position)}]"));
+                    string targets = string.Join(", ", queue.Select(d => d.GetType().Name).Distinct());
+                    TestContext.WriteLine($"Card center={position}, card quad={card.ScreenSpaceDrawQuad}, card loaded={card.IsLoaded}, present={card.IsPresent}, draw={card.DrawWidth:0.##}x{card.DrawHeight:0.##}; overlay quad={overlay.ScreenSpaceDrawQuad}; scroll quad={scrollFlow.ScreenSpaceDrawQuad}; scroll current/target={scrollFlow.Current:0.##}/{scrollFlow.Target:0.##}; ancestors={ancestors}; queue=[{targets}]");
+                }
+
+                return true;
+            });
+            AddUntilStep("card receives positional input", () => InputManager.PositionalInputQueue.Any(d => ReferenceEquals(d, getCard())));
+            AddStep("tap card", () => InputManager.Click(MouseButton.Left));
+        }
+
+        private static IEnumerable<Drawable> enumerateAncestors(Drawable drawable)
+        {
+            while (drawable != null)
+            {
+                yield return drawable;
+                drawable = drawable.Parent;
+            }
+        }
+
+        private void tapBlankListingArea(Func<BeatmapCard> getReferenceCard)
+        {
+            AddStep("move pointer to blank listing area", () =>
+            {
+                var viewport = scrollFlow.ScreenSpaceDrawQuad;
+                InputManager.MoveMouseTo(new osuTK.Vector2(viewport.TopLeft.X + 20, getReferenceCard().ScreenSpaceDrawQuad.Centre.Y));
+            });
+            AddUntilStep("blank area receives listing input", () => InputManager.PositionalInputQueue.Any(d => ReferenceEquals(d, overlay))
+                                                                   && !InputManager.PositionalInputQueue.Any(d => d is BeatmapCard));
+            AddStep("tap blank listing area", () => InputManager.Click(MouseButton.Left));
+        }
+
+        private class TestMobileBeatmapCardPolicy : IMobileBeatmapCardPolicy
+        {
+            public bool UseTapToToggleExpansion => true;
+
+            public float ButtonsExpandedWidth => 40;
+
+            public BeatmapCard ExpandedCard { get; private set; }
+
+            public void NotifyExpanded(BeatmapCard card)
+            {
+                if (ExpandedCard != null && !ReferenceEquals(ExpandedCard, card))
+                    ExpandedCard.CollapseExpanded();
+
+                ExpandedCard = card;
+            }
+
+            public void NotifyCollapsed(BeatmapCard card)
+            {
+                if (ReferenceEquals(ExpandedCard, card))
+                    ExpandedCard = null;
+            }
+
+            public void CollapseCurrent() => ExpandedCard?.CollapseExpanded();
         }
 
         private static int searchCount;

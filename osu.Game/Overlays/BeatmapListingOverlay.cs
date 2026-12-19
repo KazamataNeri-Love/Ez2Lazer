@@ -10,18 +10,18 @@ using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.IEnumerableExtensions;
-using osu.Framework.Localisation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Events;
+using osu.Framework.Localisation;
 using osu.Game.Audio;
 using osu.Game.Beatmaps.Drawables.Cards;
 using osu.Game.Graphics;
-using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.Containers;
+using osu.Game.Graphics.Sprites;
 using osu.Game.Online.API;
 using osu.Game.Online.API.Requests.Responses;
 using osu.Game.Overlays.BeatmapListing;
@@ -38,6 +38,9 @@ namespace osu.Game.Overlays
 
         [Resolved]
         private IAPIProvider api { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private IMobileBeatmapCardPolicy mobileCardPolicy { get; set; }
 
         private IBindable<APIUser> apiUser;
 
@@ -92,6 +95,7 @@ namespace osu.Game.Overlays
         protected override void LoadComplete()
         {
             base.LoadComplete();
+            lastScrollTarget = ScrollFlow.Target;
             filterControl.CardSize.BindValueChanged(_ => onCardSizeChanged());
 
             apiUser = api.LocalUser.GetBoundCopy();
@@ -370,9 +374,25 @@ namespace osu.Game.Overlays
 
         private double lastFetchDisplayedTime;
 
+        private double lastScrollTarget;
+
+        protected override bool OnClick(ClickEvent e)
+        {
+            if (mobileCardPolicy?.UseTapToToggleExpansion == true)
+                mobileCardPolicy.CollapseCurrent();
+
+            return base.OnClick(e);
+        }
+
         protected override void Update()
         {
             base.Update();
+
+            if (mobileCardPolicy?.UseTapToToggleExpansion == true && lastScrollTarget != ScrollFlow.Target)
+            {
+                lastScrollTarget = ScrollFlow.Target;
+                mobileCardPolicy.CollapseCurrent();
+            }
 
             const int pagination_scroll_distance = 500;
 

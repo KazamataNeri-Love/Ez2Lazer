@@ -3,10 +3,12 @@
 
 #nullable disable
 
+using System;
 using System.Diagnostics;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Extensions.LocalisationExtensions;
+using osu.Framework.Input.Bindings;
 using osu.Framework.Testing;
 using osu.Framework.Threading;
 using osu.Game.Graphics.Sprites;
@@ -16,6 +18,7 @@ using osu.Game.Localisation;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections.Input;
+using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Taiko;
 using osuTK.Input;
 
@@ -95,6 +98,170 @@ namespace osu.Game.Tests.Visual.Settings
             AddStep("press k", () => InputManager.Key(Key.K));
             AddStep("release shift", () => InputManager.ReleaseKey(Key.ShiftLeft));
             checkBinding("Increase volume", "Shift-K");
+        }
+
+        [Test]
+        public void TestManiaBindingCaptureDoesNotMutateSearchAndAdvancesExpectedLane()
+        {
+            SearchTextBox searchTextBox = null;
+            KeyBindingRow fourthLane = null;
+            KeyBindingRow fifthLane = null;
+            KeyBindingRow sixthLane = null;
+            KeyBindingRow.KeyButton fourthButton = null;
+            KeyBindingRow.KeyButton fifthButton = null;
+            KeyBindingRow.KeyButton sixthButton = null;
+            string sixthLaneBinding = null;
+            string fifthLaneBinding = null;
+            const string searchTerm = "mania";
+            RulesetBindingsSection maniaSection = null;
+
+            AddUntilStep("wait for Mania ruleset section", () =>
+            {
+                maniaSection = panel.ChildrenOfType<RulesetBindingsSection>()
+                                     .FirstOrDefault(s => s.Header.ToString() == new ManiaRuleset().RulesetInfo.Name);
+
+                return maniaSection?.IsLoaded == true;
+            });
+
+            AddStep("select Mania ruleset section", () =>
+                panel.ChildrenOfType<SettingsPanel.SettingsSectionsContainer>().First().ScrollTo(maniaSection));
+            AddUntilStep("wait for Mania ruleset section selection", () => panel.CurrentSection.Value == maniaSection);
+
+            AddUntilStep("wait for 6K bindings", () =>
+            {
+                var subsection = maniaSection.ChildrenOfType<VariantBindingsSubsection>()
+                                              .FirstOrDefault(s => s.Ruleset.ShortName == "mania" && s.Title.ToString() == "6K");
+
+                if (subsection?.IsLoaded != true)
+                    return false;
+
+                fourthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key4);
+                fifthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key5);
+                sixthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key6);
+                return fourthLane != null && fifthLane != null && sixthLane != null;
+            });
+
+            AddUntilStep("wait for 6K binding buttons", () =>
+            {
+                fourthButton = fourthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+                fifthButton = fifthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+                sixthButton = sixthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+                return fourthButton?.IsLoaded == true && fourthButton.IsPresent
+                       && fifthButton?.IsLoaded == true && fifthButton.IsPresent
+                       && sixthButton?.IsLoaded == true && sixthButton.IsPresent;
+            });
+
+            AddStep("capture original sixth lane binding", () =>
+            {
+                searchTextBox = panel.ChildrenOfType<SearchTextBox>().Single();
+                sixthLaneBinding = sixthButton.KeyBinding.Value.KeyCombination.ToString();
+                fifthLaneBinding = fifthButton.KeyBinding.Value.KeyCombination.ToString();
+            });
+
+            // The stock Mania bindings are J and K, so use different keys to exercise actual persistence and auto-advance.
+            // Seed a non-default value so assigning J below is an actual persisted change.
+            bindLane(() => fourthLane, Key.H, ManiaAction.Key5, "fourth lane receives temporary H");
+
+            AddStep("set a non-empty search term", () =>
+            {
+                searchTextBox = panel.ChildrenOfType<SearchTextBox>().Single();
+                searchTextBox.Current.Value = searchTerm;
+                panel.SectionsContainer.SearchTerm = string.Empty;
+            });
+            AddUntilStep("wait for 6K bindings after clearing the filter", () =>
+            {
+                maniaSection = panel.ChildrenOfType<RulesetBindingsSection>()
+                                     .FirstOrDefault(s => s.Header.ToString() == new ManiaRuleset().RulesetInfo.Name);
+
+                var subsection = maniaSection?.ChildrenOfType<VariantBindingsSubsection>()
+                                             .FirstOrDefault(s => s.Ruleset.ShortName == "mania" && s.Title.ToString() == "6K");
+
+                if (subsection?.IsLoaded != true)
+                    return false;
+
+                fourthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key4);
+                fifthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key5);
+                sixthLane = subsection.ChildrenOfType<KeyBindingRow>().SingleOrDefault(r => r.Action is ManiaAction action && action == ManiaAction.Key6);
+
+                if (fourthLane == null || fifthLane == null || sixthLane == null)
+                    return false;
+
+                fourthButton = fourthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+                fifthButton = fifthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+                sixthButton = sixthLane.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+
+                return fourthLane.IsPresent && fifthLane.IsPresent && sixthLane.IsPresent
+                       && fourthButton?.IsLoaded == true && fourthButton.IsPresent
+                       && fifthButton?.IsLoaded == true && fifthButton.IsPresent
+                       && sixthButton?.IsLoaded == true && sixthButton.IsPresent;
+            });
+
+            bindLane(() => fourthLane, Key.J, ManiaAction.Key5, "fourth lane receives J");
+
+            AddAssert("search term remains unchanged", () => searchTextBox.Current.Value, () => Is.EqualTo(searchTerm));
+            AddAssert("fourth lane is bound to J", () => fourthButton.Text.Text.ToString(), () => Is.EqualTo("J"));
+            AddAssert("fifth lane binding remains unchanged", () => fifthButton.KeyBinding.Value.KeyCombination.ToString(), () => Is.EqualTo(fifthLaneBinding));
+            AddAssert("sixth lane binding remains unchanged", () => sixthButton.KeyBinding.Value.KeyCombination.ToString(), () => Is.EqualTo(sixthLaneBinding));
+
+            void bindLane(Func<KeyBindingRow> getRow, Key key, ManiaAction expectedNextAction, string description)
+            {
+                KeyBindingRow row = null;
+                KeyBindingRow.KeyButton target = null;
+                bool bindingUpdated = false;
+
+                AddStep($"scroll to {description}", () =>
+                {
+                    row = getRow();
+                    target = row?.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+
+                    if (target != null)
+                        panel.ChildrenOfType<SettingsPanel.SettingsSectionsContainer>().First().ScrollTo(target);
+                });
+
+                AddWaitStep("wait for scroll", 5);
+                AddUntilStep($"wait for {description} button to be present", () =>
+                {
+                    row = getRow();
+                    target = row?.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+
+                    return row?.IsLoaded == true && row.IsPresent
+                           && target?.IsLoaded == true && target.IsPresent;
+                });
+
+                AddStep($"start binding {description}", () =>
+                {
+                    // An automatically focused next row is already armed. Clicking its button
+                    // would finalise that binding before the next key is captured.
+                    if (row.HasFocus && target.IsBinding)
+                        return;
+
+                    KeyBindingRow.KeyBindingUpdated? originalBindingUpdated = row.BindingUpdated;
+                    row.BindingUpdated = (sender, args) =>
+                    {
+                        originalBindingUpdated?.Invoke(sender, args);
+                        bindingUpdated = true;
+                    };
+
+                    InputManager.MoveMouseTo(target);
+                    InputManager.Click(MouseButton.Left);
+                });
+
+                AddUntilStep($"{description} row and button start binding", () =>
+                {
+                    row = getRow();
+                    target = row?.ChildrenOfType<KeyBindingRow.KeyButton>().FirstOrDefault();
+
+                    return row?.HasFocus == true && target?.IsBinding == true;
+                });
+                AddStep($"press {key}", () => InputManager.Key(key));
+                KeyCombination expectedCombination = KeyCombination.FromKey(key);
+                AddAssert($"{description} is captured", () => target.KeyBinding.Value.KeyCombination, () => Is.EqualTo(expectedCombination));
+                AddUntilStep($"{description} binding update is persisted", () => bindingUpdated);
+                AddAssert(
+                    $"{description} advances focus to {expectedNextAction}",
+                    () => InputManager.FocusedDrawable is KeyBindingRow focusedRow ? focusedRow.Action.ToString() : InputManager.FocusedDrawable?.GetType().FullName ?? "none",
+                    () => Is.EqualTo(expectedNextAction.ToString()));
+            }
         }
 
         [Test]

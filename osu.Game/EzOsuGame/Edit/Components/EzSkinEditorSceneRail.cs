@@ -11,7 +11,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
     /// 左侧二级场景垂直导航栏。列出当前一级场景组内的二级场景，与场景栏共用
     /// <see cref="CurrentScene"/>；选中项与场景值双向同步。
     /// </summary>
-    public partial class EzSkinEditorSceneRail : EzVerticalRail
+    public partial class EzSkinEditorSceneRail : EzVerticalRail, IEzSkinEditorSceneSelector
     {
         /// <summary>
         /// Shared with the scene bar. Setting it re-groups this rail; the rail's buttons write back here.

@@ -7,10 +7,12 @@ using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Input.Bindings;
+using osu.Framework.Logging;
 using osu.Framework.Localisation;
 using osu.Game.Database;
 using osu.Game.Input.Bindings;
 using osu.Game.Localisation;
+using osu.Game.Overlays;
 using osuTK;
 using Realms;
 
@@ -25,6 +27,10 @@ namespace osu.Game.Overlays.Settings.Sections.Input
         /// binding a large set of keys easier on the user.
         /// </summary>
         protected virtual bool AutoAdvanceTarget => false;
+
+        protected virtual void RestoreAdditionalBindings()
+        {
+        }
 
         protected IEnumerable<KeyBinding> Defaults { get; init; } = Array.Empty<KeyBinding>();
 
@@ -72,6 +78,8 @@ namespace osu.Game.Overlays.Settings.Sections.Input
                                 r.Find<RealmKeyBinding>(currentBinding.ID)!.KeyCombinationString = defaultBinding.ToString();
                         }
                     });
+
+                    RestoreAdditionalBindings();
                     reloadAllBindings();
                 }
             });
@@ -115,11 +123,24 @@ namespace osu.Game.Overlays.Settings.Sections.Input
             if (args.BindingConflictResolved)
                 reloadAllBindings();
 
-            if (AutoAdvanceTarget && args.CanAdvanceToNextBinding)
+            var next = Children.SkipWhile(c => c != sender).Skip(1).FirstOrDefault();
+            var nextRow = next as KeyBindingRow;
+            Drawable? focusedDrawable = GetContainingInputManager()?.FocusedDrawable;
+            Logger.Log($"[KeyBindingDiag] phase=onBindingUpdated action={sender.Action} rowId={sender.GetHashCode():X8} autoAdvanceTarget={AutoAdvanceTarget} canAdvance={args.CanAdvanceToNextBinding} nextAction={nextRow?.Action ?? next?.GetType().Name ?? "none"} nextRowId={nextRow?.GetHashCode().ToString("X8") ?? "-"} nextTargetIndex={(nextRow == null ? -1 : 0)} hasFocus={sender.HasFocus} focused={focusedDrawable?.GetType().FullName ?? "none"} focusedId={focusedDrawable?.GetHashCode().ToString("X8") ?? "-"} gameTimeMs={Time.Current:0.###} frameTimeMs={Clock.ElapsedFrameTime:0.###}", LoggingTarget.Runtime);
+
+            bool advancedToNextRow = AutoAdvanceTarget && args.CanAdvanceToNextBinding && nextRow != null;
+
+            if (advancedToNextRow)
             {
-                var next = Children.SkipWhile(c => c != sender).Skip(1).FirstOrDefault();
-                if (next != null)
-                    GetContainingFocusManager()?.ChangeFocus(next);
+                GetContainingFocusManager()?.ChangeFocus(nextRow);
+            }
+
+            // The old row can raise a second non-advancing callback from OnFocusLost after
+            // the initial advancing callback. Keep search focus suppressed while any binding
+            // row owns focus so that callback cannot steal the next target.
+            if (GetContainingInputManager()?.FocusedDrawable is not KeyBindingRow)
+            {
+                this.FindClosestParent<SettingsPanel>()?.RestoreKeyBindingSearchFocusNextFrame();
             }
         }
     }

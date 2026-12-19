@@ -168,6 +168,14 @@ Mania 成绩以 Session 重算后写回 Realm；非 Mania 或无 replay 时回�
 - `osu.Game.Rulesets.Mania/EzMania/HUD/NeriHUDScoreCompareBars.cs`
 - `osu.Game/EzOsuGame/Scoring/EzScoreRaceService.cs`、`EzScoreTimeline.cs`、`EzScoreTimelineSnapshot.cs`、`EzScoreRaceTimelineScoreProcessor.cs`
 
+### Mania 底层 Dan 血量：IIDX 段位扣血表
+
+血量体系新增底层段位开关 `DanHealthMode`（随环境快照经 `.osr` 回放 JSON 原生存储，默认 `false`）：Course（段位）等快照驱动路径开启后，`IIDX_HD` 自动切换 IIDX 段位扣血表（Perfect/Great +0.16%、Good +0.04%、Ok 0、Meh/Bad −1.5%、Miss −2.5%、Poor/KPoor −1.5%），血量 ≤30% 扣血减半与归零 Fail 沿用常规规则；血量图表仿真同步支持，其余血量档暂回退各自常规表。
+
+**涉及文件：**
+- `osu.Game.Rulesets.Mania/EzMania/Helper/HealthModeHelper.cs`、`osu.Game.Rulesets.Mania/Scoring/ManiaHealthProcessor.cs`、`osu.Game.Rulesets.Mania/EzMania/Statistics/EzScoreGraphMania.cs`
+- `osu.Game/EzOsuGame/Scoring/GameplayEnvironment.cs`、`IGameplayEnvironment.cs`、`EzReplaySession.cs`
+
 ---
 
 ## 四、Mod
@@ -351,6 +359,22 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/Overlays/Settings/Sections/UserInterface/MainMenuSettings.cs`
 - `osu.Game/Screens/Menu/OsuLogo.cs`
 - `osu.Game.Tests/NonVisual/EzMenuLogoParticlesConfigTest.cs`
+
+### 独立 Course（自定义段位）模式
+
+支持自由组合本地 Mania 谱面为固定顺序段位卡组（支持自选组内封面与编辑调序），并在跨曲血量继承机制下连续通关：
+
+- **存储与关系闭环**：卡组定义以独立 JSON 文件落盘于数据目录 `EzCourses/Definitions/`，通过 `ContentHash` 做卡组版本对齐；单曲 Pass 经原生 `Player.ImportScore` 写入唯一真实 Realm `ScoreInfo`（标记 `DanMode = true`）与回放，并由 `DanCourseRelationStore` / `CourseStore` 在 Local Profile 关系库中关联运行状态（`Cleared` / `Failed` / `Aborted` / `Invalid`）、轨道 `StartHealth` / `EndHealth` 与 `EnvironmentSnapshotJson` 证据（校验前执行 `r.Refresh()` 防主线程旧视图）；已移除 `CourseScoreInfoHydrator` 内存水合替代方案
+- **状态机与跨曲血量**：`CourseCoordinator` / `CourseSession` / `CoursePlayer` 在开局前冻结判定/血槽环境与合法 Mod（硬拦截 NoFail / Autoplay / Cinema / Relax 等禁用 Mod），逐曲继承上一曲末余血、禁用局内 Retry，并在新开局前、全曲通关落盘后、中途 Fail 与主动退出四个节点统一归位血量 `1.0`
+- **段位固定环境预设**：卡组定义可绑定 `CourseDanPreset` 固定组合（首批 `IIDX` = `IIDX HitMode` + `IIDX Dan Health`；`跟随全局` 为兼容默认，落盘时省略字段），开局经 `CourseDanPresetResolver.ApplyTo` 冻结进 `CourseSession.FrozenEnvironment`，局内判定窗口、KPoor 路由与 IIDX 段位扣血按预设自动生效，不触碰内容哈希；编组器在备注框下方提供预设循环切换按钮
+- **专属结算、历史与真实回放**：`CourseTrackResultsScreen`、`CourseResultsScreen` 与 `CourseHistoryScreen` 直接消费经关系核验的真实 Realm `ScoreInfo`（缺失/不匹配/无效关系投影为可诊断的 `Unavailable` 状态且不计入通关数或 Ghost 候选）；`CourseScorePanelContainer` 按曲序 `1..N` 展示真实成绩卡，并支持通过 `OsuGame.PresentScore` → `ReplayPlayerLoader` → `ReplayPlayer` 携带冻结环境与 `StartHealth` 观看真实回放
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Courses/Models/`（`CourseDefinition` / `CourseDanPreset` / `CourseDanPresetResolver` / `CourseTrackEntry` / `CourseBeatmapSnapshot` / `CourseRunResult` / `CourseTrackResult` / `CourseAggregateStatistics` / `CourseJson`）
+- `osu.Game/EzOsuGame/Courses/Storage/`（`CourseStore` / `CourseContentHash` / `CourseResultAggregator`）、`osu.Game/EzOsuGame/LocalProfile/DanCourseRelationStore.cs`
+- `osu.Game/EzOsuGame/Courses/Gameplay/`（`CourseCoordinator` / `CourseSession` / `CoursePlayer` / `CourseModValidator`）
+- `osu.Game/EzOsuGame/Courses/Screens/`（`CourseSelectScreen` / `CourseBuilderScreen` / `CourseStageScreen` / `CourseTrackResultsScreen` / `CourseResultsScreen` / `CourseHistoryScreen` / `CourseScorePanelContainer`）
+- `osu.Game/OsuGame.cs`、`osu.Game/Screens/Play/Player.cs`、`osu.Game/Screens/Play/ReplayPlayerLoader.cs`、`osu.Game/Screens/Play/ReplayPlayer.cs`、`osu.Game/Screens/Play/HUD/HealthDisplay.cs`
 
 ---
 
