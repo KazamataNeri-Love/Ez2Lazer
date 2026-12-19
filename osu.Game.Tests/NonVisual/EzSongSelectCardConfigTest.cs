@@ -1,7 +1,9 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
@@ -63,25 +65,137 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
-        public void TestDefaultsEnableDynamicStarRatingColourAndFallbackPolicy()
+        public void TestThreeCardTypesAreCompletelyIsolated()
         {
             var config = new EzSongSelectCardConfig();
 
-            Assert.That(config.UseDynamicStarRatingColour, Is.True);
-            Assert.That(config.Grouped.Elements["StarRating"].UseThemeGlyphs, Is.True);
-            Assert.That(config.Grouped.Elements["StarRating"].ThemeName, Is.Null);
-            Assert.That(config.Grouped, Is.Not.Null);
-            Assert.That(config.Flat, Is.Not.Null);
-            Assert.That(config.Grouped.Style.SetCardHeight, Is.GreaterThan(0));
-            Assert.That(config.Grouped.Style.DifficultyCardHeight, Is.GreaterThan(0));
-            Assert.That(config.Grouped.Style.SingleCardHeight, Is.GreaterThan(0));
-            Assert.That(config.Flat.Style.SetCardHeight, Is.GreaterThan(0));
-            Assert.That(config.Flat.Style.DifficultyCardHeight, Is.GreaterThan(0));
-            Assert.That(config.Flat.Style.SingleCardHeight, Is.GreaterThan(0));
+            Assert.That(config.GroupedSet, Is.Not.SameAs(config.GroupedDifficulty));
+            Assert.That(config.GroupedSet, Is.Not.SameAs(config.FlatStandalone));
+            Assert.That(config.GroupedDifficulty, Is.Not.SameAs(config.FlatStandalone));
+
+            Assert.That(config.GroupedSet.Cover.Visible, Is.True);
+            Assert.That(config.GroupedDifficulty.Cover.Visible, Is.False);
+            Assert.That(config.FlatStandalone.Cover.Visible, Is.True);
+
+            config.GroupedSet.Height = 110f;
+            config.GroupedSet.BackgroundColour = "#111111";
+            config.GroupedSet.LampStripWidth = 12f;
+            config.GroupedSet.CustomBackgroundPath = "set.png";
+            config.GroupedSet.Cover.ScaleX = 1.5f;
+            config.GroupedSet.Cover.ScaleY = 0.8f;
+
+            config.GroupedDifficulty.Height = 50f;
+            config.GroupedDifficulty.BackgroundColour = "#222222";
+            config.GroupedDifficulty.LampStripWidth = 4f;
+            config.GroupedDifficulty.CustomBackgroundPath = "diff.png";
+            config.GroupedDifficulty.Cover.Visible = true;
+            config.GroupedDifficulty.Cover.ScaleY = 1.2f;
+
+            config.FlatStandalone.Height = 92f;
+            config.FlatStandalone.BackgroundColour = "#333333";
+
+            Assert.That(config.GroupedSet.Height, Is.EqualTo(110f));
+            Assert.That(config.GroupedDifficulty.Height, Is.EqualTo(50f));
+            Assert.That(config.FlatStandalone.Height, Is.EqualTo(92f));
+            Assert.That(config.GroupedSet.BackgroundColour, Is.EqualTo("#111111"));
+            Assert.That(config.GroupedDifficulty.BackgroundColour, Is.EqualTo("#222222"));
+            Assert.That(config.FlatStandalone.BackgroundColour, Is.EqualTo("#333333"));
+            Assert.That(config.GroupedSet.LampStripWidth, Is.EqualTo(12f));
+            Assert.That(config.GroupedDifficulty.LampStripWidth, Is.EqualTo(4f));
+            Assert.That(config.GroupedSet.CustomBackgroundPath, Is.EqualTo("set.png"));
+            Assert.That(config.GroupedDifficulty.CustomBackgroundPath, Is.EqualTo("diff.png"));
+            Assert.That(config.GroupedSet.Cover.ScaleX, Is.EqualTo(1.5f));
+            Assert.That(config.GroupedSet.Cover.ScaleY, Is.EqualTo(0.8f));
+            Assert.That(config.GroupedDifficulty.Cover.Visible, Is.True);
+            Assert.That(config.GroupedDifficulty.Cover.ScaleY, Is.EqualTo(1.2f));
+            Assert.That(config.FlatStandalone.Cover.ScaleX, Is.EqualTo(1f));
+            Assert.That(config.FlatStandalone.Cover.ScaleY, Is.EqualTo(1f));
+
+            // Mutating a component in GroupedSet must not affect FlatStandalone.
+            var setTitle = config.GroupedSet.Components.First(c => c.Type == "Title");
+            var flatTitle = config.FlatStandalone.Components.First(c => c.Type == "Title");
+            setTitle.X = 123f;
+            Assert.That(flatTitle.X, Is.Not.EqualTo(123f));
         }
 
         [Test]
-        public void TestStorageRoundTrip()
+        public void TestMultiInstanceComponentsOrderAndTrueDeleteRoundTrip()
+        {
+            using var storage = new TemporaryNativeStorage("ez-song-select-card-multi");
+            var config = new EzSongSelectCardConfig();
+
+            config.GroupedSet.Components =
+            [
+                new EzCardComponentInstance("Title", true, 10f, 5f, 20f, EzCardAnchor.TopLeft, EzCardAnchor.TopLeft, scaleX: 1.2f, scaleY: 0.9f, rotation: 15f, id: "title-a"),
+                new EzCardComponentInstance("Title", false, -10f, -5f, 14f, EzCardAnchor.BottomRight, EzCardAnchor.BottomRight, scaleX: -1f, scaleY: 1.5f, rotation: -30f, id: "title-b"),
+                new EzCardComponentInstance("Artist", true, 24f, 36f, 13f, EzCardAnchor.CentreLeft, EzCardAnchor.CentreLeft, id: "artist-1"),
+            ];
+
+            // Spread and Status were truly deleted and must NOT reappear after Normalize / round-trip.
+            EzSongSelectCardConfigStorage.Save(storage, config);
+            var loaded = EzSongSelectCardConfigStorage.Load(storage);
+
+            Assert.That(loaded.GroupedSet.Components.Select(c => c.Id), Is.EqualTo(new[] { "title-a", "title-b", "artist-1" }));
+            Assert.That(loaded.GroupedSet.Components.Any(c => c.Type == "Spread"), Is.False);
+            Assert.That(loaded.GroupedSet.Components.Any(c => c.Type == "Status"), Is.False);
+
+            var first = loaded.GroupedSet.Components[0];
+            var second = loaded.GroupedSet.Components[1];
+
+            Assert.That(first.Type, Is.EqualTo("Title"));
+            Assert.That(first.Visible, Is.True);
+            Assert.That(first.X, Is.EqualTo(10f));
+            Assert.That(first.Y, Is.EqualTo(5f));
+            Assert.That(first.ScaleX, Is.EqualTo(1.2f));
+            Assert.That(first.ScaleY, Is.EqualTo(0.9f));
+            Assert.That(first.Rotation, Is.EqualTo(15f));
+            Assert.That(first.Anchor, Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(first.Origin, Is.EqualTo(EzCardAnchor.TopLeft));
+
+            Assert.That(second.Type, Is.EqualTo("Title"));
+            Assert.That(second.Visible, Is.False);
+            Assert.That(second.X, Is.EqualTo(-10f));
+            Assert.That(second.Y, Is.EqualTo(-5f));
+            Assert.That(second.ScaleX, Is.EqualTo(-1f));
+            Assert.That(second.ScaleY, Is.EqualTo(1.5f));
+            Assert.That(second.Rotation, Is.EqualTo(-30f));
+            Assert.That(second.Anchor, Is.EqualTo(EzCardAnchor.BottomRight));
+            Assert.That(second.Origin, Is.EqualTo(EzCardAnchor.BottomRight));
+
+            // Deleting all components persists empty list cleanly.
+            loaded.GroupedSet.Components.Clear();
+            EzSongSelectCardConfigStorage.Save(storage, loaded);
+            var reloadedEmpty = EzSongSelectCardConfigStorage.Load(storage);
+            Assert.That(reloadedEmpty.GroupedSet.Components, Is.Empty);
+        }
+
+        [Test]
+        public void TestEzCardAnchorStrictNineValuesAndFallback()
+        {
+            var values = Enum.GetValues<EzCardAnchor>();
+            Assert.That(values.Length, Is.EqualTo(9));
+
+            foreach (var cardAnchor in values)
+            {
+                Anchor frameworkAnchor = EzSongSelectCardConfig.ToFrameworkAnchor(cardAnchor);
+                Assert.That(EzSongSelectCardConfig.FromFrameworkAnchor(frameworkAnchor), Is.EqualTo(cardAnchor));
+            }
+
+            Assert.That(EzSongSelectCardConfig.FromFrameworkAnchor(Anchor.Custom), Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(EzSongSelectCardConfig.FromFrameworkAnchor(Anchor.x0 | Anchor.y0), Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(EzSongSelectCardConfig.FromFrameworkAnchor((Anchor)99999), Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(EzSongSelectCardConfig.NormalizeCardAnchor((EzCardAnchor)999), Is.EqualTo(EzCardAnchor.TopLeft));
+
+            var component = new EzCardComponentInstance("Title", true, 10f, 10f, 16f, (EzCardAnchor)123, (EzCardAnchor)(-1), useThemeGlyphs: false, themeName: "   ");
+            component.Normalize();
+            Assert.That(component.Anchor, Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(component.Origin, Is.EqualTo(EzCardAnchor.TopLeft));
+            Assert.That(component.ThemeName, Is.Null);
+            Assert.That(component.UseThemeGlyphs, Is.False);
+        }
+
+        [Test]
+        public void TestStorageRoundTripWithTransformsAndLayout()
         {
             using var storage = new TemporaryNativeStorage("ez-song-select-card-config");
             var config = new EzSongSelectCardConfig
@@ -89,26 +203,48 @@ namespace osu.Game.Tests.NonVisual
                 UseDynamicStarRatingColour = false,
             };
 
-            config.Grouped.Style.SetCardHeight = 96f;
-            config.Grouped.Style.DifficultyCardHeight = 52f;
-            config.Grouped.Style.SingleCardHeight = 88f;
-            config.Grouped.Style.CornerRadius = 14f;
-            config.Grouped.Style.SpacingSetToDifficulty = 7f;
-            config.Grouped.Style.LampStripWidth = 9f;
-            config.Grouped.Style.BackgroundOffsetX = 12f;
-            config.Grouped.Style.BackgroundScaleX = 1.25f;
-            config.Grouped.Style.CoverOffsetX = -8f;
-            config.Grouped.Style.CoverScaleX = 0.9f;
-            config.Grouped.Style.CustomBackgroundPath = "EzResources/SongSelect/card.png";
-            config.Grouped.Style.BackgroundColour = "#102030";
-            config.Grouped.Style.TintColour = "#DDEEFF80";
-            config.Grouped.Style.XOffsetMode = EzSongSelectCardXOffsetMode.Parabolic;
-            config.Grouped.Style.XOffsetBase = 16f;
-            config.Grouped.Style.XOffsetFactor = 0.5f;
-            config.Grouped.Elements["Title"] = new EzSongSelectCardElementLayout(false, 22f, 11f, 24f, Anchor.TopRight, Anchor.TopRight);
-            config.Grouped.Elements["StarRating"] = new EzSongSelectCardElementLayout(true, -16f, 0f, 18f, Anchor.CentreRight, Anchor.CentreRight, useThemeGlyphs: false, themeName: " MyTheme ");
+            config.GroupedSet.Height = 96f;
+            config.GroupedSet.CornerRadius = 14f;
+            config.GroupedSet.LampStripWidth = 9f;
+            config.GroupedSet.CustomBackgroundPath = "pack/card.png";
+            config.GroupedSet.BackgroundColour = "#102030";
+            config.GroupedSet.TintColour = "#DDEEFF80";
+            config.GroupedSet.Background = new EzCardLayerTransform
+            {
+                Visible = true,
+                X = 12f,
+                Y = -4f,
+                ScaleX = 1.25f,
+                ScaleY = 0.85f,
+                Rotation = 5f,
+                Anchor = EzCardAnchor.CentreLeft,
+                Origin = EzCardAnchor.CentreLeft,
+            };
+            config.GroupedSet.Cover = new EzCardLayerTransform
+            {
+                Visible = true,
+                X = -8f,
+                Y = 6f,
+                ScaleX = 0.9f,
+                ScaleY = 1.4f,
+                Rotation = -12f,
+                Anchor = EzCardAnchor.CentreRight,
+                Origin = EzCardAnchor.CentreRight,
+            };
 
-            config.Flat.Style.SingleCardHeight = 72f;
+            config.GroupedDifficulty.Height = 52f;
+            config.GroupedDifficulty.Components.First(c => c.Type == "StarRating").UseThemeGlyphs = false;
+            config.GroupedDifficulty.Components.First(c => c.Type == "StarRating").ThemeName = " MyTheme ";
+            config.FlatStandalone.Height = 72f;
+
+            config.Layout.SpacingSetToDifficulty = 7f;
+            config.Layout.GroupedXOffsetMode = EzSongSelectCardXOffsetMode.Parabolic;
+            config.Layout.GroupedXOffsetBase = 16f;
+            config.Layout.GroupedXOffsetFactor = 0.5f;
+            config.Layout.FlatXOffsetMode = EzSongSelectCardXOffsetMode.Linear;
+            config.Layout.FlatXOffsetBase = 4f;
+            config.Layout.FlatXOffsetFactor = 2f;
+
             config.RankLampColours["XH"] = "#FFFFFF";
             config.RankLampColours["S"] = "#00FFAA";
 
@@ -116,31 +252,38 @@ namespace osu.Game.Tests.NonVisual
             var loaded = EzSongSelectCardConfigStorage.Load(storage);
 
             Assert.That(loaded.UseDynamicStarRatingColour, Is.False);
-            Assert.That(loaded.Grouped.Style.SetCardHeight, Is.EqualTo(96f));
-            Assert.That(loaded.Grouped.Style.DifficultyCardHeight, Is.EqualTo(52f));
-            Assert.That(loaded.Grouped.Style.SingleCardHeight, Is.EqualTo(88f));
-            Assert.That(loaded.Grouped.Style.CornerRadius, Is.EqualTo(14f));
-            Assert.That(loaded.Grouped.Style.SpacingSetToDifficulty, Is.EqualTo(7f));
-            Assert.That(loaded.Grouped.Style.LampStripWidth, Is.EqualTo(9f));
-            Assert.That(loaded.Grouped.Style.BackgroundOffsetX, Is.EqualTo(12f));
-            Assert.That(loaded.Grouped.Style.BackgroundScaleX, Is.EqualTo(1.25f));
-            Assert.That(loaded.Grouped.Style.CoverOffsetX, Is.EqualTo(-8f));
-            Assert.That(loaded.Grouped.Style.CoverScaleX, Is.EqualTo(0.9f));
-            Assert.That(loaded.Grouped.Style.CustomBackgroundPath, Is.EqualTo("EzResources/SongSelect/card.png"));
-            Assert.That(loaded.Grouped.Style.BackgroundColour, Is.EqualTo("#102030"));
-            Assert.That(loaded.Grouped.Style.TintColour, Is.EqualTo("#DDEEFF80"));
-            Assert.That(loaded.Grouped.Style.XOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
-            Assert.That(loaded.Grouped.Style.XOffsetBase, Is.EqualTo(16f));
-            Assert.That(loaded.Grouped.Style.XOffsetFactor, Is.EqualTo(0.5f));
-            Assert.That(loaded.Grouped.Elements["Title"].Visible, Is.False);
-            Assert.That(loaded.Grouped.Elements["Title"].X, Is.EqualTo(22f));
-            Assert.That(loaded.Grouped.Elements["Title"].Y, Is.EqualTo(11f));
-            Assert.That(loaded.Grouped.Elements["Title"].Size, Is.EqualTo(24f));
-            Assert.That(loaded.Grouped.Elements["Title"].Anchor, Is.EqualTo(Anchor.TopRight));
-            Assert.That(loaded.Grouped.Elements["Title"].Origin, Is.EqualTo(Anchor.TopRight));
-            Assert.That(loaded.Grouped.Elements["StarRating"].UseThemeGlyphs, Is.False);
-            Assert.That(loaded.Grouped.Elements["StarRating"].ThemeName, Is.EqualTo("MyTheme"));
-            Assert.That(loaded.Flat.Style.SingleCardHeight, Is.EqualTo(72f));
+            Assert.That(loaded.GroupedSet.Height, Is.EqualTo(96f));
+            Assert.That(loaded.GroupedDifficulty.Height, Is.EqualTo(52f));
+            Assert.That(loaded.FlatStandalone.Height, Is.EqualTo(72f));
+            Assert.That(loaded.GroupedSet.CornerRadius, Is.EqualTo(14f));
+            Assert.That(loaded.GroupedSet.LampStripWidth, Is.EqualTo(9f));
+            Assert.That(loaded.GroupedSet.CustomBackgroundPath, Is.EqualTo("pack/card.png"));
+            Assert.That(loaded.GroupedSet.BackgroundColour, Is.EqualTo("#102030"));
+            Assert.That(loaded.GroupedSet.TintColour, Is.EqualTo("#DDEEFF80"));
+
+            Assert.That(loaded.GroupedSet.Background.X, Is.EqualTo(12f));
+            Assert.That(loaded.GroupedSet.Background.Y, Is.EqualTo(-4f));
+            Assert.That(loaded.GroupedSet.Background.ScaleX, Is.EqualTo(1.25f));
+            Assert.That(loaded.GroupedSet.Background.ScaleY, Is.EqualTo(0.85f));
+            Assert.That(loaded.GroupedSet.Background.Rotation, Is.EqualTo(5f));
+
+            Assert.That(loaded.GroupedSet.Cover.X, Is.EqualTo(-8f));
+            Assert.That(loaded.GroupedSet.Cover.Y, Is.EqualTo(6f));
+            Assert.That(loaded.GroupedSet.Cover.ScaleX, Is.EqualTo(0.9f));
+            Assert.That(loaded.GroupedSet.Cover.ScaleY, Is.EqualTo(1.4f));
+            Assert.That(loaded.GroupedSet.Cover.Rotation, Is.EqualTo(-12f));
+
+            Assert.That(loaded.Layout.SpacingSetToDifficulty, Is.EqualTo(7f));
+            Assert.That(loaded.Layout.GroupedXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
+            Assert.That(loaded.Layout.GroupedXOffsetBase, Is.EqualTo(16f));
+            Assert.That(loaded.Layout.GroupedXOffsetFactor, Is.EqualTo(0.5f));
+            Assert.That(loaded.Layout.FlatXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Linear));
+            Assert.That(loaded.Layout.FlatXOffsetBase, Is.EqualTo(4f));
+            Assert.That(loaded.Layout.FlatXOffsetFactor, Is.EqualTo(2f));
+
+            var star = loaded.GroupedDifficulty.Components.First(c => c.Type == "StarRating");
+            Assert.That(star.UseThemeGlyphs, Is.False);
+            Assert.That(star.ThemeName, Is.EqualTo("MyTheme"));
             Assert.That(loaded.GetRankLampColour(ScoreRank.XH), Is.EqualTo(Color4.White));
             Assert.That(loaded.GetRankLampColour(ScoreRank.X), Is.EqualTo(OsuColour.ForRank(ScoreRank.X)));
             Assert.That(loaded.GetRankLampColour(ScoreRank.S), Is.EqualTo(Color4Extensions.FromHex("#00FFAA")));
@@ -153,11 +296,13 @@ namespace osu.Game.Tests.NonVisual
             using var missingStorage = new TemporaryNativeStorage("ez-song-select-card-missing");
             var fromMissing = EzSongSelectCardConfigStorage.Load(missingStorage);
 
-            Assert.That(fromMissing.Grouped.Style.SetCardHeight, Is.EqualTo(80f));
+            Assert.That(fromMissing.GroupedSet.Height, Is.EqualTo(80f));
+            Assert.That(fromMissing.GroupedDifficulty.Height, Is.EqualTo(60f));
+            Assert.That(fromMissing.FlatStandalone.Height, Is.EqualTo(80f));
             Assert.That(fromMissing.RankLampColours.Keys, Is.EquivalentTo(EzSongSelectCardConfig.RANK_LAMP_KEYS));
 
             var fromCorrupt = EzSongSelectCardConfig.Parse("{not-valid-json");
-            Assert.That(fromCorrupt.Grouped.Style.SetCardHeight, Is.EqualTo(80f));
+            Assert.That(fromCorrupt.GroupedSet.Height, Is.EqualTo(80f));
             Assert.That(fromCorrupt.UseDynamicStarRatingColour, Is.True);
         }
 
@@ -166,22 +311,26 @@ namespace osu.Game.Tests.NonVisual
         {
             const string json = """
                 {
-                  "Grouped": {
-                    "Style": {
-                      "SetCardHeight": 0,
-                      "DifficultyCardHeight": -50,
-                      "SingleCardHeight": 9999,
-                      "CornerRadius": -5,
-                      "SpacingSetToSet": -10,
-                      "SpacingDifficultyToDifficulty": 500,
-                      "LampStripWidth": 250,
-                      "BackgroundScaleX": 0,
-                      "BackgroundColour": "bad-colour",
-                      "XOffsetMode": "Default"
-                    },
-                    "Elements": {
-                      "Title": { "Visible": true, "X": 10, "Y": 10, "Size": -4 }
-                    }
+                  "GroupedSet": {
+                    "Height": 0,
+                    "CornerRadius": -5,
+                    "LampStripWidth": 250,
+                    "BackgroundColour": "bad-colour",
+                    "Background": { "ScaleX": 0, "ScaleY": 99, "Rotation": 400 },
+                    "Components": [
+                      { "Id": "dup", "Type": "Title", "Visible": true, "X": 10, "Y": 10, "Size": -4 },
+                      { "Id": "dup", "Type": "Artist", "Visible": true, "X": 10, "Y": 20, "Size": 12 }
+                    ]
+                  },
+                  "GroupedDifficulty": {
+                    "Height": -50
+                  },
+                  "FlatStandalone": {
+                    "Height": 9999
+                  },
+                  "Layout": {
+                    "SpacingSetToSet": -10,
+                    "SpacingDifficultyToDifficulty": 500
                   },
                   "RankLampColours": {
                     "XH": "#123456",
@@ -192,18 +341,20 @@ namespace osu.Game.Tests.NonVisual
 
             var config = EzSongSelectCardConfig.Parse(json);
 
-            Assert.That(config.Grouped.Style.SetCardHeight, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
-            Assert.That(config.Grouped.Style.DifficultyCardHeight, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
-            Assert.That(config.Grouped.Style.SingleCardHeight, Is.EqualTo(EzSongSelectCardConfig.MAX_CARD_HEIGHT));
-            Assert.That(config.Grouped.Style.CornerRadius, Is.EqualTo(0f));
-            Assert.That(config.Grouped.Style.SpacingSetToSet, Is.EqualTo(0f));
-            Assert.That(config.Grouped.Style.SpacingDifficultyToDifficulty, Is.EqualTo(EzSongSelectCardConfig.MAX_SPACING));
-            Assert.That(config.Grouped.Style.LampStripWidth, Is.EqualTo(EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH));
-            Assert.That(config.Grouped.Style.BackgroundScaleX, Is.EqualTo(0.1f));
-            Assert.That(config.Grouped.Style.BackgroundColour, Is.EqualTo(EzSongSelectCardStyle.DEFAULT_BACKGROUND_COLOUR));
-            Assert.That(config.Grouped.Elements["Title"].Size, Is.EqualTo(EzSongSelectCardConfig.MIN_ELEMENT_SIZE));
-            Assert.That(config.Grouped.Elements.ContainsKey("Artist"), Is.True);
-            Assert.That(config.Flat, Is.Not.Null);
+            Assert.That(config.GroupedSet.Height, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
+            Assert.That(config.GroupedDifficulty.Height, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
+            Assert.That(config.FlatStandalone.Height, Is.EqualTo(EzSongSelectCardConfig.MAX_CARD_HEIGHT));
+            Assert.That(config.GroupedSet.CornerRadius, Is.EqualTo(0f));
+            Assert.That(config.Layout.SpacingSetToSet, Is.EqualTo(0f));
+            Assert.That(config.Layout.SpacingDifficultyToDifficulty, Is.EqualTo(EzSongSelectCardConfig.MAX_SPACING));
+            Assert.That(config.GroupedSet.LampStripWidth, Is.EqualTo(EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH));
+            Assert.That(config.GroupedSet.Background.ScaleX, Is.EqualTo(EzSongSelectCardConfig.MIN_SCALE_MAGNITUDE));
+            Assert.That(config.GroupedSet.Background.ScaleY, Is.EqualTo(EzSongSelectCardConfig.MAX_SCALE_MAGNITUDE));
+            Assert.That(config.GroupedSet.Background.Rotation, Is.EqualTo(40f).Within(0.001f));
+            Assert.That(config.GroupedSet.BackgroundColour, Is.EqualTo(EzSongSelectCardTypeConfig.DEFAULT_BACKGROUND_COLOUR));
+            Assert.That(config.GroupedSet.Components.Count, Is.EqualTo(2));
+            Assert.That(config.GroupedSet.Components[0].Id, Is.Not.EqualTo(config.GroupedSet.Components[1].Id));
+            Assert.That(config.GroupedSet.Components[0].Size, Is.EqualTo(EzSongSelectCardConfig.MIN_ELEMENT_SIZE));
             Assert.That(config.RankLampColours.Keys, Is.EquivalentTo(EzSongSelectCardConfig.RANK_LAMP_KEYS));
             Assert.That(config.GetRankLampColour(ScoreRank.XH), Is.EqualTo(Color4Extensions.FromHex("#123456")));
             Assert.That(config.GetRankLampColour(ScoreRank.D), Is.EqualTo(OsuColour.ForRank(ScoreRank.D)));
@@ -214,60 +365,25 @@ namespace osu.Game.Tests.NonVisual
         public void TestNormalizeHandlesNonFiniteFloats()
         {
             var config = new EzSongSelectCardConfig();
-            config.Grouped.Style.SetCardHeight = float.NaN;
-            config.Grouped.Style.DifficultyCardHeight = float.PositiveInfinity;
-            config.Grouped.Style.SingleCardHeight = float.NegativeInfinity;
-            config.Grouped.Style.LampStripWidth = float.NaN;
+            config.GroupedSet.Height = float.NaN;
+            config.GroupedDifficulty.Height = float.PositiveInfinity;
+            config.FlatStandalone.Height = float.NegativeInfinity;
+            config.GroupedSet.LampStripWidth = float.NaN;
+            config.GroupedSet.Cover.ScaleY = float.NaN;
+            config.GroupedSet.Cover.Rotation = float.PositiveInfinity;
 
             config.Normalize();
 
-            Assert.That(config.Grouped.Style.SetCardHeight, Is.EqualTo(80f));
-            Assert.That(config.Grouped.Style.DifficultyCardHeight, Is.EqualTo(60f));
-            Assert.That(config.Grouped.Style.SingleCardHeight, Is.EqualTo(80f));
-            Assert.That(config.Grouped.Style.LampStripWidth, Is.EqualTo(6f));
+            Assert.That(config.GroupedSet.Height, Is.EqualTo(80f));
+            Assert.That(config.GroupedDifficulty.Height, Is.EqualTo(60f));
+            Assert.That(config.FlatStandalone.Height, Is.EqualTo(80f));
+            Assert.That(config.GroupedSet.LampStripWidth, Is.EqualTo(6f));
+            Assert.That(config.GroupedSet.Cover.ScaleY, Is.EqualTo(1f));
+            Assert.That(config.GroupedSet.Cover.Rotation, Is.EqualTo(0f));
         }
 
         [Test]
-        public void TestDefaultElementLayoutsAreNotStackedAtOriginAndNormalizeAnchorThemeName()
-        {
-            var elements = EzSongSelectCardModeConfig.CreateDefaultElements();
-
-            Assert.That(elements["Title"].Anchor, Is.EqualTo(Anchor.TopLeft));
-            Assert.That(elements["Status"].Anchor, Is.EqualTo(Anchor.BottomLeft));
-            Assert.That(elements["Spread"].Anchor, Is.EqualTo(Anchor.BottomRight));
-            Assert.That(elements["LocalRank"].Anchor, Is.EqualTo(Anchor.CentreLeft));
-            Assert.That(elements["StarRating"].Anchor, Is.EqualTo(Anchor.CentreRight));
-            Assert.That(elements["Creator"].Anchor, Is.EqualTo(Anchor.BottomLeft));
-            Assert.That(elements["Difficulty"].Anchor, Is.EqualTo(Anchor.TopLeft));
-            Assert.That(elements["Difficulty"].X, Is.Not.EqualTo(elements["Dan"].X));
-
-            var layout = new EzSongSelectCardElementLayout(true, 10f, 10f, 16f, Anchor.Custom, (Anchor)99999, useThemeGlyphs: false, themeName: "   ");
-            layout.Normalize();
-
-            Assert.That(layout.Anchor, Is.EqualTo(Anchor.TopLeft));
-            Assert.That(layout.Origin, Is.EqualTo(Anchor.TopLeft));
-            Assert.That(layout.ThemeName, Is.Null);
-            Assert.That(layout.UseThemeGlyphs, Is.False);
-        }
-
-        [Test]
-        public void TestLegacyGlobalUseThemeStarRatingGlyphsJsonIsIgnored()
-        {
-            const string json = """
-                {
-                  "UseThemeStarRatingGlyphs": false,
-                  "UseDynamicStarRatingColour": false
-                }
-                """;
-
-            var config = EzSongSelectCardConfig.Parse(json);
-
-            Assert.That(config.UseDynamicStarRatingColour, Is.False);
-            Assert.That(config.Grouped.Elements["StarRating"].UseThemeGlyphs, Is.True);
-        }
-
-        [Test]
-        public void TestListAvailableBackgroundsScansRelativeSongSelectPngs()
+        public void TestListAvailableBackgroundsStripsPrefixAndRejectsTraversal()
         {
             using var storage = new TemporaryNativeStorage("ez-song-select-bg-scan");
 
@@ -287,10 +403,19 @@ namespace osu.Game.Tests.NonVisual
 
             Assert.That(list, Is.EqualTo(new[]
             {
-                "EzResources/SongSelect/alpha.png",
-                "EzResources/SongSelect/BETA.PNG",
-                "EzResources/SongSelect/pack/nested.png",
+                "alpha.png",
+                "BETA.PNG",
+                "pack/nested.png",
             }));
+
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "pack/nested.png"),
+                Is.EqualTo($"{EzModifyPath.SONG_SELECT_PATH}/pack/nested.png"));
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "../secret.png"), Is.Null);
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "pack/../../secret.png"), Is.Null);
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "..\\secret.png"), Is.Null);
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "/etc/passwd.png"), Is.Null);
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "C:\\Windows\\system32\\evil.png"), Is.Null);
+            Assert.That(EzCustomCardTextureLoader.ResolveSafeBackgroundRelativePath(storage, "EzResources/SongSelect/alpha.png"), Is.Null);
         }
     }
 }

@@ -6,14 +6,18 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Rendering;
+using osu.Framework.Platform;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Edit.Screens;
+using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.Skills.Dan;
 using osu.Game.EzOsuGame.Skills.Mina;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Overlays.Settings;
 using osu.Game.Scoring;
 using osu.Game.Screens.Select;
 using osu.Game.Screens.Select.Filter;
@@ -29,6 +33,9 @@ namespace osu.Game.Tests.Visual.SongSelect
 
         [Resolved]
         private IRenderer renderer { get; set; } = null!;
+
+        [Resolved]
+        private Storage storage { get; set; } = null!;
 
         [Test]
         public void TestDisabledKeepsVanillaPanels()
@@ -49,8 +56,8 @@ namespace osu.Game.Tests.Visual.SongSelect
             const float diff_height = 72f;
 
             var config = new EzSongSelectCardConfig();
-            config.Grouped.Style.SetCardHeight = set_height;
-            config.Grouped.Style.DifficultyCardHeight = diff_height;
+            config.GroupedSet.Height = set_height;
+            config.GroupedDifficulty.Height = diff_height;
 
             AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
             AddBeatmaps(3, fixedDifficultiesPerSet: 2);
@@ -83,7 +90,7 @@ namespace osu.Game.Tests.Visual.SongSelect
             const float single_height = 104f;
 
             var config = new EzSongSelectCardConfig();
-            config.Flat.Style.SingleCardHeight = single_height;
+            config.FlatStandalone.Height = single_height;
 
             AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
             AddBeatmaps(2, fixedDifficultiesPerSet: 2);
@@ -103,10 +110,10 @@ namespace osu.Game.Tests.Visual.SongSelect
         [Test]
         public void TestBackgroundScaleAndXOffsetMath()
         {
-            AddStep("verify background PNG height-based scaling", () =>
+            AddStep("verify background PNG height-based dual-axis scaling", () =>
             {
-                Vector2 size = EzCustomCardLayoutCalculator.CalculateBackgroundSize(textureWidth: 400f, textureHeight: 200f, targetCardHeight: 80f, scaleX: 1.5f);
-                Assert.That(size.Y, Is.EqualTo(80f).Within(0.001f));
+                Vector2 size = EzCustomCardLayoutCalculator.CalculateBackgroundSize(textureWidth: 400f, textureHeight: 200f, targetCardHeight: 80f, scaleX: 1.5f, scaleY: 0.75f);
+                Assert.That(size.Y, Is.EqualTo(60f).Within(0.001f));
                 Assert.That(size.X, Is.EqualTo(240f).Within(0.001f));
 
                 Vector2 invalid = EzCustomCardLayoutCalculator.CalculateBackgroundSize(0f, 0f, 80f, 1f);
@@ -115,30 +122,144 @@ namespace osu.Game.Tests.Visual.SongSelect
 
             AddStep("verify X offset formulas", () =>
             {
-                var style = new EzSongSelectCardStyle
-                {
-                    XOffsetMode = EzSongSelectCardXOffsetMode.None,
-                    XOffsetBase = 12f,
-                    XOffsetFactor = 5f,
-                };
-                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(style, 99f, 2f), Is.EqualTo(12f));
-
-                style.XOffsetMode = EzSongSelectCardXOffsetMode.Linear;
-                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(style, 99f, -3f), Is.EqualTo(27f));
-
-                style.XOffsetMode = EzSongSelectCardXOffsetMode.Parabolic;
-                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(style, 99f, -3f), Is.EqualTo(57f));
-
-                style.XOffsetMode = EzSongSelectCardXOffsetMode.Default;
-                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(style, 99f, -3f), Is.EqualTo(99f));
+                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(EzSongSelectCardXOffsetMode.None, 12f, 5f, 99f, 2f), Is.EqualTo(12f));
+                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(EzSongSelectCardXOffsetMode.Linear, 12f, 5f, 99f, -3f), Is.EqualTo(27f));
+                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(EzSongSelectCardXOffsetMode.Parabolic, 12f, 5f, 99f, -3f), Is.EqualTo(57f));
+                Assert.That(EzCustomCardLayoutCalculator.CalculateXOffset(EzSongSelectCardXOffsetMode.Default, 12f, 5f, 99f, -3f), Is.EqualTo(99f));
             });
+        }
+
+        [Test]
+        public void TestCoverLayerDualAxisScaleAndDifficultyCoverOptIn()
+        {
+            var config = new EzSongSelectCardConfig();
+            config.GroupedSet.Cover = new EzCardLayerTransform
+            {
+                Visible = true,
+                X = -10f,
+                Y = 5f,
+                ScaleX = 1.3f,
+                ScaleY = 0.7f,
+                Rotation = 8f,
+                Anchor = EzCardAnchor.CentreRight,
+                Origin = EzCardAnchor.CentreRight,
+            };
+
+            // GroupedDifficulty defaults to Cover.Visible == false.
+            Assert.That(config.GroupedDifficulty.Cover.Visible, Is.False);
+
+            AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
+            AddBeatmaps(1, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply custom config", () => Carousel.ApplyCustomCardConfig(config, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+            SelectNextSet();
+            WaitForFiltering();
+
+            AddAssert("set cover applies dual-axis ScaleX/ScaleY and rotation", () =>
+            {
+                var setPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                return setPanel != null
+                       && setPanel.CoverLayerDrawable.Scale == new Vector2(1.3f, 0.7f)
+                       && setPanel.CoverLayerDrawable.Position == new Vector2(-10f, 5f)
+                       && setPanel.CoverLayerDrawable.Rotation == 8f
+                       && setPanel.CoverLayerDrawable.Alpha == 1f;
+            });
+
+            AddAssert("difficulty card defaults to cover hidden without scheduling retrieval", () =>
+            {
+                var diffPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return diffPanel != null
+                       && diffPanel.CoverLayerDrawable.Alpha == 0f
+                       && !diffPanel.HasScheduledCoverRetrieval
+                       && !diffPanel.HasLoadedCoverBeatmap;
+            });
+
+            AddStep("enable difficulty cover with dual-axis scale", () =>
+            {
+                var updated = config.Clone();
+                updated.GroupedDifficulty.Cover.Visible = true;
+                updated.GroupedDifficulty.Cover.ScaleX = 1.2f;
+                updated.GroupedDifficulty.Cover.ScaleY = 0.6f;
+                Carousel.ApplyCustomCardConfig(updated);
+            });
+
+            AddWaitStep("wait for cover update", 4);
+
+            AddAssert("difficulty card mounts cover layer and applies ScaleX/ScaleY", () =>
+            {
+                var diffPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return diffPanel != null
+                       && diffPanel.CoverLayerDrawable.Alpha == 1f
+                       && diffPanel.CoverLayerDrawable.Scale == new Vector2(1.2f, 0.6f)
+                       && (diffPanel.HasScheduledCoverRetrieval || diffPanel.HasLoadedCoverBeatmap);
+            });
+        }
+
+        [Test]
+        public void TestLayerOrderMatchesSharedContract()
+        {
+            var config = new EzSongSelectCardConfig();
+            EzSkinEditorSongSelectCardPreviewScreen.PreviewCardDrawable previewCard = null!;
+
+            AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
+            AddBeatmaps(1, fixedDifficultiesPerSet: 2);
+            CreateCarousel();
+            AddStep("apply custom config", () => Carousel.ApplyCustomCardConfig(config, enabled: true));
+            ApplyToFilterAndWaitForFilter("default filter", _ => { });
+            SelectNextSet();
+            WaitForFiltering();
+
+            AddStep("create preview card drawable", () =>
+            {
+                previewCard = new EzSkinEditorSongSelectCardPreviewScreen.PreviewCardDrawable(EzSongSelectCardType.GroupedDifficulty, storage, renderer, string.Empty);
+                Add(previewCard);
+            });
+
+            AddAssert("real set panel layer order matches contract", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().FirstOrDefault(p => p.Item != null);
+                return panel != null && panel.LayerChildNames.SequenceEqual(EzCustomCardLayoutCalculator.LAYER_ORDER);
+            });
+
+            AddAssert("real difficulty panel layer order matches contract", () =>
+            {
+                var panel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
+                return panel != null && panel.LayerChildNames.SequenceEqual(EzCustomCardLayoutCalculator.LAYER_ORDER);
+            });
+
+            AddAssert("preview card layer order matches contract", () =>
+                previewCard.LayerChildNames.SequenceEqual(EzCustomCardLayoutCalculator.LAYER_ORDER));
+        }
+
+        [Test]
+        public void TestHeightControlsMovedFromLayoutToCardSection()
+        {
+            EzSongSelectCardLayoutSection layoutSection = null!;
+            EzSongSelectCardComponentsSection componentsSection = null!;
+
+            AddStep("create editor sections", () =>
+            {
+                layoutSection = new EzSongSelectCardLayoutSection { Width = 320 };
+                componentsSection = new EzSongSelectCardComponentsSection { Width = 320 };
+                Add(layoutSection);
+                Add(componentsSection);
+            });
+
+            AddAssert("layout section has no height sliders", () =>
+                !layoutSection.ChildrenOfType<SettingsSlider<float>>()
+                              .Any(s => s.LabelText.ToString().Contains("高度") || s.LabelText.ToString().Contains("Height")));
+
+            AddAssert("card components section owns card height slider", () =>
+                componentsSection.ChildrenOfType<SettingsSlider<float>>()
+                                 .Any(s => s.LabelText.ToString().Contains("高度") && s.LabelText.ToString().Contains("Height")));
         }
 
         [Test]
         public void TestLampStripTurnsOffWithoutLocalScore()
         {
             var config = new EzSongSelectCardConfig();
-            config.Grouped.Style.LampStripWidth = 8f;
+            config.GroupedDifficulty.LampStripWidth = 8f;
             config.RankLampColours["S"] = "#00FFAA";
 
             AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
@@ -212,9 +333,9 @@ namespace osu.Game.Tests.Visual.SongSelect
         public void TestHiddenSlotsResistInternalDataRefresh()
         {
             var config = new EzSongSelectCardConfig();
-            config.Grouped.Elements["Status"] = new EzSongSelectCardElementLayout(false, 16f, 54f, 11f);
-            config.Grouped.Elements["Spread"] = new EzSongSelectCardElementLayout(false, 96f, 56f, 12f);
-            config.Grouped.Elements["Dan"] = new EzSongSelectCardElementLayout(false, 56f, 8f, 20f);
+            config.GroupedSet.Components.First(c => c.Type == "Status").Visible = false;
+            config.GroupedSet.Components.First(c => c.Type == "Spread").Visible = false;
+            config.GroupedDifficulty.Components.First(c => c.Type == "Dan").Visible = false;
 
             AddStep("enable custom cards", () => ezConfig.SetValue(Ez2Setting.SongSelectCustomCardEnabled, true));
             AddBeatmaps(1, fixedDifficultiesPerSet: 2);
@@ -228,12 +349,12 @@ namespace osu.Game.Tests.Visual.SongSelect
             {
                 var setPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmapSet>().First(p => p.Item != null);
                 var beatmapSet = ((GroupedBeatmapSet)setPanel.Item!.Model).BeatmapSet;
-                setPanel.StatusPill.Status = BeatmapOnlineStatus.Ranked;
-                setPanel.SpreadDisplay.BeatmapSet.Value = null;
-                setPanel.SpreadDisplay.BeatmapSet.Value = beatmapSet;
+                setPanel.StatusPill!.Status = BeatmapOnlineStatus.Ranked;
+                setPanel.SpreadDisplay!.BeatmapSet.Value = null;
+                setPanel.SpreadDisplay!.BeatmapSet.Value = beatmapSet;
 
                 var beatmapPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().First(p => p.Item != null);
-                beatmapPanel.DanDisplay.ApplyChartDan(new EzChartDanVerdict
+                beatmapPanel.DanDisplay!.ApplyChartDan(new EzChartDanVerdict
                 {
                     RawDan = 7.5,
                     Label = "7+",
@@ -250,9 +371,9 @@ namespace osu.Game.Tests.Visual.SongSelect
                 var beatmapPanel = Carousel.ChildrenOfType<EzCustomPanelBeatmap>().FirstOrDefault(p => p.Item != null);
                 return setPanel != null
                        && beatmapPanel != null
-                       && setPanel.StatusPillSlot.Alpha == 0
-                       && setPanel.SpreadDisplaySlot.Alpha == 0
-                       && beatmapPanel.DanSlot.Alpha == 0;
+                       && setPanel.StatusPillSlot!.Alpha == 0
+                       && setPanel.SpreadDisplaySlot!.Alpha == 0
+                       && beatmapPanel.DanSlot!.Alpha == 0;
             });
         }
 
@@ -260,7 +381,7 @@ namespace osu.Game.Tests.Visual.SongSelect
         public void TestPureVisualConfigUpdateSkipsRefilterAndGeometryCoalesces()
         {
             var initialConfig = new EzSongSelectCardConfig();
-            initialConfig.Grouped.Style.SetCardHeight = 80f;
+            initialConfig.GroupedSet.Height = 80f;
 
             int filterCountBeforeVisualUpdate = 0;
             EzCustomPanelBeatmapSet? setPanelBefore = null;
@@ -281,10 +402,10 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddStep("apply pure visual config changes", () =>
             {
                 var visualConfig = initialConfig.Clone();
-                visualConfig.Grouped.Style.BackgroundColour = "#334455";
-                visualConfig.Grouped.Style.LampStripWidth = 10f;
+                visualConfig.GroupedSet.BackgroundColour = "#334455";
+                visualConfig.GroupedSet.LampStripWidth = 10f;
                 visualConfig.RankLampColours["S"] = "#11FF99";
-                visualConfig.Grouped.Elements["Title"].X = 32f;
+                visualConfig.GroupedSet.Components.First(c => c.Type == "Title").X = 32f;
                 Carousel.ApplyCustomCardConfig(visualConfig);
             });
 
@@ -302,11 +423,11 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddStep("apply consecutive geometry changes in same tick", () =>
             {
                 var first = initialConfig.Clone();
-                first.Grouped.Style.SetCardHeight = 92f;
+                first.GroupedSet.Height = 92f;
                 Carousel.ApplyCustomCardConfig(first);
 
                 var second = initialConfig.Clone();
-                second.Grouped.Style.SetCardHeight = 96f;
+                second.GroupedSet.Height = 96f;
                 Carousel.ApplyCustomCardConfig(second);
             });
 
@@ -327,15 +448,14 @@ namespace osu.Game.Tests.Visual.SongSelect
         {
             string? originalGlobalTheme = null;
             var config = new EzSongSelectCardConfig();
-            config.Grouped.Elements["StarRating"] = new EzSongSelectCardElementLayout(
-                true,
-                -20f,
-                0f,
-                18f,
-                Anchor.CentreRight,
-                Anchor.CentreRight,
-                useThemeGlyphs: false,
-                themeName: "CustomCardTheme");
+            var starCfg = config.GroupedDifficulty.Components.First(c => c.Type == "StarRating");
+            starCfg.X = -20f;
+            starCfg.Y = 0f;
+            starCfg.Size = 18f;
+            starCfg.Anchor = EzCardAnchor.CentreRight;
+            starCfg.Origin = EzCardAnchor.CentreRight;
+            starCfg.UseThemeGlyphs = false;
+            starCfg.ThemeName = "CustomCardTheme";
 
             AddStep("record global theme and enable custom cards", () =>
             {
@@ -368,8 +488,9 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddStep("clear private ThemeName to follow global theme", () =>
             {
                 var updated = config.Clone();
-                updated.Grouped.Elements["StarRating"].ThemeName = null;
-                updated.Grouped.Elements["StarRating"].UseThemeGlyphs = true;
+                var updatedStar = updated.GroupedDifficulty.Components.First(c => c.Type == "StarRating");
+                updatedStar.ThemeName = null;
+                updatedStar.UseThemeGlyphs = true;
                 Carousel.ApplyCustomCardConfig(updated);
             });
 
@@ -383,11 +504,6 @@ namespace osu.Game.Tests.Visual.SongSelect
                        && star.UseThemeGlyphs.Value
                        && star.ThemeName.Value == originalGlobalTheme;
             });
-        }
-
-        protected override void Dispose(bool isDisposing)
-        {
-            base.Dispose(isDisposing);
         }
     }
 }

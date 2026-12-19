@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
@@ -19,9 +20,11 @@ using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
+using osu.Game.Scoring;
 using osu.Game.Screens;
 using osu.Game.Screens.Menu;
 using osu.Game.Screens.Select;
+using osu.Game.Skinning;
 using osuTK;
 using osuTK.Graphics;
 
@@ -29,7 +32,8 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 {
     /// <summary>
     /// 选歌组「谱面卡片」独立空背景放大预览屏。
-    /// 单独渲染 1 张卡片（或 Set + 差分），支持直接拖拽改 X/Y、右键 9 宫格锚点/原点与删除隐藏，不触发 <c>BeatmapCarousel.FilterAsync</c>。
+    /// 使用与真实卡片完全一致的图层顺序与变换公式，并通过 <see cref="EzSongSelectCardBlueprintContainer"/>
+    /// 复用官方 <c>SkinBlueprint</c> / 缩放 / 旋转 / 9 宫格 Anchor&amp;Origin / Z-order / 真删交互。
     /// </summary>
     public partial class EzSkinEditorSongSelectCardPreviewScreen : OsuScreen
     {
@@ -63,7 +67,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         private PreviewCardDrawable? activeBeatmapCard;
         private EzSongSelectCardBlueprintContainer? blueprintContainer;
 
-        private readonly BindableList<EzSongSelectCardBlueprintItem> sharedSelection = new BindableList<EzSongSelectCardBlueprintItem>();
+        private readonly BindableList<ISerialisableDrawable> sharedSelection = new BindableList<ISerialisableDrawable>();
         private Bindable<string> gameThemeName = null!;
         private bool suppressSelectionEcho;
 
@@ -102,7 +106,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                         Y = 22,
                         Font = OsuFont.Default.With(size: 13),
                         Colour = Color4.White.Opacity(0.65f),
-                        Text = "点击选中组件 · 拖拽调整 X/Y · 右键设置 Anchor / Origin 或隐藏组件",
+                        Text = "点击选中 · 拖拽移动 · 8 向边角缩放 · 旋转手柄 · 右键 9 宫格 Anchor / Origin、置顶/置底与真删",
                     },
                     zoomContainer = new Container
                     {
@@ -130,12 +134,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 if (suppressSelectionEcho || sharedSelection.Count == 0)
                     return;
 
-                EzSongSelectCardEditorState.SelectElement(sharedSelection[0].Key);
+                if (sharedSelection[0] is EzSongSelectCardBlueprintProxy proxy)
+                    EzSongSelectCardEditorState.SelectInstance(proxy.InstanceId);
             });
 
             gameThemeName.BindValueChanged(_ => applyConfigInPlace());
             EzSongSelectCardEditorState.ConfigChanged += onConfigChanged;
-            EzSongSelectCardEditorState.PreviewModeChanged += onPreviewModeChanged;
+            EzSongSelectCardEditorState.PreviewCardTypeChanged += onPreviewCardTypeChanged;
             EzSongSelectCardEditorState.SelectionChanged += onSelectionChanged;
             EzSongSelectCardEditorState.PreviewRankChanged += onPreviewRankChanged;
 
@@ -148,13 +153,13 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 applyConfigInPlace();
         });
 
-        private void onPreviewModeChanged(EzSongSelectCardPreviewMode _) => Schedule(() =>
+        private void onPreviewCardTypeChanged(EzSongSelectCardType _) => Schedule(() =>
         {
             if (!IsDisposed)
                 rebuildPreviewCards();
         });
 
-        private void onSelectionChanged(string key) => Schedule(() =>
+        private void onSelectionChanged(string instanceId) => Schedule(() =>
         {
             if (IsDisposed || blueprintContainer == null)
                 return;
@@ -162,7 +167,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             suppressSelectionEcho = true;
             try
             {
-                blueprintContainer.SelectByKey(key);
+                blueprintContainer.SelectById(instanceId);
             }
             finally
             {
@@ -170,11 +175,14 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             }
         });
 
-        private void onPreviewRankChanged(osu.Game.Scoring.ScoreRank _) => Schedule(() =>
+        private void onPreviewRankChanged(ScoreRank _) => Schedule(() =>
         {
             if (!IsDisposed)
                 applyConfigInPlace();
         });
+
+        private PreviewCardDrawable? getEditableCard() =>
+            EzSongSelectCardEditorState.PreviewCardType == EzSongSelectCardType.GroupedSet ? activeSetCard : activeBeatmapCard;
 
         private void rebuildPreviewCards()
         {
@@ -183,19 +191,19 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             activeBeatmapCard = null;
             blueprintContainer = null;
 
-            var mode = EzSongSelectCardEditorState.PreviewMode;
+            var cardType = EzSongSelectCardEditorState.PreviewCardType;
             var config = EzSongSelectCardEditorState.EnsureLoaded(storage);
 
-            switch (mode)
+            switch (cardType)
             {
-                case EzSongSelectCardPreviewMode.GroupedSet:
-                    activeSetCard = new PreviewCardDrawable(isSetCard: true, isGrouped: true, storage, renderer, gameThemeName.Value)
+                case EzSongSelectCardType.GroupedSet:
+                    activeSetCard = new PreviewCardDrawable(EzSongSelectCardType.GroupedSet, storage, renderer, gameThemeName.Value)
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
                         Width = preview_card_width,
                     };
-                    activeBeatmapCard = new PreviewCardDrawable(isSetCard: false, isGrouped: true, storage, renderer, gameThemeName.Value)
+                    activeBeatmapCard = new PreviewCardDrawable(EzSongSelectCardType.GroupedDifficulty, storage, renderer, gameThemeName.Value)
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
@@ -206,15 +214,15 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     cardStack.Add(activeBeatmapCard);
                     break;
 
-                case EzSongSelectCardPreviewMode.GroupedDifficulty:
-                    activeSetCard = new PreviewCardDrawable(isSetCard: true, isGrouped: true, storage, renderer, gameThemeName.Value)
+                case EzSongSelectCardType.GroupedDifficulty:
+                    activeSetCard = new PreviewCardDrawable(EzSongSelectCardType.GroupedSet, storage, renderer, gameThemeName.Value)
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
                         Width = preview_card_width,
                         Alpha = 0.45f,
                     };
-                    activeBeatmapCard = new PreviewCardDrawable(isSetCard: false, isGrouped: true, storage, renderer, gameThemeName.Value)
+                    activeBeatmapCard = new PreviewCardDrawable(EzSongSelectCardType.GroupedDifficulty, storage, renderer, gameThemeName.Value)
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
@@ -225,7 +233,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     break;
 
                 default:
-                    activeBeatmapCard = new PreviewCardDrawable(isSetCard: false, isGrouped: false, storage, renderer, gameThemeName.Value)
+                    activeBeatmapCard = new PreviewCardDrawable(EzSongSelectCardType.FlatStandalone, storage, renderer, gameThemeName.Value)
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
@@ -238,71 +246,41 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             activeSetCard?.ApplyConfig(config, EzSongSelectCardEditorState.PreviewRank, gameThemeName.Value);
             activeBeatmapCard?.ApplyConfig(config, EzSongSelectCardEditorState.PreviewRank, gameThemeName.Value);
 
-            var editableCard = mode == EzSongSelectCardPreviewMode.GroupedSet ? activeSetCard : activeBeatmapCard;
+            var editableCard = getEditableCard();
 
             if (editableCard != null)
             {
                 blueprintContainer = new EzSongSelectCardBlueprintContainer(
                     sharedSelection,
-                    onPositionChanged: (key, pos) =>
+                    onTransformCommitted: proxies =>
                     {
                         EzSongSelectCardEditorState.MutateAndSave(storage, cfg =>
                         {
-                            var modeConfig = EzSongSelectCardEditorState.GetModeConfig(cfg, mode);
-                            var layout = EzSongSelectCardEditorState.EnsureElementLayout(modeConfig, key);
-                            layout.X = MathF.Round(pos.X, 1);
-                            layout.Y = MathF.Round(pos.Y, 1);
+                            var typeConfig = cfg.GetCardConfig(cardType);
+
+                            foreach (var proxy in proxies)
+                            {
+                                var target = typeConfig.Components.FirstOrDefault(c => string.Equals(c.Id, proxy.InstanceId, StringComparison.Ordinal));
+                                if (target != null)
+                                    proxy.CaptureToInstance(target);
+                            }
                         });
                     },
-                    onAnchorChanged: (key, anchor) =>
-                    {
-                        EzSongSelectCardEditorState.MutateAndSave(storage, cfg =>
-                        {
-                            var modeConfig = EzSongSelectCardEditorState.GetModeConfig(cfg, mode);
-                            var layout = EzSongSelectCardEditorState.EnsureElementLayout(modeConfig, key);
-                            layout.Anchor = anchor;
-                        });
-                    },
-                    onOriginChanged: (key, origin) =>
-                    {
-                        EzSongSelectCardEditorState.MutateAndSave(storage, cfg =>
-                        {
-                            var modeConfig = EzSongSelectCardEditorState.GetModeConfig(cfg, mode);
-                            var layout = EzSongSelectCardEditorState.EnsureElementLayout(modeConfig, key);
-                            layout.Origin = origin;
-                        });
-                    },
-                    onDeleteRequested: key =>
-                    {
-                        EzSongSelectCardEditorState.MutateAndSave(storage, cfg =>
-                        {
-                            var modeConfig = EzSongSelectCardEditorState.GetModeConfig(cfg, mode);
-                            var layout = EzSongSelectCardEditorState.EnsureElementLayout(modeConfig, key);
-                            layout.Visible = false;
-                        });
-                    });
+                    onDeleteRequested: ids => EzSongSelectCardEditorState.DeleteComponentInstances(storage, cardType, ids),
+                    onBringToFrontRequested: ids => EzSongSelectCardEditorState.BringInstancesToFront(storage, cardType, ids),
+                    onSendToBackRequested: ids => EzSongSelectCardEditorState.SendInstancesToBack(storage, cardType, ids));
 
                 editableCard.AttachBlueprintContainer(blueprintContainer);
-                blueprintContainer.SetItems(editableCard.GetBlueprintItems());
-
-                suppressSelectionEcho = true;
-                try
-                {
-                    blueprintContainer.SelectByKey(EzSongSelectCardEditorState.SelectedElementKey);
-                }
-                finally
-                {
-                    suppressSelectionEcho = false;
-                }
+                refreshBlueprintItems(editableCard);
             }
 
-            string modeLabel = mode switch
+            string modeLabel = cardType switch
             {
-                EzSongSelectCardPreviewMode.GroupedSet => "分组曲包卡 (Set)",
-                EzSongSelectCardPreviewMode.GroupedDifficulty => "分组难度卡 (Difficulty)",
-                _ => "不展开独立卡 (Single)",
+                EzSongSelectCardType.GroupedSet => "分组曲包卡 (GroupedSet)",
+                EzSongSelectCardType.GroupedDifficulty => "分组难度卡 (GroupedDifficulty)",
+                _ => "不展开独立卡 (FlatStandalone)",
             };
-            headerHint.Text = $"当前编辑：{modeLabel} · 点击选中组件 · 拖拽调整 X/Y · 右键设置 Anchor / Origin 或隐藏";
+            headerHint.Text = $"当前编辑：{modeLabel} · 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin、层级与真删";
         }
 
         private void applyConfigInPlace()
@@ -311,8 +289,29 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             var rank = EzSongSelectCardEditorState.PreviewRank;
             string theme = gameThemeName.Value;
 
-            activeSetCard?.ApplyConfig(config, rank, theme);
-            activeBeatmapCard?.ApplyConfig(config, rank, theme);
+            bool setRebuilt = activeSetCard?.ApplyConfig(config, rank, theme) ?? false;
+            bool beatmapRebuilt = activeBeatmapCard?.ApplyConfig(config, rank, theme) ?? false;
+
+            var editableCard = getEditableCard();
+            if (editableCard != null && (setRebuilt && editableCard == activeSetCard || beatmapRebuilt && editableCard == activeBeatmapCard))
+                refreshBlueprintItems(editableCard);
+        }
+
+        private void refreshBlueprintItems(PreviewCardDrawable editableCard)
+        {
+            if (blueprintContainer == null)
+                return;
+
+            suppressSelectionEcho = true;
+            try
+            {
+                blueprintContainer.SetItems(editableCard.GetBlueprintProxies());
+                blueprintContainer.SelectById(EzSongSelectCardEditorState.SelectedInstanceId);
+            }
+            finally
+            {
+                suppressSelectionEcho = false;
+            }
         }
 
         protected override void Update()
@@ -332,7 +331,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             if (isDisposing)
             {
                 EzSongSelectCardEditorState.ConfigChanged -= onConfigChanged;
-                EzSongSelectCardEditorState.PreviewModeChanged -= onPreviewModeChanged;
+                EzSongSelectCardEditorState.PreviewCardTypeChanged -= onPreviewCardTypeChanged;
                 EzSongSelectCardEditorState.SelectionChanged -= onSelectionChanged;
                 EzSongSelectCardEditorState.PreviewRankChanged -= onPreviewRankChanged;
             }
@@ -340,12 +339,15 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             base.Dispose(isDisposing);
         }
 
-        private partial class PreviewCardDrawable : Container
+        /// <summary>
+        /// 单张预览卡片渲染器；子项顺序严格复用 <see cref="EzCustomCardLayoutCalculator.LAYER_ORDER"/>。
+        /// </summary>
+        internal partial class PreviewCardDrawable : Container
         {
-            private readonly bool isSetCard;
-            private readonly bool isGrouped;
+            private readonly EzSongSelectCardType cardType;
             private readonly Storage storage;
             private readonly IRenderer? renderer;
+            private readonly string initialTheme;
 
             private readonly Container clipContainer;
             private readonly Box backgroundBox;
@@ -353,21 +355,26 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             private readonly Sprite customBackgroundSprite;
             private readonly Box lampStrip;
             private readonly Container elementsContainer;
-            private readonly Dictionary<string, Drawable> elements = new Dictionary<string, Drawable>(StringComparer.Ordinal);
-            private readonly EzStarNumberText? starNumberText;
+            private readonly List<EzSongSelectCardBlueprintProxy> proxies = new List<EzSongSelectCardBlueprintProxy>();
 
             private string loadedBackgroundPath = string.Empty;
             private Texture? loadedBackgroundTexture;
+            private string currentComponentsSignature = "\0";
 
-            public PreviewCardDrawable(bool isSetCard, bool isGrouped, Storage storage, IRenderer? renderer, string initialTheme)
+            internal string[] LayerChildNames => clipContainer.Children.Select(c => c.Name).ToArray();
+
+            internal Container CoverLayerDrawable => coverLayer;
+
+            public PreviewCardDrawable(EzSongSelectCardType cardType, Storage storage, IRenderer? renderer, string initialTheme)
             {
-                this.isSetCard = isSetCard;
-                this.isGrouped = isGrouped;
+                this.cardType = cardType;
                 this.storage = storage;
                 this.renderer = renderer;
+                this.initialTheme = initialTheme;
 
-                Height = isSetCard ? 80f : isGrouped ? 60f : 80f;
+                Height = cardType == EzSongSelectCardType.GroupedDifficulty ? 60f : 80f;
 
+                // 严格固化图层顺序：BackgroundBox < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
                 InternalChild = clipContainer = new Container
                 {
                     RelativeSizeAxes = Axes.Both,
@@ -377,12 +384,16 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     {
                         backgroundBox = new Box
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_BACKGROUND_BOX,
                             RelativeSizeAxes = Axes.Both,
-                            Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(EzSongSelectCardStyle.DEFAULT_BACKGROUND_COLOUR, Color4.Black),
+                            Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(EzSongSelectCardTypeConfig.DEFAULT_BACKGROUND_COLOUR, Color4.Black),
                         },
                         coverLayer = new Container
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_COVER,
                             RelativeSizeAxes = Axes.Both,
+                            Anchor = Anchor.CentreRight,
+                            Origin = Anchor.CentreRight,
                             Child = new Container
                             {
                                 Anchor = Anchor.CentreRight,
@@ -409,12 +420,14 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                         },
                         customBackgroundSprite = new Sprite
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_CUSTOM_BACKGROUND,
                             Anchor = Anchor.CentreLeft,
                             Origin = Anchor.CentreLeft,
                             Alpha = 0,
                         },
                         lampStrip = new Box
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_LAMP_STRIP,
                             Anchor = Anchor.CentreLeft,
                             Origin = Anchor.CentreLeft,
                             RelativeSizeAxes = Axes.Y,
@@ -423,110 +436,95 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                         },
                         elementsContainer = new Container
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_ELEMENTS,
                             RelativeSizeAxes = Axes.Both,
                         },
                     },
                 };
-
-                if (isSetCard)
-                {
-                    addElement("Title", createText("Sample Song Title", 20f, FontWeight.Bold));
-                    addElement("Artist", createText("Sample Artist", 14f, FontWeight.SemiBold, Color4.White.Opacity(0.85f)));
-                    addElement("Status", createBadge("RANKED", new Color4(0.24f, 0.65f, 0.96f, 1f)));
-                    addElement("Spread", createBadge("● ● ● ●", new Color4(0.35f, 0.35f, 0.42f, 0.9f)));
-                }
-                else
-                {
-                    if (!isGrouped)
-                    {
-                        addElement("Title", createText("Sample Song Title", 20f, FontWeight.Bold));
-                        addElement("Artist", createText("Sample Artist", 14f, FontWeight.SemiBold, Color4.White.Opacity(0.85f)));
-                        addElement("Status", createBadge("RANKED", new Color4(0.24f, 0.65f, 0.96f, 1f)));
-                    }
-
-                    addElement("LocalRank", createBadge("S", new Color4(0.95f, 0.78f, 0.25f, 1f)));
-                    addElement("Dan", createBadge("DAN", new Color4(0.55f, 0.36f, 0.95f, 1f)));
-                    addElement(EzSongSelectCardElementCatalog.KEY_DIFFICULTY, createText("ANOTHER", 16f, FontWeight.SemiBold));
-                    addElement("Creator", createText("Mapper Name", 12f, FontWeight.Medium, Color4.White.Opacity(0.75f)));
-                    addElement("KeyMode", createBadge("4K", new Color4(0.22f, 0.24f, 0.32f, 0.95f)));
-
-                    starNumberText = new EzStarNumberText
-                    {
-                        StarRating = sample_star_rating,
-                        ThemeName = { Value = initialTheme },
-                    };
-                    addElement(EzSongSelectCardElementCatalog.KEY_STAR_RATING, starNumberText);
-
-                    addElement("Bpm", createText("180 BPM", 12f, FontWeight.SemiBold));
-                    addElement("Length", createText("2:15", 12f, FontWeight.SemiBold));
-                    addElement("StarCounter", createText("★ ★ ★", 14f, FontWeight.Bold, new Color4(1f, 0.85f, 0.3f, 1f)));
-                    addElement("SR", createBadge("6.42*", new Color4(0.90f, 0.45f, 0.28f, 1f)));
-                    addElement("PP", createBadge("412pp", new Color4(0.25f, 0.62f, 0.85f, 1f)));
-                    addElement("KPS", createBadge("18.5", new Color4(0.28f, 0.72f, 0.56f, 1f)));
-                    addElement("Tags", createBadge("STREAM / TECH", new Color4(0.32f, 0.32f, 0.42f, 0.9f)));
-                }
             }
 
             public void AttachBlueprintContainer(EzSongSelectCardBlueprintContainer container) => AddInternal(container);
 
-            public IEnumerable<EzSongSelectCardBlueprintItem> GetBlueprintItems()
+            public IReadOnlyList<EzSongSelectCardBlueprintProxy> GetBlueprintProxies() => proxies;
+
+            /// <summary>
+            /// 应用最新配置；当组件结构/顺序变更触发重建时返回 <c>true</c>。
+            /// </summary>
+            public bool ApplyConfig(EzSongSelectCardConfig config, ScoreRank previewRank, string globalTheme)
             {
-                foreach (var (key, drawable) in elements)
-                    yield return new EzSongSelectCardBlueprintItem(key, drawable);
-            }
+                var typeConfig = config.GetCardConfig(cardType);
 
-            public void ApplyConfig(EzSongSelectCardConfig config, osu.Game.Scoring.ScoreRank previewRank, string globalTheme)
-            {
-                var modeConfig = isGrouped ? config.Grouped : config.Flat;
-                var style = modeConfig.Style;
+                Height = typeConfig.Height;
+                clipContainer.CornerRadius = typeConfig.CornerRadius;
+                backgroundBox.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.BackgroundColour, Color4.Black);
 
-                float targetHeight = isSetCard ? style.SetCardHeight : isGrouped ? style.DifficultyCardHeight : style.SingleCardHeight;
-                Height = targetHeight;
-                clipContainer.CornerRadius = style.CornerRadius;
-                backgroundBox.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(style.BackgroundColour, Color4.Black);
+                EzCustomCardLayoutCalculator.ApplyLayerTransform(coverLayer, typeConfig.Cover);
 
-                coverLayer.X = style.CoverOffsetX;
-                coverLayer.Scale = new Vector2(Math.Max(0.1f, style.CoverScaleX), 1f);
+                updateCustomBackground(typeConfig);
 
-                updateCustomBackground(style, targetHeight);
-
-                lampStrip.Width = style.LampStripWidth;
+                lampStrip.Width = typeConfig.LampStripWidth;
                 lampStrip.Colour = config.GetRankLampColour(previewRank);
-                lampStrip.Alpha = style.LampStripWidth > 0 ? 1 : 0;
+                lampStrip.Alpha = typeConfig.LampStripWidth > 0 ? 1 : 0;
 
-                foreach (var (key, drawable) in elements)
+                bool rebuilt = false;
+                string newSignature = EzCustomCardLayoutCalculator.BuildComponentsSignature(typeConfig.Components);
+                if (!string.Equals(newSignature, currentComponentsSignature, StringComparison.Ordinal))
                 {
-                    var layout = EzSongSelectCardEditorState.EnsureElementLayout(modeConfig, key);
-                    drawable.Anchor = EzSongSelectCardConfig.NormalizeAnchor(layout.Anchor);
-                    drawable.Origin = EzSongSelectCardConfig.NormalizeAnchor(layout.Origin);
-                    drawable.Position = new Vector2(layout.X, layout.Y);
-                    drawable.Alpha = layout.Visible ? 1 : 0;
+                    currentComponentsSignature = newSignature;
+                    rebuildProxies(typeConfig.Components);
+                    rebuilt = true;
+                }
 
-                    if (drawable is OsuSpriteText spriteText)
-                        spriteText.Font = spriteText.Font.With(size: layout.Size);
-                    else if (drawable is EzStarNumberText starText)
+                for (int i = 0; i < proxies.Count && i < typeConfig.Components.Count; i++)
+                {
+                    var proxy = proxies[i];
+                    var instance = typeConfig.Components[i];
+
+                    if (proxy.VisualContent is OsuSpriteText spriteText)
+                        spriteText.Font = spriteText.Font.With(size: instance.Size);
+                    else if (proxy.VisualContent is EzStarNumberText starText)
                     {
-                        starText.FontSize = layout.Size;
-                        starText.UseThemeGlyphs.Value = layout.UseThemeGlyphs ?? true;
-                        starText.ThemeName.Value = string.IsNullOrWhiteSpace(layout.ThemeName) ? globalTheme : layout.ThemeName.Trim();
+                        starText.FontSize = instance.Size;
+                        starText.UseThemeGlyphs.Value = instance.UseThemeGlyphs ?? true;
+                        starText.ThemeName.Value = string.IsNullOrWhiteSpace(instance.ThemeName) ? globalTheme : instance.ThemeName.Trim();
                         starText.UseDynamicColour.Value = config.UseDynamicStarRatingColour;
                     }
                     else
                     {
-                        drawable.Scale = new Vector2(Math.Max(0.25f, layout.Size / 16f));
+                        proxy.VisualContent.Scale = new Vector2(Math.Max(0.25f, instance.Size / 16f));
                     }
+
+                    proxy.ApplyFromInstance(instance);
+                }
+
+                return rebuilt;
+            }
+
+            private void rebuildProxies(IReadOnlyList<EzCardComponentInstance> components)
+            {
+                proxies.Clear();
+                elementsContainer.Clear(disposeChildren: true);
+
+                foreach (var instance in components)
+                {
+                    Drawable visual = createVisualForType(instance.Type, initialTheme);
+                    var proxy = new EzSongSelectCardBlueprintProxy(instance.Id, instance.Type, visual);
+                    proxies.Add(proxy);
+                    elementsContainer.Add(proxy);
                 }
             }
 
-            private void addElement(string key, Drawable drawable)
+            private void updateCustomBackground(EzSongSelectCardTypeConfig typeConfig)
             {
-                elements[key] = drawable;
-                elementsContainer.Add(drawable);
-            }
+                var bgTransform = typeConfig.Background;
 
-            private void updateCustomBackground(EzSongSelectCardStyle style, float targetHeight)
-            {
-                string requestedPath = style.CustomBackgroundPath ?? string.Empty;
+                if (!bgTransform.Visible)
+                {
+                    customBackgroundSprite.Alpha = 0;
+                    return;
+                }
+
+                string requestedPath = typeConfig.CustomBackgroundPath ?? string.Empty;
 
                 if (!string.Equals(requestedPath, loadedBackgroundPath, StringComparison.Ordinal))
                 {
@@ -542,14 +540,12 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     return;
                 }
 
-                customBackgroundSprite.Size = EzCustomCardLayoutCalculator.CalculateBackgroundSize(
+                customBackgroundSprite.Size = EzCustomCardLayoutCalculator.CalculateBackgroundBaseSize(
                     loadedBackgroundTexture.Width,
                     loadedBackgroundTexture.Height,
-                    targetHeight,
-                    style.BackgroundScaleX);
-                customBackgroundSprite.X = style.BackgroundOffsetX;
-                customBackgroundSprite.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(style.TintColour, Color4.White);
-                customBackgroundSprite.Alpha = 1;
+                    typeConfig.Height);
+                customBackgroundSprite.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.TintColour, Color4.White);
+                EzCustomCardLayoutCalculator.ApplyLayerTransform(customBackgroundSprite, bgTransform);
             }
 
             private void releaseTexture()
@@ -564,6 +560,32 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 releaseTexture();
                 base.Dispose(isDisposing);
             }
+
+            private static Drawable createVisualForType(string type, string initialTheme) => type switch
+            {
+                "Title" => createText("Sample Song Title", 20f, FontWeight.Bold),
+                "Artist" => createText("Sample Artist", 14f, FontWeight.SemiBold, Color4.White.Opacity(0.85f)),
+                "Status" => createBadge("RANKED", new Color4(0.24f, 0.65f, 0.96f, 1f)),
+                "Spread" => createBadge("● ● ● ●", new Color4(0.35f, 0.35f, 0.42f, 0.9f)),
+                "LocalRank" => createBadge("S", new Color4(0.95f, 0.78f, 0.25f, 1f)),
+                "Dan" => createBadge("DAN", new Color4(0.55f, 0.36f, 0.95f, 1f)),
+                EzSongSelectCardElementCatalog.KEY_DIFFICULTY => createText("ANOTHER", 16f, FontWeight.SemiBold),
+                "Creator" => createText("Mapper Name", 12f, FontWeight.Medium, Color4.White.Opacity(0.75f)),
+                "KeyMode" => createBadge("4K", new Color4(0.22f, 0.24f, 0.32f, 0.95f)),
+                EzSongSelectCardElementCatalog.KEY_STAR_RATING => new EzStarNumberText
+                {
+                    StarRating = sample_star_rating,
+                    ThemeName = { Value = initialTheme },
+                },
+                "Bpm" => createText("180 BPM", 12f, FontWeight.SemiBold),
+                "Length" => createText("2:15", 12f, FontWeight.SemiBold),
+                "StarCounter" => createText("★ ★ ★", 14f, FontWeight.Bold, new Color4(1f, 0.85f, 0.3f, 1f)),
+                "SR" => createBadge("6.42*", new Color4(0.90f, 0.45f, 0.28f, 1f)),
+                "PP" => createBadge("412pp", new Color4(0.25f, 0.62f, 0.85f, 1f)),
+                "KPS" => createBadge("18.5", new Color4(0.28f, 0.72f, 0.56f, 1f)),
+                "Tags" => createBadge("STREAM / TECH", new Color4(0.32f, 0.32f, 0.42f, 0.9f)),
+                _ => createText(type, 14f, FontWeight.SemiBold),
+            };
 
             private static OsuSpriteText createText(string text, float size, FontWeight weight, Color4? colour = null) => new OsuSpriteText
             {

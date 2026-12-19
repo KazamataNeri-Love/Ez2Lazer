@@ -54,17 +54,35 @@ using WebCommonStrings = osu.Game.Resources.Localisation.Web.CommonStrings;
 namespace osu.Game.Screens.Select
 {
     /// <summary>
-    /// Song Select 自定义卡片几何、间距、偏移与 PNG 缩放计算器。
+    /// Song Select 自定义卡片图层顺序、几何、间距、偏移与变换计算器。
     /// </summary>
     public static class EzCustomCardLayoutCalculator
     {
+        public const string LAYER_BACKGROUND_BOX = "BackgroundBox";
+        public const string LAYER_COVER = "CoverLayer";
+        public const string LAYER_CUSTOM_BACKGROUND = "CustomBackgroundLayer";
+        public const string LAYER_LAMP_STRIP = "LampStrip";
+        public const string LAYER_ELEMENTS = "ElementsContainer";
+
+        /// <summary>
+        /// 真实卡片与编辑器预览屏共享的固定图层顺序（从底到顶）。
+        /// </summary>
+        public static readonly string[] LAYER_ORDER =
+        {
+            LAYER_BACKGROUND_BOX,
+            LAYER_COVER,
+            LAYER_CUSTOM_BACKGROUND,
+            LAYER_LAMP_STRIP,
+            LAYER_ELEMENTS,
+        };
+
         public static float CalculatePanelHeight(EzSongSelectCardConfig config, bool grouped, object model)
         {
             return model switch
             {
                 GroupDefinition => PanelGroup.HEIGHT,
-                GroupedBeatmapSet => config.Grouped.Style.SetCardHeight,
-                GroupedBeatmap => grouped ? config.Grouped.Style.DifficultyCardHeight : config.Flat.Style.SingleCardHeight,
+                GroupedBeatmapSet => config.GroupedSet.Height,
+                GroupedBeatmap => grouped ? config.GroupedDifficulty.Height : config.FlatStandalone.Height,
                 _ => CarouselItem.DEFAULT_HEIGHT,
             };
         }
@@ -77,52 +95,101 @@ namespace osu.Game.Screens.Select
             if (top.Model is GroupDefinition && bottom.Model is GroupDefinition)
                 return -BeatmapCarousel.SPACING;
 
+            var layout = config.Layout;
+
             if (grouped)
             {
-                var style = config.Grouped.Style;
-
                 if (top.Model is GroupedBeatmapSet && bottom.Model is GroupedBeatmapSet)
-                    return style.SpacingSetToSet;
+                    return layout.SpacingSetToSet;
 
                 if (top.Model is GroupedBeatmapSet && bottom.Model is GroupedBeatmap)
-                    return style.SpacingSetToDifficulty;
+                    return layout.SpacingSetToDifficulty;
 
                 if (top.Model is GroupedBeatmap && bottom.Model is GroupedBeatmap)
-                    return style.SpacingDifficultyToDifficulty;
+                    return layout.SpacingDifficultyToDifficulty;
 
                 if (top.Model is GroupedBeatmap && bottom.Model is GroupedBeatmapSet)
-                    return style.SpacingDifficultyToSet;
+                    return layout.SpacingDifficultyToSet;
             }
             else
             {
-                return config.Flat.Style.SpacingSingleToSingle;
+                return layout.SpacingSingleToSingle;
             }
 
             return BeatmapCarousel.SPACING;
         }
 
-        public static float CalculateXOffset(EzSongSelectCardStyle style, float defaultXOffset, float distanceIndex)
+        public static float CalculateXOffset(EzSongSelectCardXOffsetMode mode, float baseOffset, float factor, float defaultXOffset, float distanceIndex)
         {
-            return style.XOffsetMode switch
+            return mode switch
             {
-                EzSongSelectCardXOffsetMode.None => style.XOffsetBase,
-                EzSongSelectCardXOffsetMode.Linear => style.XOffsetBase + MathF.Abs(distanceIndex) * style.XOffsetFactor,
-                EzSongSelectCardXOffsetMode.Parabolic => style.XOffsetBase + distanceIndex * distanceIndex * style.XOffsetFactor,
+                EzSongSelectCardXOffsetMode.None => baseOffset,
+                EzSongSelectCardXOffsetMode.Linear => baseOffset + MathF.Abs(distanceIndex) * factor,
+                EzSongSelectCardXOffsetMode.Parabolic => baseOffset + distanceIndex * distanceIndex * factor,
                 _ => defaultXOffset,
             };
         }
 
         /// <summary>
-        /// 底图 PNG 严格按目标卡片高度等比缩放（宽度随动并叠乘 <paramref name="scaleX"/>），绝不反向决定卡片高度。
+        /// 底图 PNG 严格按目标卡片高度等比计算基础尺寸，绝不反向决定卡片高度。
+        /// 缩放轴由 <see cref="ApplyLayerTransform"/> 的 <see cref="Drawable.Scale"/> 统一承担。
         /// </summary>
-        public static Vector2 CalculateBackgroundSize(float textureWidth, float textureHeight, float targetCardHeight, float scaleX)
+        public static Vector2 CalculateBackgroundBaseSize(float textureWidth, float textureHeight, float targetCardHeight)
         {
             if (textureWidth <= 0 || textureHeight <= 0 || targetCardHeight <= 0)
                 return Vector2.Zero;
 
             float heightScale = targetCardHeight / textureHeight;
-            float clampedScaleX = float.IsFinite(scaleX) && scaleX > 0 ? scaleX : 1f;
-            return new Vector2(textureWidth * heightScale * clampedScaleX, targetCardHeight);
+            return new Vector2(textureWidth * heightScale, targetCardHeight);
+        }
+
+        /// <summary>
+        /// 底图 PNG 按目标卡片高度等比缩放并叠乘 <paramref name="scaleX"/> / <paramref name="scaleY"/>（宽度/高度显示尺寸）。
+        /// </summary>
+        public static Vector2 CalculateBackgroundSize(float textureWidth, float textureHeight, float targetCardHeight, float scaleX, float scaleY = 1f)
+        {
+            Vector2 baseSize = CalculateBackgroundBaseSize(textureWidth, textureHeight, targetCardHeight);
+            if (baseSize == Vector2.Zero)
+                return Vector2.Zero;
+
+            float clampedScaleX = float.IsFinite(scaleX) && scaleX != 0 ? MathF.Abs(scaleX) : 1f;
+            float clampedScaleY = float.IsFinite(scaleY) && scaleY != 0 ? MathF.Abs(scaleY) : 1f;
+            return new Vector2(baseSize.X * clampedScaleX, baseSize.Y * clampedScaleY);
+        }
+
+        public static void ApplyLayerTransform(Drawable drawable, EzCardLayerTransform transform)
+        {
+            drawable.Anchor = EzSongSelectCardConfig.ToFrameworkAnchor(transform.Anchor);
+            drawable.Origin = EzSongSelectCardConfig.ToFrameworkAnchor(transform.Origin);
+            drawable.Position = new Vector2(transform.X, transform.Y);
+            drawable.Scale = new Vector2(EzSongSelectCardConfig.ClampScale(transform.ScaleX), EzSongSelectCardConfig.ClampScale(transform.ScaleY));
+            drawable.Rotation = EzSongSelectCardConfig.NormalizeRotation(transform.Rotation);
+            drawable.Alpha = transform.Visible ? 1 : 0;
+        }
+
+        public static void ApplyComponentTransform(Drawable drawable, EzCardComponentInstance instance, bool multiplyScale = false)
+        {
+            drawable.Anchor = EzSongSelectCardConfig.ToFrameworkAnchor(instance.Anchor);
+            drawable.Origin = EzSongSelectCardConfig.ToFrameworkAnchor(instance.Origin);
+            drawable.Position = new Vector2(instance.X, instance.Y);
+            drawable.Rotation = EzSongSelectCardConfig.NormalizeRotation(instance.Rotation);
+            drawable.Alpha = instance.Visible ? 1 : 0;
+
+            float sx = EzSongSelectCardConfig.ClampScale(instance.ScaleX);
+            float sy = EzSongSelectCardConfig.ClampScale(instance.ScaleY);
+
+            if (multiplyScale)
+                drawable.Scale = new Vector2(drawable.Scale.X * sx, drawable.Scale.Y * sy);
+            else
+                drawable.Scale = new Vector2(sx, sy);
+        }
+
+        public static string BuildComponentsSignature(IReadOnlyList<EzCardComponentInstance> components)
+        {
+            if (components.Count == 0)
+                return string.Empty;
+
+            return string.Join('|', components.Select(c => $"{c.Id}:{c.Type}"));
         }
 
         public static Color4 ParseColourOrDefault(string? hex, Color4 fallback)
@@ -138,14 +205,6 @@ namespace osu.Game.Screens.Select
             {
                 return fallback;
             }
-        }
-
-        public static EzSongSelectCardElementLayout GetElementLayout(EzSongSelectCardModeConfig modeConfig, string key, EzSongSelectCardElementLayout fallback)
-        {
-            if (modeConfig.Elements != null && modeConfig.Elements.TryGetValue(key, out EzSongSelectCardElementLayout? layout) && layout != null)
-                return layout;
-
-            return fallback;
         }
 
         public static string FormatLength(double lengthMs)
@@ -183,7 +242,7 @@ namespace osu.Game.Screens.Select
 
                     string relative = Path.GetRelativePath(rootPath, file).Replace('\\', '/');
                     if (!string.IsNullOrWhiteSpace(relative))
-                        results.Add($"{EzModifyPath.SONG_SELECT_PATH}/{relative}");
+                        results.Add(relative);
                 }
 
                 results.Sort(StringComparer.OrdinalIgnoreCase);
@@ -196,49 +255,91 @@ namespace osu.Game.Screens.Select
             return results;
         }
 
-        public static Texture? LoadFromPath(string? path, Storage? storage, IRenderer? renderer)
+        /// <summary>
+        /// 将相对 <c>EzResources/SongSelect</c> 的子路径安全拼接为存储相对路径；
+        /// 拒绝绝对路径、空值、旧固定前缀以及任何 <c>..</c> 路径穿越。
+        /// </summary>
+        public static string? ResolveSafeBackgroundRelativePath(Storage? storage, string? relativeSubPath)
         {
-            if (string.IsNullOrWhiteSpace(path) || renderer == null)
+            if (storage == null || string.IsNullOrWhiteSpace(relativeSubPath))
                 return null;
 
-            string trimmed = path.Trim();
-            string normalizedRelative = trimmed.Replace('\\', '/');
+            string trimmed = relativeSubPath.Trim();
+
+            if (Path.IsPathRooted(trimmed) || trimmed.Contains(':'))
+                return null;
+
+            string normalized = trimmed.Replace('\\', '/');
+
+            if (normalized.StartsWith('/'))
+                return null;
+
+            string prefixWithSlash = $"{EzModifyPath.SONG_SELECT_PATH}/";
+            if (normalized.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+                return null;
+
+            foreach (string segment in segments)
+            {
+                if (segment is "." or "..")
+                    return null;
+            }
+
+            string cleanSubPath = string.Join('/', segments);
 
             try
             {
-                Stream? stream = null;
+                string rootFull = Path.GetFullPath(storage.GetFullPath(EzModifyPath.SONG_SELECT_PATH));
+                string rootWithSep = rootFull.EndsWith(Path.DirectorySeparatorChar)
+                    ? rootFull
+                    : rootFull + Path.DirectorySeparatorChar;
 
-                if (storage != null && storage.Exists(normalizedRelative))
-                {
-                    stream = storage.GetStream(normalizedRelative);
-                }
-                else if (storage != null && !string.Equals(trimmed, normalizedRelative, StringComparison.Ordinal) && storage.Exists(trimmed))
-                {
-                    stream = storage.GetStream(trimmed);
-                }
-                else if (Path.IsPathRooted(trimmed) && File.Exists(trimmed))
-                {
-                    stream = File.OpenRead(trimmed);
-                }
+                string candidateFull = Path.GetFullPath(Path.Combine(rootFull, cleanSubPath.Replace('/', Path.DirectorySeparatorChar)));
 
+                if (!candidateFull.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                return $"{EzModifyPath.SONG_SELECT_PATH}/{cleanSubPath}";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        public static Texture? LoadFromPath(string? relativeSubPath, Storage? storage, IRenderer? renderer)
+        {
+            if (storage == null || renderer == null)
+                return null;
+
+            string? safeStoragePath = ResolveSafeBackgroundRelativePath(storage, relativeSubPath);
+            if (safeStoragePath == null)
+                return null;
+
+            try
+            {
+                if (!storage.Exists(safeStoragePath))
+                    return null;
+
+                using var stream = storage.GetStream(safeStoragePath);
                 if (stream == null)
                     return null;
 
-                using (stream)
-                {
-                    var upload = new TextureUpload(stream);
+                var upload = new TextureUpload(stream);
 
-                    try
-                    {
-                        var texture = renderer.CreateTexture(upload.Width, upload.Height);
-                        texture.SetData(upload);
-                        return texture;
-                    }
-                    catch
-                    {
-                        upload.Dispose();
-                        throw;
-                    }
+                try
+                {
+                    var texture = renderer.CreateTexture(upload.Width, upload.Height);
+                    texture.SetData(upload);
+                    return texture;
+                }
+                catch
+                {
+                    upload.Dispose();
+                    throw;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -272,16 +373,15 @@ namespace osu.Game.Screens.Select
         private string loadedBackgroundPath = string.Empty;
         private Texture? loadedBackgroundTexture;
         private bool subscribedToConfigChanged;
+        private string currentComponentsSignature = "\0";
 
-        protected abstract bool IsGroupedMode { get; }
+        public abstract EzSongSelectCardType CardType { get; }
+
+        protected bool IsGroupedMode => CardType != EzSongSelectCardType.FlatStandalone;
 
         protected EzSongSelectCardConfig CurrentConfig => Carousel.CustomCardConfig;
 
-        protected EzSongSelectCardModeConfig CurrentModeConfig => IsGroupedMode ? CurrentConfig.Grouped : CurrentConfig.Flat;
-
-        protected EzSongSelectCardStyle CurrentStyle => CurrentModeConfig.Style;
-
-        protected abstract float GetTargetCardHeight(EzSongSelectCardStyle style);
+        protected EzSongSelectCardTypeConfig CurrentTypeConfig => CurrentConfig.GetCardConfig(CardType);
 
         protected EzCustomSongSelectPanelBase(float defaultPanelXOffset)
         {
@@ -291,50 +391,59 @@ namespace osu.Game.Screens.Select
         [BackgroundDependencyLoader]
         private void load()
         {
-            Height = GetTargetCardHeight(CurrentStyle);
+            var typeConfig = CurrentTypeConfig;
+            Height = typeConfig.Height;
 
+            // 严格固化图层顺序：BackgroundBox < CoverLayer < CustomBackgroundLayer < LampStrip < ElementsContainer
             Content.Children = new Drawable[]
             {
                 CardClipContainer = new Container
                 {
                     RelativeSizeAxes = Axes.Both,
                     Masking = true,
-                    CornerRadius = CurrentStyle.CornerRadius,
+                    CornerRadius = typeConfig.CornerRadius,
                     Children = new Drawable[]
                     {
                         CardBackgroundBox = new Box
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_BACKGROUND_BOX,
                             RelativeSizeAxes = Axes.Both,
-                            Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(CurrentStyle.BackgroundColour, Color4.FromHsl(new Vector4(0.66f, 0.1f, 0.15f, 1f))),
+                            Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.BackgroundColour, Color4.FromHsl(new Vector4(0.66f, 0.1f, 0.15f, 1f))),
                         },
                         CoverLayer = new Container
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_COVER,
                             RelativeSizeAxes = Axes.Both,
+                            Anchor = Anchor.CentreRight,
+                            Origin = Anchor.CentreRight,
                         },
                         CustomBackgroundSprite = new Sprite
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_CUSTOM_BACKGROUND,
                             Anchor = Anchor.CentreLeft,
                             Origin = Anchor.CentreLeft,
                             Alpha = 0,
                         },
                         LampStrip = new Box
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_LAMP_STRIP,
                             Anchor = Anchor.CentreLeft,
                             Origin = Anchor.CentreLeft,
                             RelativeSizeAxes = Axes.Y,
-                            Width = CurrentStyle.LampStripWidth,
+                            Width = typeConfig.LampStripWidth,
                             Colour = Color4.Transparent,
                             Alpha = 0,
                         },
                         ElementsContainer = new Container
                         {
+                            Name = EzCustomCardLayoutCalculator.LAYER_ELEMENTS,
                             RelativeSizeAxes = Axes.Both,
                         },
                     },
                 },
             };
 
-            BuildCustomContent(ElementsContainer, CoverLayer);
+            BuildCoverContent(CoverLayer);
         }
 
         protected override void LoadComplete()
@@ -356,30 +465,49 @@ namespace osu.Game.Screens.Select
             });
         }
 
-        protected abstract void BuildCustomContent(Container elementsContainer, Container coverLayer);
+        protected abstract void BuildCoverContent(Container coverLayer);
+
+        protected abstract void RebuildComponentInstances(IReadOnlyList<EzCardComponentInstance> components, Container elementsContainer);
+
+        protected abstract void UpdateComponentInstances(IReadOnlyList<EzCardComponentInstance> components);
 
         protected virtual void ApplyCustomCardStyle()
         {
-            var style = CurrentStyle;
-            float targetHeight = GetTargetCardHeight(style);
+            var typeConfig = CurrentTypeConfig;
 
-            Height = targetHeight;
-            TopLevelContent.CornerRadius = style.CornerRadius;
-            CardClipContainer.CornerRadius = style.CornerRadius;
+            Height = typeConfig.Height;
+            TopLevelContent.CornerRadius = typeConfig.CornerRadius;
+            CardClipContainer.CornerRadius = typeConfig.CornerRadius;
             CardBackgroundBox.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(
-                style.BackgroundColour,
-                EzCustomCardLayoutCalculator.ParseColourOrDefault(EzSongSelectCardStyle.DEFAULT_BACKGROUND_COLOUR, Color4.Black));
+                typeConfig.BackgroundColour,
+                EzCustomCardLayoutCalculator.ParseColourOrDefault(EzSongSelectCardTypeConfig.DEFAULT_BACKGROUND_COLOUR, Color4.Black));
 
-            LampStrip.Width = style.LampStripWidth;
+            LampStrip.Width = typeConfig.LampStripWidth;
 
-            updateCustomBackgroundLayer(style, targetHeight);
-            updateCoverLayerTransform(style);
-            ApplyElementLayouts(CurrentModeConfig);
+            updateCustomBackgroundLayer(typeConfig);
+            EzCustomCardLayoutCalculator.ApplyLayerTransform(CoverLayer, typeConfig.Cover);
+
+            string newSignature = EzCustomCardLayoutCalculator.BuildComponentsSignature(typeConfig.Components);
+            if (!string.Equals(newSignature, currentComponentsSignature, StringComparison.Ordinal))
+            {
+                currentComponentsSignature = newSignature;
+                RebuildComponentInstances(typeConfig.Components, ElementsContainer);
+            }
+
+            UpdateComponentInstances(typeConfig.Components);
         }
 
-        private void updateCustomBackgroundLayer(EzSongSelectCardStyle style, float targetHeight)
+        private void updateCustomBackgroundLayer(EzSongSelectCardTypeConfig typeConfig)
         {
-            string requestedPath = style.CustomBackgroundPath ?? string.Empty;
+            var bgTransform = typeConfig.Background;
+
+            if (!bgTransform.Visible)
+            {
+                CustomBackgroundSprite.Alpha = 0;
+                return;
+            }
+
+            string requestedPath = typeConfig.CustomBackgroundPath ?? string.Empty;
 
             if (!string.Equals(requestedPath, loadedBackgroundPath, StringComparison.Ordinal))
             {
@@ -395,27 +523,17 @@ namespace osu.Game.Screens.Select
                 return;
             }
 
-            CustomBackgroundSprite.Size = EzCustomCardLayoutCalculator.CalculateBackgroundSize(
+            CustomBackgroundSprite.Size = EzCustomCardLayoutCalculator.CalculateBackgroundBaseSize(
                 loadedBackgroundTexture.Width,
                 loadedBackgroundTexture.Height,
-                targetHeight,
-                style.BackgroundScaleX);
-            CustomBackgroundSprite.X = style.BackgroundOffsetX;
-            CustomBackgroundSprite.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(style.TintColour, Color4.White);
-            CustomBackgroundSprite.Alpha = 1;
+                typeConfig.Height);
+            CustomBackgroundSprite.Colour = EzCustomCardLayoutCalculator.ParseColourOrDefault(typeConfig.TintColour, Color4.White);
+            EzCustomCardLayoutCalculator.ApplyLayerTransform(CustomBackgroundSprite, bgTransform);
         }
-
-        private void updateCoverLayerTransform(EzSongSelectCardStyle style)
-        {
-            CoverLayer.X = style.CoverOffsetX;
-            CoverLayer.Scale = new Vector2(Math.Max(0.1f, style.CoverScaleX), 1f);
-        }
-
-        protected abstract void ApplyElementLayouts(EzSongSelectCardModeConfig modeConfig);
 
         protected void ApplyLampColour(ScoreRank? rank)
         {
-            if (rank == null || CurrentStyle.LampStripWidth <= 0)
+            if (rank == null || CurrentTypeConfig.LampStripWidth <= 0)
             {
                 LampStrip.Alpha = 0;
                 LampStrip.Colour = Color4.Transparent;
@@ -426,28 +544,21 @@ namespace osu.Game.Screens.Select
             LampStrip.Alpha = 1;
         }
 
-        protected static void ApplyElementLayout(Drawable drawable, EzSongSelectCardElementLayout layout, Action<float>? applySize = null)
-        {
-            drawable.Anchor = EzSongSelectCardConfig.NormalizeAnchor(layout.Anchor);
-            drawable.Origin = EzSongSelectCardConfig.NormalizeAnchor(layout.Origin);
-            drawable.Position = new Vector2(layout.X, layout.Y);
-            applySize?.Invoke(layout.Size);
-            drawable.Alpha = layout.Visible ? 1 : 0;
-        }
-
         protected override void Update()
         {
             base.Update();
 
-            var style = CurrentStyle;
+            var layout = CurrentConfig.Layout;
+            var mode = IsGroupedMode ? layout.GroupedXOffsetMode : layout.FlatXOffsetMode;
 
-            if (style.XOffsetMode != EzSongSelectCardXOffsetMode.Default && Item != null)
+            if (mode != EzSongSelectCardXOffsetMode.Default && Item != null)
             {
-                float targetHeight = Math.Max(1f, GetTargetCardHeight(style));
+                float targetHeight = Math.Max(1f, CurrentTypeConfig.Height);
                 double selectedY = Carousel.CurrentSelectionYPosition;
                 float distanceIndex = (float)((Item.CarouselYPosition - selectedY) / targetHeight);
-                float targetX = EzCustomCardLayoutCalculator.CalculateXOffset(style, TopLevelContent.X, distanceIndex);
-                TopLevelContent.X = targetX;
+                float baseOffset = IsGroupedMode ? layout.GroupedXOffsetBase : layout.FlatXOffsetBase;
+                float factor = IsGroupedMode ? layout.GroupedXOffsetFactor : layout.FlatXOffsetFactor;
+                TopLevelContent.X = EzCustomCardLayoutCalculator.CalculateXOffset(mode, baseOffset, factor, TopLevelContent.X, distanceIndex);
             }
         }
 
@@ -469,20 +580,21 @@ namespace osu.Game.Screens.Select
             base.Dispose(isDisposing);
         }
 
-        /// <summary>
-        /// 仅用于测试核验当前底图 PNG 层实际尺寸。
-        /// </summary>
-        internal Vector2 CustomBackgroundDisplaySize => CustomBackgroundSprite.Size;
+        internal Vector2 CustomBackgroundDisplaySize => new Vector2(
+            CustomBackgroundSprite.Size.X * MathF.Abs(CustomBackgroundSprite.Scale.X),
+            CustomBackgroundSprite.Size.Y * MathF.Abs(CustomBackgroundSprite.Scale.Y));
 
-        /// <summary>
-        /// 仅用于测试核验当前点灯色带颜色与可见度。
-        /// </summary>
         internal (Color4 Colour, float Alpha, float Width) LampStripState => (LampStrip.Colour, LampStrip.Alpha, LampStrip.Width);
 
-        /// <summary>
-        /// 仅用于测试核验当前自定义背景贴图是否存在。
-        /// </summary>
         internal bool HasCustomBackgroundTexture => loadedBackgroundTexture != null;
+
+        internal string[] LayerChildNames => CardClipContainer.Children.Select(c => c.Name).ToArray();
+
+        internal Container CoverLayerDrawable => CoverLayer;
+
+        internal Sprite CustomBackgroundLayerDrawable => CustomBackgroundSprite;
+
+        internal Container ElementsLayerDrawable => ElementsContainer;
     }
 
     /// <summary>
@@ -495,32 +607,23 @@ namespace osu.Game.Screens.Select
         private PanelSetBackground setBackground = null!;
         private ScheduledDelegate? scheduledBackgroundRetrieval;
 
-        private OsuSpriteText titleText = null!;
-        private OsuSpriteText artistText = null!;
-        private Container statusPillSlot = null!;
-        private BeatmapSetOnlineStatusPill statusPill = null!;
-        private Container spreadDisplaySlot = null!;
-        private PanelBeatmapSet.SpreadDisplay spreadDisplay = null!;
+        private readonly List<(string Id, string Type, Drawable Drawable)> activeInstances = new List<(string, string, Drawable)>();
+        private readonly List<OsuSpriteText> titleTexts = new List<OsuSpriteText>();
+        private readonly List<OsuSpriteText> artistTexts = new List<OsuSpriteText>();
+        private readonly List<(Container Slot, BeatmapSetOnlineStatusPill Pill)> statusPills = new List<(Container, BeatmapSetOnlineStatusPill)>();
+        private readonly List<(Container Slot, PanelBeatmapSet.SpreadDisplay Spread)> spreadDisplays = new List<(Container, PanelBeatmapSet.SpreadDisplay)>();
 
-        /// <summary>
-        /// 仅用于测试核验外层槽位显隐与内层数据刷新隔离。
-        /// </summary>
-        internal Container StatusPillSlot => statusPillSlot;
+        internal Container? StatusPillSlot => statusPills.FirstOrDefault().Slot;
 
-        /// <summary>
-        /// 仅用于测试触发状态胶囊数据刷新。
-        /// </summary>
-        internal BeatmapSetOnlineStatusPill StatusPill => statusPill;
+        internal BeatmapSetOnlineStatusPill? StatusPill => statusPills.FirstOrDefault().Pill;
 
-        /// <summary>
-        /// 仅用于测试核验外层槽位显隐与内层数据刷新隔离。
-        /// </summary>
-        internal Container SpreadDisplaySlot => spreadDisplaySlot;
+        internal Container? SpreadDisplaySlot => spreadDisplays.FirstOrDefault().Slot;
 
-        /// <summary>
-        /// 仅用于测试触发难度分布条数据刷新。
-        /// </summary>
-        internal PanelBeatmapSet.SpreadDisplay SpreadDisplay => spreadDisplay;
+        internal PanelBeatmapSet.SpreadDisplay? SpreadDisplay => spreadDisplays.FirstOrDefault().Spread;
+
+        internal bool HasScheduledCoverRetrieval => scheduledBackgroundRetrieval != null && !scheduledBackgroundRetrieval.Cancelled;
+
+        internal bool HasLoadedCoverBeatmap => setBackground.Beatmap != null;
 
         [Resolved]
         private BeatmapManager beatmaps { get; set; } = null!;
@@ -548,76 +651,210 @@ namespace osu.Game.Screens.Select
 
         private GroupedBeatmapSet groupedBeatmapSet => (GroupedBeatmapSet)Item!.Model;
 
-        protected override bool IsGroupedMode => true;
-
-        protected override float GetTargetCardHeight(EzSongSelectCardStyle style) => style.SetCardHeight;
+        public override EzSongSelectCardType CardType => EzSongSelectCardType.GroupedSet;
 
         public EzCustomPanelBeatmapSet()
             : base(20f)
         {
         }
 
-        protected override void BuildCustomContent(Container elementsContainer, Container coverLayer)
+        protected override void BuildCoverContent(Container coverLayer)
         {
             coverLayer.Child = setBackground = new PanelSetBackground();
+        }
 
-            elementsContainer.Children = new Drawable[]
+        protected override void RebuildComponentInstances(IReadOnlyList<EzCardComponentInstance> components, Container elementsContainer)
+        {
+            activeInstances.Clear();
+            titleTexts.Clear();
+            artistTexts.Clear();
+            statusPills.Clear();
+            spreadDisplays.Clear();
+            elementsContainer.Clear(disposeChildren: true);
+
+            foreach (var instance in components)
             {
-                titleText = new OsuSpriteText
+                Drawable? created = instance.Type switch
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate),
-                },
-                artistText = new OsuSpriteText
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
-                },
-                statusPillSlot = new Container
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    AutoSizeAxes = Axes.Both,
-                    Child = statusPill = new BeatmapSetOnlineStatusPill
-                    {
-                        Anchor = Anchor.TopLeft,
-                        Origin = Anchor.TopLeft,
-                        TextSize = OsuFont.Style.Caption2.Size,
-                        Animated = false,
-                    },
-                },
-                spreadDisplaySlot = new Container
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    AutoSizeAxes = Axes.Both,
-                    Child = spreadDisplay = new PanelBeatmapSet.SpreadDisplay
-                    {
-                        Anchor = Anchor.TopLeft,
-                        Origin = Anchor.TopLeft,
-                        VisibleBeatmaps = { BindTarget = VisibleBeatmaps },
-                    },
-                },
+                    "Title" => createTitle(),
+                    "Artist" => createArtist(),
+                    "Status" => createStatus(),
+                    "Spread" => createSpread(),
+                    _ => null,
+                };
+
+                if (created == null)
+                    continue;
+
+                activeInstances.Add((instance.Id, instance.Type, created));
+                elementsContainer.Add(created);
+            }
+
+            if (Item != null)
+                populateBeatmapSetData(groupedBeatmapSet.BeatmapSet);
+        }
+
+        private OsuSpriteText createTitle()
+        {
+            var text = new OsuSpriteText
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate),
             };
+            titleTexts.Add(text);
+            return text;
+        }
+
+        private OsuSpriteText createArtist()
+        {
+            var text = new OsuSpriteText
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
+            };
+            artistTexts.Add(text);
+            return text;
+        }
+
+        private Container createStatus()
+        {
+            var pill = new BeatmapSetOnlineStatusPill
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                TextSize = OsuFont.Style.Caption2.Size,
+                Animated = false,
+            };
+            var slot = new Container
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                AutoSizeAxes = Axes.Both,
+                Child = pill,
+            };
+            statusPills.Add((slot, pill));
+            return slot;
+        }
+
+        private Container createSpread()
+        {
+            var spread = new PanelBeatmapSet.SpreadDisplay
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                VisibleBeatmaps = { BindTarget = VisibleBeatmaps },
+            };
+            spread.Expanded.Value = Expanded.Value;
+
+            var slot = new Container
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                AutoSizeAxes = Axes.Both,
+                Child = spread,
+            };
+            spreadDisplays.Add((slot, spread));
+            return slot;
         }
 
         protected override void LoadComplete()
         {
             base.LoadComplete();
-            Expanded.BindValueChanged(_ => spreadDisplay.Expanded.Value = Expanded.Value, true);
+            Expanded.BindValueChanged(_ =>
+            {
+                foreach (var (_, spread) in spreadDisplays)
+                    spread.Expanded.Value = Expanded.Value;
+            }, true);
         }
 
-        protected override void ApplyElementLayouts(EzSongSelectCardModeConfig modeConfig)
+        protected override void ApplyCustomCardStyle()
         {
-            ApplyElementLayout(titleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
-                size => titleText.Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate, size: size));
-            ApplyElementLayout(artistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft)),
-                size => artistText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
-            ApplyElementLayout(statusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft)),
-                size => statusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
-            ApplyElementLayout(spreadDisplaySlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Spread", new EzSongSelectCardElementLayout(true, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)));
+            base.ApplyCustomCardStyle();
+            updateCoverRetrievalState();
+        }
+
+        protected override void UpdateComponentInstances(IReadOnlyList<EzCardComponentInstance> components)
+        {
+            int instanceIndex = 0;
+
+            foreach (var instance in components)
+            {
+                if (instanceIndex >= activeInstances.Count)
+                    break;
+
+                if (!string.Equals(activeInstances[instanceIndex].Id, instance.Id, StringComparison.Ordinal))
+                    continue;
+
+                var drawable = activeInstances[instanceIndex++].Drawable;
+
+                switch (instance.Type)
+                {
+                    case "Title":
+                        if (drawable is OsuSpriteText title)
+                            title.Font = OsuFont.Style.Heading1.With(typeface: Typeface.TitleAlternate, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Artist":
+                        if (drawable is OsuSpriteText artist)
+                            artist.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Status":
+                        float statusScale = Math.Max(0.2f, instance.Size / OsuFont.Style.Caption2.Size);
+                        drawable.Scale = new Vector2(statusScale);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "Spread":
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+                }
+            }
+        }
+
+        private void populateBeatmapSetData(BeatmapSetInfo beatmapSet)
+        {
+            var title = new RomanisableString(beatmapSet.Metadata.TitleUnicode, beatmapSet.Metadata.Title);
+            var artist = new RomanisableString(beatmapSet.Metadata.ArtistUnicode, beatmapSet.Metadata.Artist);
+
+            foreach (var t in titleTexts)
+                t.Text = title;
+
+            foreach (var a in artistTexts)
+                a.Text = artist;
+
+            foreach (var (_, pill) in statusPills)
+                pill.Status = beatmapSet.Status;
+
+            foreach (var (_, spread) in spreadDisplays)
+                spread.BeatmapSet.Value = beatmapSet;
+        }
+
+        private void updateCoverRetrievalState()
+        {
+            if (Item == null || !CurrentTypeConfig.Cover.Visible)
+            {
+                scheduledBackgroundRetrieval?.Cancel();
+                scheduledBackgroundRetrieval = null;
+                setBackground.Beatmap = null;
+                return;
+            }
+
+            if (scheduledBackgroundRetrieval != null && !scheduledBackgroundRetrieval.Cancelled)
+                return;
+
+            var beatmapSet = groupedBeatmapSet.BeatmapSet;
+            scheduledBackgroundRetrieval = Scheduler.AddDelayed(s =>
+            {
+                if (Item == null || !CurrentTypeConfig.Cover.Visible)
+                    return;
+
+                setBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(s.Beatmaps.MinBy(b => b.OnlineID));
+            }, beatmapSet, BackgroundRetrievalDelayMs);
         }
 
         protected override void PrepareForUse()
@@ -627,18 +864,10 @@ namespace osu.Game.Screens.Select
             var beatmapSet = groupedBeatmapSet.BeatmapSet;
 
             scheduledBackgroundRetrieval?.Cancel();
-            scheduledBackgroundRetrieval = Scheduler.AddDelayed(s =>
-            {
-                if (Item == null)
-                    return;
+            scheduledBackgroundRetrieval = null;
+            updateCoverRetrievalState();
 
-                setBackground.Beatmap = beatmaps.GetWorkingBeatmapIfNotCached(s.Beatmaps.MinBy(b => b.OnlineID));
-            }, beatmapSet, BackgroundRetrievalDelayMs);
-
-            titleText.Text = new RomanisableString(beatmapSet.Metadata.TitleUnicode, beatmapSet.Metadata.Title);
-            artistText.Text = new RomanisableString(beatmapSet.Metadata.ArtistUnicode, beatmapSet.Metadata.Artist);
-            statusPill.Status = beatmapSet.Status;
-            spreadDisplay.BeatmapSet.Value = beatmapSet;
+            populateBeatmapSetData(beatmapSet);
         }
 
         protected override void FreeAfterUse()
@@ -648,7 +877,9 @@ namespace osu.Game.Screens.Select
             scheduledBackgroundRetrieval?.Cancel();
             scheduledBackgroundRetrieval = null;
             setBackground.Beatmap = null;
-            spreadDisplay.BeatmapSet.Value = null;
+
+            foreach (var (_, spread) in spreadDisplays)
+                spread.BeatmapSet.Value = null;
         }
 
         public override MenuItem[] ContextMenuItems
@@ -747,50 +978,49 @@ namespace osu.Game.Screens.Select
     }
 
     /// <summary>
-    /// 含谱面读数与成绩点灯的自定义卡片基类（用于分组难度卡与不展开独立卡）。
+    /// 含谱面读数、封面层与成绩点灯的多实例自定义卡片基类（用于分组难度卡与不展开独立卡）。
     /// </summary>
     public abstract partial class EzCustomBeatmapCardPanelBase : EzCustomSongSelectPanelBase
     {
-        protected PanelLocalRankDisplay LocalRank { get; private set; } = null!;
-        protected Container SkillsDanSlot { get; private set; } = null!;
-        protected EzDisplaySkillsDan SkillsDan { get; private set; } = null!;
-        protected OsuSpriteText VariantText { get; private set; } = null!;
-        protected OsuSpriteText DifficultyText { get; private set; } = null!;
-        protected OsuSpriteText AuthorText { get; private set; } = null!;
-        protected EzStarNumberText StarNumberText { get; private set; } = null!;
-        protected StarCounter StarCounterDisplay { get; private set; } = null!;
-        protected EzDisplaySR DisplaySR { get; private set; } = null!;
-        protected EzDisplayPP DisplayPP { get; private set; } = null!;
-        protected EzDisplayKps DisplayKps { get; private set; } = null!;
-        protected EzDisplayTag DisplayTag { get; private set; } = null!;
-        protected OsuSpriteText BpmText { get; private set; } = null!;
-        protected OsuSpriteText LengthText { get; private set; } = null!;
+        protected PanelSetBackground BeatmapCoverBackground { get; private set; } = null!;
+        private ScheduledDelegate? scheduledCoverRetrieval;
 
-        protected OsuSpriteText? TitleText { get; set; }
-        protected OsuSpriteText? ArtistText { get; set; }
-        protected Container? StatusPillSlot { get; set; }
-        protected BeatmapSetOnlineStatusPill? StatusPill { get; set; }
-        protected PanelSetBackground? BeatmapCoverBackground { get; set; }
+        private readonly List<(string Id, string Type, Drawable Drawable)> activeInstances = new List<(string, string, Drawable)>();
+        private readonly List<OsuSpriteText> titleTexts = new List<OsuSpriteText>();
+        private readonly List<OsuSpriteText> artistTexts = new List<OsuSpriteText>();
+        private readonly List<(Container Slot, BeatmapSetOnlineStatusPill Pill)> statusPills = new List<(Container, BeatmapSetOnlineStatusPill)>();
+        private readonly List<PanelLocalRankDisplay> localRanks = new List<PanelLocalRankDisplay>();
+        private readonly List<(Container Slot, EzDisplaySkillsDan Dan)> skillsDans = new List<(Container, EzDisplaySkillsDan)>();
+        private readonly List<OsuSpriteText> variantTexts = new List<OsuSpriteText>();
+        private readonly List<OsuSpriteText> difficultyTexts = new List<OsuSpriteText>();
+        private readonly List<OsuSpriteText> authorTexts = new List<OsuSpriteText>();
+        private readonly List<(EzStarNumberText Control, string? ThemeOverride)> starNumberTexts = new List<(EzStarNumberText, string?)>();
+        private readonly List<StarCounter> starCounters = new List<StarCounter>();
+        private readonly List<EzDisplaySR> displaySRs = new List<EzDisplaySR>();
+        private readonly List<EzDisplayPP> displayPPs = new List<EzDisplayPP>();
+        private readonly List<EzDisplayKps> displayKpsList = new List<EzDisplayKps>();
+        private readonly List<EzDisplayTag> displayTags = new List<EzDisplayTag>();
+        private readonly List<OsuSpriteText> bpmTexts = new List<OsuSpriteText>();
+        private readonly List<OsuSpriteText> lengthTexts = new List<OsuSpriteText>();
 
-        /// <summary>
-        /// 仅用于测试核验段位外层槽位显隐与内层数据刷新隔离。
-        /// </summary>
-        internal Container DanSlot => SkillsDanSlot;
+        private ScoreRank? currentRank;
+        private EzChartDanVerdict? lastChartDan;
+        private EzSkillTag[] lastSkillTags = [];
+        private EzSongSelectAnalysisDisplay.PanelMetrics lastKpsMetrics = EzSongSelectAnalysisDisplay.EMPTY;
+        private double? lastSkillStar;
+        private double? lastPerformancePoints;
 
-        /// <summary>
-        /// 仅用于测试触发段位组件数据刷新。
-        /// </summary>
-        internal EzDisplaySkillsDan DanDisplay => SkillsDan;
+        internal Container? DanSlot => skillsDans.FirstOrDefault().Slot;
 
-        /// <summary>
-        /// 仅用于测试核验独立卡状态胶囊外层槽位显隐。
-        /// </summary>
-        internal Container? StatusSlot => StatusPillSlot;
+        internal EzDisplaySkillsDan? DanDisplay => skillsDans.FirstOrDefault().Dan;
 
-        /// <summary>
-        /// 仅用于测试触发独立卡状态胶囊数据刷新。
-        /// </summary>
-        internal BeatmapSetOnlineStatusPill? StatusDisplay => StatusPill;
+        internal Container? StatusSlot => statusPills.FirstOrDefault().Slot;
+
+        internal BeatmapSetOnlineStatusPill? StatusDisplay => statusPills.FirstOrDefault().Pill;
+
+        internal bool HasScheduledCoverRetrieval => scheduledCoverRetrieval != null && !scheduledCoverRetrieval.Cancelled;
+
+        internal bool HasLoadedCoverBeatmap => BeatmapCoverBackground.Beatmap != null;
 
         private IBindable<StarDifficulty>? starDifficultyBindable;
         private CancellationTokenSource? starDifficultyCancellationSource;
@@ -803,7 +1033,6 @@ namespace osu.Game.Screens.Select
         private bool readoutsWereVisible;
 
         private Bindable<string> gameThemeName = null!;
-        private string? starThemeOverride;
         private string? scratchText;
         private bool showingStoredBaseline;
         private bool subscribedToBeatmapInvalidation;
@@ -830,7 +1059,7 @@ namespace osu.Game.Screens.Select
         protected IBindable<IReadOnlyList<Mod>> Mods { get; private set; } = null!;
 
         [Resolved]
-        protected ISongSelect? SongSelect { get; private set; }
+        protected ISongSelect? SongSelect { get; set; }
 
         [Resolved(canBeNull: true)]
         private IPanelAccentColourProvider? accentColourProvider { get; set; }
@@ -847,123 +1076,294 @@ namespace osu.Game.Screens.Select
         {
         }
 
-        protected override void BuildCustomContent(Container elementsContainer, Container coverLayer)
+        protected override void BuildCoverContent(Container coverLayer)
         {
-            BuildExtraCoverLayer(coverLayer);
-            BuildExtraHeaderElements(elementsContainer);
+            coverLayer.Child = BeatmapCoverBackground = new PanelSetBackground();
+        }
 
-            elementsContainer.AddRange(new Drawable[]
+        protected override void RebuildComponentInstances(IReadOnlyList<EzCardComponentInstance> components, Container elementsContainer)
+        {
+            clearLocalRankSubscriptions();
+
+            activeInstances.Clear();
+            titleTexts.Clear();
+            artistTexts.Clear();
+            statusPills.Clear();
+            localRanks.Clear();
+            skillsDans.Clear();
+            variantTexts.Clear();
+            difficultyTexts.Clear();
+            authorTexts.Clear();
+            starNumberTexts.Clear();
+            starCounters.Clear();
+            displaySRs.Clear();
+            displayPPs.Clear();
+            displayKpsList.Clear();
+            displayTags.Clear();
+            bpmTexts.Clear();
+            lengthTexts.Clear();
+
+            elementsContainer.Clear(disposeChildren: true);
+
+            foreach (var instance in components)
             {
-                LocalRank = new PanelLocalRankDisplay
+                Drawable? created = createComponentDrawable(instance.Type);
+                if (created == null)
+                    continue;
+
+                activeInstances.Add((instance.Id, instance.Type, created));
+                elementsContainer.Add(created);
+            }
+
+            if (Item != null)
+                populateBeatmapData();
+        }
+
+        private Drawable? createComponentDrawable(string type)
+        {
+            switch (type)
+            {
+                case "Title":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                },
-                SkillsDanSlot = new Container
+                    var text = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold),
+                    };
+                    titleTexts.Add(text);
+                    return text;
+                }
+
+                case "Artist":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    AutoSizeAxes = Axes.Both,
-                    Child = SkillsDan = new EzDisplaySkillsDan
+                    var text = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold),
+                    };
+                    artistTexts.Add(text);
+                    return text;
+                }
+
+                case "Status":
+                {
+                    var pill = new BeatmapSetOnlineStatusPill
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        TextSize = OsuFont.Style.Caption2.Size,
+                        Animated = false,
+                    };
+                    var slot = new Container
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        AutoSizeAxes = Axes.Both,
+                        Child = pill,
+                    };
+                    statusPills.Add((slot, pill));
+                    return slot;
+                }
+
+                case "LocalRank":
+                {
+                    var rank = new PanelLocalRankDisplay
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                    };
+                    rank.Rank.BindValueChanged(onLocalRankChanged);
+                    localRanks.Add(rank);
+                    return rank;
+                }
+
+                case "Dan":
+                {
+                    var dan = new EzDisplaySkillsDan
                     {
                         Anchor = Anchor.TopLeft,
                         Origin = Anchor.TopLeft,
                         LayoutDirection = FillDirection.Horizontal,
                         PreferDanImage = true,
                         Alpha = 0,
-                    },
-                },
-                VariantText = new OsuSpriteText
+                    };
+                    var slot = new Container
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        AutoSizeAxes = Axes.Both,
+                        Child = dan,
+                    };
+                    skillsDans.Add((slot, dan));
+                    return slot;
+                }
+
+                case "KeyMode":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
-                    Alpha = 0,
-                },
-                DifficultyText = new OsuSpriteText
+                    var variant = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
+                        Alpha = 0,
+                    };
+                    variantTexts.Add(variant);
+                    return variant;
+                }
+
+                case "Difficulty":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
-                },
-                AuthorText = new OsuSpriteText
+                    var diff = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
+                    };
+                    difficultyTexts.Add(diff);
+                    return diff;
+                }
+
+                case "Creator":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold),
-                },
-                StarNumberText = new EzStarNumberText
+                    var author = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold),
+                        Colour = colourProvider.Content2,
+                    };
+                    authorTexts.Add(author);
+                    return author;
+                }
+
+                case "StarRating":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                },
-                StarCounterDisplay = new StarCounter
+                    var star = new EzStarNumberText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                    };
+                    star.UseDynamicColour.Value = CurrentConfig.UseDynamicStarRatingColour;
+                    star.ThemeName.Value = gameThemeName.Value;
+                    starNumberTexts.Add((star, null));
+                    return star;
+                }
+
+                case "StarCounter":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Scale = new Vector2(0.4f),
-                },
-                DisplaySR = new EzDisplaySR(null, StarRatingDisplaySize.Small, animated: true)
+                    var counter = new StarCounter
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Scale = new Vector2(0.4f),
+                    };
+                    starCounters.Add(counter);
+                    return counter;
+                }
+
+                case "SR":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Scale = new Vector2(0.875f),
-                },
-                DisplayPP = new EzDisplayPP(StarRatingDisplaySize.Small)
+                    var sr = new EzDisplaySR(null, StarRatingDisplaySize.Small, animated: true)
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Scale = new Vector2(0.875f),
+                    };
+                    displaySRs.Add(sr);
+                    return sr;
+                }
+
+                case "PP":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Scale = new Vector2(0.875f),
-                },
-                DisplayKps = new EzDisplayKps
+                    var pp = new EzDisplayPP(StarRatingDisplaySize.Small)
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Scale = new Vector2(0.875f),
+                    };
+                    displayPPs.Add(pp);
+                    return pp;
+                }
+
+                case "KPS":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Scale = new Vector2(0.875f),
-                },
-                DisplayTag = new EzDisplayTag
+                    var kps = new EzDisplayKps
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Scale = new Vector2(0.875f),
+                    };
+                    displayKpsList.Add(kps);
+                    return kps;
+                }
+
+                case "Tags":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Alpha = 0.9f,
-                },
-                BpmText = new OsuSpriteText
+                    var tag = new EzDisplayTag
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Alpha = 0.9f,
+                    };
+                    displayTags.Add(tag);
+                    return tag;
+                }
+
+                case "Bpm":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Numeric.With(size: 12f),
-                },
-                LengthText = new OsuSpriteText
+                    var bpm = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Numeric.With(size: 12f),
+                    };
+                    bpmTexts.Add(bpm);
+                    return bpm;
+                }
+
+                case "Length":
                 {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Numeric.With(size: 12f),
-                },
-            });
+                    var length = new OsuSpriteText
+                    {
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                        Font = OsuFont.Numeric.With(size: 12f),
+                    };
+                    lengthTexts.Add(length);
+                    return length;
+                }
+
+                default:
+                    return null;
+            }
         }
 
-        protected virtual void BuildExtraCoverLayer(Container coverLayer)
+        private void onLocalRankChanged(ValueChangedEvent<ScoreRank?> e)
         {
+            currentRank = e.NewValue;
+            ApplyLampColour(currentRank);
         }
 
-        protected virtual void BuildExtraHeaderElements(Container elementsContainer)
+        private void clearLocalRankSubscriptions()
         {
+            foreach (var rank in localRanks)
+                rank.Rank.UnbindAll();
         }
 
         protected override void LoadComplete()
         {
-            AuthorText.Colour = colourProvider.Content2;
             gameThemeName = EzConfig.GetBindable<string>(Ez2Setting.GameThemeName);
             gameThemeName.BindValueChanged(onGlobalGameThemeChanged, true);
-
-            LocalRank.Rank.BindValueChanged(e => ApplyLampColour(e.NewValue), true);
 
             base.LoadComplete();
 
             Ruleset.BindValueChanged(_ =>
             {
                 scratchText = null;
-                DisplayKps.SetKpsMetrics(EzSongSelectAnalysisDisplay.EMPTY);
+                lastKpsMetrics = EzSongSelectAnalysisDisplay.EMPTY;
+                pushKpsMetrics();
                 updateEzDisplay();
                 updateKeyCount();
 
@@ -976,7 +1376,8 @@ namespace osu.Game.Screens.Select
                 if (modsChanged.NewValue?.Count > 0)
                 {
                     scratchText = null;
-                    DisplayKps.SetKpsMetrics(EzSongSelectAnalysisDisplay.EMPTY);
+                    lastKpsMetrics = EzSongSelectAnalysisDisplay.EMPTY;
+                    pushKpsMetrics();
                 }
 
                 updateKeyCount();
@@ -992,107 +1393,224 @@ namespace osu.Game.Screens.Select
         protected override void ApplyCustomCardStyle()
         {
             base.ApplyCustomCardStyle();
-
-            applyStarGlyphSettings(CurrentModeConfig);
-            StarNumberText.UseDynamicColour.Value = CurrentConfig.UseDynamicStarRatingColour;
-            ApplyLampColour(LocalRank.CurrentRank);
+            updateCoverRetrievalState();
+            ApplyLampColour(currentRank);
         }
 
         private void onGlobalGameThemeChanged(ValueChangedEvent<string> e)
         {
-            if (string.IsNullOrWhiteSpace(starThemeOverride))
-                StarNumberText.ThemeName.Value = e.NewValue;
+            foreach (var (control, themeOverride) in starNumberTexts)
+            {
+                if (string.IsNullOrWhiteSpace(themeOverride))
+                    control.ThemeName.Value = e.NewValue;
+            }
         }
 
-        private void applyStarGlyphSettings(EzSongSelectCardModeConfig modeConfig)
+        protected override void UpdateComponentInstances(IReadOnlyList<EzCardComponentInstance> components)
         {
-            // 绑定契约："StarRating" 绑定 EzStarNumberText（星级数字及其私有字形属性）；"Difficulty" 绑定难度名文本。
-            EzSongSelectCardElementLayout? starLayout = modeConfig.Elements != null && modeConfig.Elements.TryGetValue("StarRating", out var found)
-                ? found
-                : null;
+            int starIndex = 0;
+            int instanceIndex = 0;
 
-            StarNumberText.UseThemeGlyphs.Value = starLayout?.UseThemeGlyphs ?? true;
-            starThemeOverride = string.IsNullOrWhiteSpace(starLayout?.ThemeName) ? null : starLayout.ThemeName.Trim();
-            StarNumberText.ThemeName.Value = starThemeOverride ?? gameThemeName.Value;
+            foreach (var instance in components)
+            {
+                if (instanceIndex >= activeInstances.Count)
+                    break;
+
+                if (!string.Equals(activeInstances[instanceIndex].Id, instance.Id, StringComparison.Ordinal))
+                    continue;
+
+                var drawable = activeInstances[instanceIndex++].Drawable;
+
+                switch (instance.Type)
+                {
+                    case "Title":
+                        if (drawable is OsuSpriteText title)
+                            title.Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Artist":
+                        if (drawable is OsuSpriteText artist)
+                            artist.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Status":
+                        drawable.Scale = new Vector2(Math.Max(0.2f, instance.Size / OsuFont.Style.Caption2.Size));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "LocalRank":
+                        drawable.Scale = new Vector2(Math.Max(0.2f, instance.Size / 24f));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "Dan":
+                        drawable.Scale = new Vector2(Math.Max(0.2f, instance.Size / 24f));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "KeyMode":
+                        if (drawable is OsuSpriteText variant)
+                            variant.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Difficulty":
+                        if (drawable is OsuSpriteText diff)
+                            diff.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "Creator":
+                        if (drawable is OsuSpriteText author)
+                            author.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "StarRating":
+                        if (drawable is EzStarNumberText star)
+                        {
+                            star.FontSize = instance.Size;
+                            star.UseThemeGlyphs.Value = instance.UseThemeGlyphs ?? true;
+                            string? themeOverride = string.IsNullOrWhiteSpace(instance.ThemeName) ? null : instance.ThemeName.Trim();
+                            star.ThemeName.Value = themeOverride ?? gameThemeName.Value;
+                            star.UseDynamicColour.Value = CurrentConfig.UseDynamicStarRatingColour;
+
+                            if (starIndex < starNumberTexts.Count)
+                                starNumberTexts[starIndex] = (star, themeOverride);
+                            starIndex++;
+                        }
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+
+                    case "StarCounter":
+                        drawable.Scale = new Vector2(Math.Max(0.15f, instance.Size / 35f));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "SR":
+                    case "PP":
+                    case "KPS":
+                        drawable.Scale = new Vector2(Math.Max(0.2f, instance.Size / 16f));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "Tags":
+                        drawable.Scale = new Vector2(Math.Max(0.2f, instance.Size / 14f));
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance, multiplyScale: true);
+                        break;
+
+                    case "Bpm":
+                    case "Length":
+                        if (drawable is OsuSpriteText numeric)
+                            numeric.Font = OsuFont.Numeric.With(size: instance.Size);
+                        EzCustomCardLayoutCalculator.ApplyComponentTransform(drawable, instance);
+                        break;
+                }
+            }
         }
 
-        protected override void ApplyElementLayouts(EzSongSelectCardModeConfig modeConfig)
+        private void updateCoverRetrievalState()
         {
-            if (TitleText != null)
+            if (Item == null || !CurrentTypeConfig.Cover.Visible)
             {
-                ApplyElementLayout(TitleText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Title", new EzSongSelectCardElementLayout(true, 16f, 8f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
-                    size => TitleText.Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold, size: size));
+                scheduledCoverRetrieval?.Cancel();
+                scheduledCoverRetrieval = null;
+                BeatmapCoverBackground.Beatmap = null;
+                return;
             }
 
-            if (ArtistText != null)
+            if (scheduledCoverRetrieval != null && !scheduledCoverRetrieval.Cancelled)
+                return;
+
+            scheduledCoverRetrieval = Scheduler.AddDelayed(b =>
             {
-                ApplyElementLayout(ArtistText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Artist", new EzSongSelectCardElementLayout(true, 16f, 32f, 14f, Anchor.TopLeft, Anchor.TopLeft)),
-                    size => ArtistText.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: size));
+                if (Item == null || !CurrentTypeConfig.Cover.Visible)
+                    return;
+
+                BeatmapCoverBackground.Beatmap = BeatmapManager.GetWorkingBeatmapIfNotCached(b);
+            }, Beatmap, BackgroundRetrievalDelayMs);
+        }
+
+        private void populateBeatmapData()
+        {
+            var title = new RomanisableString(Beatmap.Metadata.TitleUnicode, Beatmap.Metadata.Title);
+            var artist = new RomanisableString(Beatmap.Metadata.ArtistUnicode, Beatmap.Metadata.Artist);
+            string diffName = Beatmap.DifficultyName;
+            LocalisableString authorName = BeatmapsetsStrings.ShowDetailsMappedBy(Beatmap.Metadata.Author.Username);
+            string bpmText = $"{Beatmap.BPM:0.#} BPM";
+            string lengthText = EzCustomCardLayoutCalculator.FormatLength(Beatmap.Length);
+
+            foreach (var t in titleTexts)
+                t.Text = title;
+
+            foreach (var a in artistTexts)
+                a.Text = artist;
+
+            foreach (var (_, pill) in statusPills)
+                pill.Status = Beatmap.Status;
+
+            foreach (var rank in localRanks)
+                rank.Beatmap = Beatmap;
+
+            foreach (var d in difficultyTexts)
+                d.Text = diffName;
+
+            foreach (var author in authorTexts)
+                author.Text = authorName;
+
+            foreach (var bpm in bpmTexts)
+                bpm.Text = bpmText;
+
+            foreach (var len in lengthTexts)
+                len.Text = lengthText;
+
+            foreach (var (star, _) in starNumberTexts)
+                star.StarRating = lastStarDifficulty.Stars;
+
+            foreach (var counter in starCounters)
+                counter.Current = (float)lastStarDifficulty.Stars;
+
+            foreach (var sr in displaySRs)
+                sr.Current.Value = lastSkillStar;
+
+            foreach (var pp in displayPPs)
+                pp.Current.Value = lastPerformancePoints;
+
+            pushKpsMetrics();
+
+            foreach (var tag in displayTags)
+            {
+                tag.SetBeatmapMetadata(Beatmap);
+                tag.SetSkillTags(lastSkillTags);
             }
 
-            if (StatusPillSlot != null)
-            {
-                ApplyElementLayout(StatusPillSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Status", new EzSongSelectCardElementLayout(true, 16f, -8f, 11f, Anchor.BottomLeft, Anchor.BottomLeft)),
-                    size => StatusPillSlot.Scale = new Vector2(Math.Max(0.2f, size / OsuFont.Style.Caption2.Size)));
-            }
+            foreach (var (_, dan) in skillsDans)
+                dan.ApplyChartDan(lastChartDan);
 
-            ApplyElementLayout(LocalRank, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "LocalRank", new EzSongSelectCardElementLayout(true, 12f, 0f, 24f, Anchor.CentreLeft, Anchor.CentreLeft)),
-                size => LocalRank.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
+            updateKeyCount();
+        }
 
-            ApplyElementLayout(SkillsDanSlot, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Dan", new EzSongSelectCardElementLayout(true, 48f, 6f, 20f, Anchor.TopLeft, Anchor.TopLeft)),
-                size => SkillsDanSlot.Scale = new Vector2(Math.Max(0.2f, size / 24f)));
-
-            ApplyElementLayout(VariantText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KeyMode", new EzSongSelectCardElementLayout(true, -120f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)),
-                size => VariantText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
-
-            // 绑定契约："Difficulty" 为难度名文本；"StarRating" 为星级数字（见 applyStarGlyphSettings）。
-            ApplyElementLayout(DifficultyText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Difficulty", new EzSongSelectCardElementLayout(true, 84f, 8f, 16f, Anchor.TopLeft, Anchor.TopLeft)),
-                size => DifficultyText.Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold, size: size));
-
-            ApplyElementLayout(AuthorText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Creator", new EzSongSelectCardElementLayout(true, 84f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft)),
-                size => AuthorText.Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold, size: size));
-
-            ApplyElementLayout(StarNumberText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarRating", new EzSongSelectCardElementLayout(true, -16f, 0f, 16f, Anchor.CentreRight, Anchor.CentreRight, useThemeGlyphs: true, themeName: null)),
-                size => StarNumberText.FontSize = size);
-
-            ApplyElementLayout(StarCounterDisplay, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "StarCounter", new EzSongSelectCardElementLayout(false, -16f, -26f, 14f, Anchor.BottomRight, Anchor.BottomRight)),
-                size => StarCounterDisplay.Scale = new Vector2(Math.Max(0.15f, size / 35f)));
-
-            ApplyElementLayout(DisplaySR, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "SR", new EzSongSelectCardElementLayout(false, -96f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
-                size => DisplaySR.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
-
-            ApplyElementLayout(DisplayPP, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "PP", new EzSongSelectCardElementLayout(false, -160f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
-                size => DisplayPP.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
-
-            ApplyElementLayout(DisplayKps, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "KPS", new EzSongSelectCardElementLayout(false, -224f, 8f, 14f, Anchor.TopRight, Anchor.TopRight)),
-                size => DisplayKps.Scale = new Vector2(Math.Max(0.2f, size / 16f)));
-
-            ApplyElementLayout(DisplayTag, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Tags", new EzSongSelectCardElementLayout(false, 200f, -8f, 12f, Anchor.BottomLeft, Anchor.BottomLeft)),
-                size => DisplayTag.Scale = new Vector2(Math.Max(0.2f, size / 14f)));
-
-            ApplyElementLayout(BpmText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Bpm", new EzSongSelectCardElementLayout(false, -16f, 8f, 12f, Anchor.TopRight, Anchor.TopRight)),
-                size => BpmText.Font = OsuFont.Numeric.With(size: size));
-
-            ApplyElementLayout(LengthText, EzCustomCardLayoutCalculator.GetElementLayout(modeConfig, "Length", new EzSongSelectCardElementLayout(false, -16f, -8f, 12f, Anchor.BottomRight, Anchor.BottomRight)),
-                size => LengthText.Font = OsuFont.Numeric.With(size: size));
+        private void pushKpsMetrics()
+        {
+            foreach (var kps in displayKpsList)
+                kps.SetKpsMetrics(lastKpsMetrics);
         }
 
         protected override void PrepareForUse()
         {
             base.PrepareForUse();
 
-            LocalRank.Beatmap = Beatmap;
-            DifficultyText.Text = Beatmap.DifficultyName;
-            AuthorText.Text = BeatmapsetsStrings.ShowDetailsMappedBy(Beatmap.Metadata.Author.Username);
-            BpmText.Text = $"{Beatmap.BPM:0.#} BPM";
-            LengthText.Text = EzCustomCardLayoutCalculator.FormatLength(Beatmap.Length);
+            scheduledCoverRetrieval?.Cancel();
+            scheduledCoverRetrieval = null;
+            updateCoverRetrievalState();
 
-            DisplayKps.SetKpsMetrics(EzSongSelectAnalysisDisplay.EMPTY);
+            lastKpsMetrics = EzSongSelectAnalysisDisplay.EMPTY;
+            populateBeatmapData();
 
             computeStarRating();
             updateKeyCount();
-
-            DisplayTag.SetBeatmapMetadata(Beatmap);
             updateEzDisplay();
             computeEzAnalysis();
         }
@@ -1101,7 +1619,14 @@ namespace osu.Game.Screens.Select
         {
             base.FreeAfterUse();
 
-            LocalRank.Beatmap = null;
+            scheduledCoverRetrieval?.Cancel();
+            scheduledCoverRetrieval = null;
+            BeatmapCoverBackground.Beatmap = null;
+
+            foreach (var rank in localRanks)
+                rank.Beatmap = null;
+
+            currentRank = null;
             ApplyLampColour(null);
             clearStarDifficultyBinding();
             lastStarDifficulty = default;
@@ -1192,8 +1717,14 @@ namespace osu.Game.Screens.Select
                 values = values with { PerformancePoints = null };
             }
 
-            DisplaySR.Current.Value = values.SkillStar;
-            DisplayPP.Current.Value = values.PerformancePoints;
+            lastSkillStar = values.SkillStar;
+            lastPerformancePoints = values.PerformancePoints;
+
+            foreach (var sr in displaySRs)
+                sr.Current.Value = lastSkillStar;
+
+            foreach (var pp in displayPPs)
+                pp.Current.Value = lastPerformancePoints;
         }
 
         private void clearEzAnalysisBinding(bool resetDisplay = true)
@@ -1213,13 +1744,29 @@ namespace osu.Game.Screens.Select
             if (!resetDisplay)
                 return;
 
-            SkillsDan.ApplyChartDan(null);
-            DisplayTag.SetBeatmapMetadata(null);
-            DisplayTag.SetSkillTags([]);
+            lastChartDan = null;
+            lastSkillTags = [];
+            lastSkillStar = null;
+            lastPerformancePoints = null;
+            lastKpsMetrics = EzSongSelectAnalysisDisplay.EMPTY;
             scratchText = null;
-            DisplaySR.Current.Value = null;
-            DisplayKps.SetKpsMetrics(EzSongSelectAnalysisDisplay.EMPTY);
-            DisplayPP.Current.Value = null;
+
+            foreach (var (_, dan) in skillsDans)
+                dan.ApplyChartDan(null);
+
+            foreach (var tag in displayTags)
+            {
+                tag.SetBeatmapMetadata(null);
+                tag.SetSkillTags([]);
+            }
+
+            foreach (var sr in displaySRs)
+                sr.Current.Value = null;
+
+            pushKpsMetrics();
+
+            foreach (var pp in displayPPs)
+                pp.Current.Value = null;
         }
 
         private void updateKPS(EzAnalysisResult ezAnalysisResult)
@@ -1232,14 +1779,14 @@ namespace osu.Game.Screens.Select
             if (!EzSongSelectAnalysisDisplay.ShouldApplyPanelKpsUpdate(ezAnalysisResult, Mods.Value))
                 return;
 
-            var metrics = EzSongSelectAnalysisDisplay.Resolve(Beatmap, ezAnalysisResult, Mods.Value);
-            DisplayKps.SetKpsMetrics(metrics);
+            lastKpsMetrics = EzSongSelectAnalysisDisplay.Resolve(Beatmap, ezAnalysisResult, Mods.Value);
+            pushKpsMetrics();
             updateEzDisplay();
 
             if (!supportsEzAnalysis || !Beatmap.SupportsSunnyStarRating())
                 return;
 
-            string? scratch = EzBeatmapCalculator.GetScratchFromPrecomputed(metrics.ManiaSummary?.ColumnCounts, metrics.MaxKps);
+            string? scratch = EzBeatmapCalculator.GetScratchFromPrecomputed(lastKpsMetrics.ManiaSummary?.ColumnCounts, lastKpsMetrics.MaxKps);
             if (scratch != null)
                 scratchText = scratch;
 
@@ -1260,15 +1807,23 @@ namespace osu.Game.Screens.Select
             chartDanBindable = EzAnalysisCache.GetBindableChartDan(Beatmap, ezAnalysisCancellationSource.Token);
             chartDanBindable.BindValueChanged(verdict =>
             {
+                lastChartDan = verdict.NewValue;
                 if (Item?.IsVisible == true)
-                    SkillsDan.ApplyChartDan(verdict.NewValue);
+                {
+                    foreach (var (_, dan) in skillsDans)
+                        dan.ApplyChartDan(lastChartDan);
+                }
             }, true);
 
             skillTagBindable = EzAnalysisCache.GetBindableSkillTags(Beatmap, ezAnalysisCancellationSource.Token);
             skillTagBindable.BindValueChanged(tags =>
             {
+                lastSkillTags = tags.NewValue;
                 if (Item?.IsVisible == true)
-                    DisplayTag.SetSkillTags(tags.NewValue);
+                {
+                    foreach (var tag in displayTags)
+                        tag.SetSkillTags(lastSkillTags);
+                }
             }, true);
         }
 
@@ -1348,8 +1903,13 @@ namespace osu.Game.Screens.Select
         private void applyPanelDifficulty(in StarDifficulty starDifficulty)
         {
             lastStarDifficulty = starDifficulty;
-            StarNumberText.StarRating = starDifficulty.Stars;
-            StarCounterDisplay.Current = (float)starDifficulty.Stars;
+
+            foreach (var (star, _) in starNumberTexts)
+                star.StarRating = starDifficulty.Stars;
+
+            foreach (var counter in starCounters)
+                counter.Current = (float)starDifficulty.Stars;
+
             updateEzDisplay();
         }
 
@@ -1362,36 +1922,60 @@ namespace osu.Game.Screens.Select
                 updateKPS(ezAnalysisBindable.Value);
 
             if (chartDanBindable != null)
-                SkillsDan.ApplyChartDan(chartDanBindable.Value);
+            {
+                lastChartDan = chartDanBindable.Value;
+                foreach (var (_, dan) in skillsDans)
+                    dan.ApplyChartDan(lastChartDan);
+            }
 
             if (skillTagBindable != null)
-                DisplayTag.SetSkillTags(skillTagBindable.Value);
+            {
+                lastSkillTags = skillTagBindable.Value;
+                foreach (var tag in displayTags)
+                    tag.SetSkillTags(lastSkillTags);
+            }
         }
 
         private void updateKeyCount()
         {
-            if (Item == null)
+            if (Item == null || variantTexts.Count == 0)
                 return;
 
             var rulesetInstance = Ruleset.Value.CreateInstance();
 
             if (rulesetInstance.GameplayVariants.Count() > 1)
             {
-                if (scratchText != null)
+                string display = scratchText != null
+                    ? $"[{scratchText}] "
+                    : $"[{rulesetInstance.GetVariantName(rulesetInstance.GetVariantForBeatmap(Beatmap, Mods.Value))}] ";
+
+                foreach (var variantText in variantTexts)
                 {
-                    VariantText.Alpha = CurrentModeConfig.Elements.TryGetValue("KeyMode", out var kl) && !kl.Visible ? 0 : 1;
-                    VariantText.Text = LocalisableString.Interpolate($"[{scratchText}] ");
-                    VariantText.Colour = Colour4.LightPink.ToLinear();
-                    return;
+                    variantText.Text = LocalisableString.Interpolate($"{display}");
+                    variantText.Colour = Colour4.LightPink.ToLinear();
                 }
 
-                int variant = rulesetInstance.GetVariantForBeatmap(Beatmap, Mods.Value);
-                VariantText.Alpha = CurrentModeConfig.Elements.TryGetValue("KeyMode", out var layout) && !layout.Visible ? 0 : 1;
-                VariantText.Text = LocalisableString.Interpolate($"[{rulesetInstance.GetVariantName(variant)}] ");
-                VariantText.Colour = Colour4.LightPink.ToLinear();
+                // Respect per-instance visibility after setting text.
+                int idx = 0;
+                foreach (var instance in CurrentTypeConfig.Components)
+                {
+                    if (idx >= activeInstances.Count)
+                        break;
+
+                    if (!string.Equals(activeInstances[idx].Id, instance.Id, StringComparison.Ordinal))
+                        continue;
+
+                    if (instance.Type == "KeyMode")
+                        activeInstances[idx].Drawable.Alpha = instance.Visible ? 1 : 0;
+
+                    idx++;
+                }
             }
             else
-                VariantText.Alpha = 0;
+            {
+                foreach (var variantText in variantTexts)
+                    variantText.Alpha = 0;
+            }
         }
 
         protected override void Dispose(bool isDisposing)
@@ -1399,6 +1983,7 @@ namespace osu.Game.Screens.Select
             if (subscribedToBeatmapInvalidation)
                 BeatmapManager.OnInvalidated -= onWorkingBeatmapInvalidated;
 
+            clearLocalRankSubscriptions();
             clearStarDifficultyBinding();
             clearEzAnalysisBinding(resetDisplay: false);
             base.Dispose(isDisposing);
@@ -1425,9 +2010,7 @@ namespace osu.Game.Screens.Select
     /// </summary>
     public partial class EzCustomPanelBeatmap : EzCustomBeatmapCardPanelBase
     {
-        protected override bool IsGroupedMode => true;
-
-        protected override float GetTargetCardHeight(EzSongSelectCardStyle style) => style.DifficultyCardHeight;
+        public override EzSongSelectCardType CardType => EzSongSelectCardType.GroupedDifficulty;
 
         public EzCustomPanelBeatmap()
             : base(60f)
@@ -1440,92 +2023,17 @@ namespace osu.Game.Screens.Select
     /// </summary>
     public partial class EzCustomPanelBeatmapStandalone : EzCustomBeatmapCardPanelBase
     {
-        private ScheduledDelegate? scheduledBackgroundRetrieval;
-
-        protected override bool IsGroupedMode => false;
-
-        protected override float GetTargetCardHeight(EzSongSelectCardStyle style) => style.SingleCardHeight;
+        public override EzSongSelectCardType CardType => EzSongSelectCardType.FlatStandalone;
 
         public EzCustomPanelBeatmapStandalone()
             : base(20f)
         {
         }
 
-        protected override void BuildExtraCoverLayer(Container coverLayer)
-        {
-            coverLayer.Child = BeatmapCoverBackground = new PanelSetBackground();
-        }
-
-        protected override void BuildExtraHeaderElements(Container elementsContainer)
-        {
-            elementsContainer.AddRange(new Drawable[]
-            {
-                TitleText = new OsuSpriteText
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Heading2.With(typeface: Typeface.TitleAlternate, weight: FontWeight.Bold),
-                },
-                ArtistText = new OsuSpriteText
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Font = OsuFont.Style.Caption1.With(weight: FontWeight.SemiBold),
-                },
-                StatusPillSlot = new Container
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    AutoSizeAxes = Axes.Both,
-                    Child = StatusPill = new BeatmapSetOnlineStatusPill
-                    {
-                        Anchor = Anchor.TopLeft,
-                        Origin = Anchor.TopLeft,
-                        TextSize = OsuFont.Style.Caption2.Size,
-                        Animated = false,
-                    },
-                },
-            });
-        }
-
         protected override void LoadComplete()
         {
             base.LoadComplete();
             Selected.BindValueChanged(s => Expanded.Value = s.NewValue, true);
-        }
-
-        protected override void PrepareForUse()
-        {
-            base.PrepareForUse();
-
-            scheduledBackgroundRetrieval?.Cancel();
-            scheduledBackgroundRetrieval = Scheduler.AddDelayed(b =>
-            {
-                if (Item == null)
-                    return;
-
-                if (BeatmapCoverBackground != null)
-                    BeatmapCoverBackground.Beatmap = BeatmapManager.GetWorkingBeatmapIfNotCached(b);
-            }, Beatmap, BackgroundRetrievalDelayMs);
-
-            if (TitleText != null)
-                TitleText.Text = new RomanisableString(Beatmap.Metadata.TitleUnicode, Beatmap.Metadata.Title);
-
-            if (ArtistText != null)
-                ArtistText.Text = new RomanisableString(Beatmap.Metadata.ArtistUnicode, Beatmap.Metadata.Artist);
-
-            if (StatusPill != null)
-                StatusPill.Status = Beatmap.Status;
-        }
-
-        protected override void FreeAfterUse()
-        {
-            base.FreeAfterUse();
-
-            scheduledBackgroundRetrieval?.Cancel();
-            scheduledBackgroundRetrieval = null;
-            if (BeatmapCoverBackground != null)
-                BeatmapCoverBackground.Beatmap = null;
         }
     }
 }

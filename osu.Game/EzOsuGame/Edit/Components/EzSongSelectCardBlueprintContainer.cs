@@ -4,61 +4,165 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
-using osu.Framework.Graphics.Primitives;
-using osu.Framework.Graphics.Shapes;
-using osu.Framework.Graphics.UserInterface;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Input.Events;
-using osu.Game.Graphics.UserInterface;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets.Edit;
+using osu.Game.Screens.Edit;
 using osu.Game.Screens.Edit.Compose.Components;
+using osu.Game.Skinning;
 using osuTK;
-using osuTK.Graphics;
 
 namespace osu.Game.EzOsuGame.Edit.Components
 {
     /// <summary>
-    /// 选歌卡片蓝图层的单个可编辑元素条目。
+    /// 选歌卡片预览画布中的轻量 <see cref="ISerialisableDrawable"/> 代理容器：
+    /// 直接复用官方 <see cref="SkinBlueprint"/>、<see cref="AnchorOriginVisualiser"/>、
+    /// <see cref="SkinSelectionScaleHandler"/>、<see cref="SkinSelectionRotationHandler"/> 与 <see cref="SkinSelectionHandler"/>。
+    /// 仅用于预览编辑器，不挂载于运行期 <c>BeatmapCarousel</c> 面板池。
     /// </summary>
-    public sealed class EzSongSelectCardBlueprintItem
+    public partial class EzSongSelectCardBlueprintProxy : Container, ISerialisableDrawable
     {
-        public string Key { get; }
+        private Vector2 baseContentSize = new Vector2(24f, 16f);
+        private bool instanceVisible = true;
+        private bool isScaleOperationActive;
 
-        public Drawable Target { get; }
+        public string InstanceId { get; }
 
-        public EzSongSelectCardBlueprintItem(string key, Drawable target)
+        public string ComponentType { get; }
+
+        public Drawable VisualContent { get; }
+
+        public bool UsesFixedAnchor { get; set; } = true;
+
+        public override bool IsPresent => base.IsPresent && instanceVisible;
+
+        public bool CanBeSelected => instanceVisible;
+
+        public bool CanBeMoved => true;
+
+        public bool CanBeRotated => true;
+
+        public bool CanBeScaled(Axes axis) => true;
+
+        public EzSongSelectCardBlueprintProxy(string instanceId, string componentType, Drawable visualContent)
         {
-            Key = key;
-            Target = target;
+            InstanceId = instanceId;
+            ComponentType = componentType;
+            VisualContent = visualContent;
+            AutoSizeAxes = Axes.None;
+
+            visualContent.Anchor = Anchor.TopLeft;
+            visualContent.Origin = Anchor.TopLeft;
+            Child = visualContent;
+        }
+
+        public void SetScaleOperationActive(bool active) => isScaleOperationActive = active;
+
+        public void ApplyFromInstance(EzCardComponentInstance instance)
+        {
+            instanceVisible = instance.Visible;
+            Anchor = EzSongSelectCardConfig.ToFrameworkAnchor(instance.Anchor);
+            Origin = EzSongSelectCardConfig.ToFrameworkAnchor(instance.Origin);
+            Position = new Vector2(instance.X, instance.Y);
+            Scale = new Vector2(EzSongSelectCardConfig.ClampScale(instance.ScaleX), EzSongSelectCardConfig.ClampScale(instance.ScaleY));
+            Rotation = EzSongSelectCardConfig.NormalizeRotation(instance.Rotation);
+            Alpha = instance.Visible ? 1 : 0;
+
+            syncSizeToVisualContent();
+        }
+
+        public void CaptureToInstance(EzCardComponentInstance target)
+        {
+            float ratioX = baseContentSize.X > 0.001f ? Width / baseContentSize.X : 1f;
+            float ratioY = baseContentSize.Y > 0.001f ? Height / baseContentSize.Y : 1f;
+
+            target.X = MathF.Round(Position.X, 1);
+            target.Y = MathF.Round(Position.Y, 1);
+            target.ScaleX = MathF.Round(EzSongSelectCardConfig.ClampScale(Scale.X * ratioX), 3);
+            target.ScaleY = MathF.Round(EzSongSelectCardConfig.ClampScale(Scale.Y * ratioY), 3);
+            target.Rotation = MathF.Round(EzSongSelectCardConfig.NormalizeRotation(Rotation), 1);
+            target.Anchor = EzSongSelectCardConfig.FromFrameworkAnchor(Anchor);
+            target.Origin = EzSongSelectCardConfig.FromFrameworkAnchor(Origin);
+        }
+
+        public void ResetSizeToContentAndSyncScale()
+        {
+            if (baseContentSize.X > 0.001f && baseContentSize.Y > 0.001f)
+            {
+                float ratioX = Width / baseContentSize.X;
+                float ratioY = Height / baseContentSize.Y;
+                Scale = new Vector2(
+                    EzSongSelectCardConfig.ClampScale(Scale.X * ratioX),
+                    EzSongSelectCardConfig.ClampScale(Scale.Y * ratioY));
+                Size = baseContentSize;
+            }
+        }
+
+        private void syncSizeToVisualContent()
+        {
+            float contentW = Math.Max(16f, VisualContent.DrawWidth * MathF.Abs(VisualContent.Scale.X));
+            float contentH = Math.Max(16f, VisualContent.DrawHeight * MathF.Abs(VisualContent.Scale.Y));
+
+            if (contentW > 16f || contentH > 16f || (baseContentSize.X <= 16f && baseContentSize.Y <= 16f))
+            {
+                baseContentSize = new Vector2(contentW, contentH);
+                Size = baseContentSize;
+            }
+        }
+
+        protected override void UpdateAfterChildren()
+        {
+            base.UpdateAfterChildren();
+
+            if (!isScaleOperationActive)
+            {
+                float contentW = Math.Max(16f, VisualContent.DrawWidth * MathF.Abs(VisualContent.Scale.X));
+                float contentH = Math.Max(16f, VisualContent.DrawHeight * MathF.Abs(VisualContent.Scale.Y));
+
+                if (MathF.Abs(contentW - baseContentSize.X) > 0.5f || MathF.Abs(contentH - baseContentSize.Y) > 0.5f)
+                {
+                    baseContentSize = new Vector2(contentW, contentH);
+                    Size = baseContentSize;
+                }
+            }
         }
     }
 
     /// <summary>
-    /// 轻量选歌卡片蓝图容器：支持点击选中、拖拽改 X/Y、右键 9 宫格 Anchor/Origin 菜单及删除隐藏（Visible = false）。
-    /// 不依赖 <c>SkinnableContainer</c> 或 <c>EzSkinJsonSession</c>。
+    /// 选歌卡片蓝图容器：仿照 <see cref="EzSkinEditorHudBlueprintContainer"/>，
+    /// 直接复用 <see cref="SkinBlueprint"/>（含 <see cref="AnchorOriginVisualiser"/>）、
+    /// <see cref="SkinSelectionScaleHandler"/>、<see cref="SkinSelectionRotationHandler"/> 与 <see cref="SkinSelectionHandler"/>。
     /// </summary>
-    public partial class EzSongSelectCardBlueprintContainer : BlueprintContainer<EzSongSelectCardBlueprintItem>
+    public partial class EzSongSelectCardBlueprintContainer : BlueprintContainer<ISerialisableDrawable>
     {
         private readonly SelectionSource selection;
-        private readonly List<EzSongSelectCardBlueprintItem> items = new List<EzSongSelectCardBlueprintItem>();
-        private readonly Action<string, Vector2>? onPositionChanged;
-        private readonly Action<string, Anchor>? onAnchorChanged;
-        private readonly Action<string, Anchor>? onOriginChanged;
-        private readonly Action<string>? onDeleteRequested;
+        private readonly List<ISerialisableDrawable> registeredItems = new List<ISerialisableDrawable>();
+        private readonly Action<IReadOnlyList<EzSongSelectCardBlueprintProxy>>? onTransformCommitted;
+        private readonly Action<IReadOnlyList<string>>? onDeleteRequested;
+        private readonly Action<IReadOnlyList<string>>? onBringToFrontRequested;
+        private readonly Action<IReadOnlyList<string>>? onSendToBackRequested;
+
+        [Cached(typeof(IEditorChangeHandler))]
+        private readonly CardEditorChangeHandler changeHandler;
 
         public EzSongSelectCardBlueprintContainer(
-            BindableList<EzSongSelectCardBlueprintItem> selection,
-            Action<string, Vector2>? onPositionChanged = null,
-            Action<string, Anchor>? onAnchorChanged = null,
-            Action<string, Anchor>? onOriginChanged = null,
-            Action<string>? onDeleteRequested = null)
+            BindableList<ISerialisableDrawable> selection,
+            Action<IReadOnlyList<EzSongSelectCardBlueprintProxy>>? onTransformCommitted = null,
+            Action<IReadOnlyList<string>>? onDeleteRequested = null,
+            Action<IReadOnlyList<string>>? onBringToFrontRequested = null,
+            Action<IReadOnlyList<string>>? onSendToBackRequested = null)
         {
             this.selection = new SelectionSource(selection);
-            this.onPositionChanged = onPositionChanged;
-            this.onAnchorChanged = onAnchorChanged;
-            this.onOriginChanged = onOriginChanged;
+            this.onTransformCommitted = onTransformCommitted;
             this.onDeleteRequested = onDeleteRequested;
+            this.onBringToFrontRequested = onBringToFrontRequested;
+            this.onSendToBackRequested = onSendToBackRequested;
+            changeHandler = new CardEditorChangeHandler(commitCurrentItems);
             RelativeSizeAxes = Axes.Both;
         }
 
@@ -67,11 +171,51 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// </summary>
         private sealed class SelectionSource
         {
-            public readonly BindableList<EzSongSelectCardBlueprintItem> Value;
+            public readonly BindableList<ISerialisableDrawable> Value;
 
-            public SelectionSource(BindableList<EzSongSelectCardBlueprintItem> value)
+            public SelectionSource(BindableList<ISerialisableDrawable> value)
             {
                 Value = value;
+            }
+        }
+
+        private sealed class CardEditorChangeHandler : IEditorChangeHandler
+        {
+            private readonly Action onCommitted;
+            private int changeDepth;
+
+            public event Action? OnStateChange;
+
+            public CardEditorChangeHandler(Action onCommitted)
+            {
+                this.onCommitted = onCommitted;
+            }
+
+            public void BeginChange() => changeDepth++;
+
+            public void EndChange()
+            {
+                if (changeDepth > 0)
+                    changeDepth--;
+
+                if (changeDepth == 0)
+                {
+                    onCommitted();
+                    OnStateChange?.Invoke();
+                }
+            }
+
+            public void SaveState()
+            {
+                if (changeDepth == 0)
+                {
+                    onCommitted();
+                    OnStateChange?.Invoke();
+                }
+            }
+
+            public void RestoreState(int direction)
+            {
             }
         }
 
@@ -81,212 +225,145 @@ namespace osu.Game.EzOsuGame.Edit.Components
             SelectedItems.BindTo(selection.Value);
         }
 
-        public void SetItems(IEnumerable<EzSongSelectCardBlueprintItem> newItems)
+        public void SetItems(IEnumerable<EzSongSelectCardBlueprintProxy> newItems)
         {
-            foreach (var existing in items.ToArray())
+            foreach (var existing in registeredItems.ToArray())
                 RemoveBlueprintFor(existing);
 
-            items.Clear();
+            registeredItems.Clear();
 
             foreach (var item in newItems)
             {
-                items.Add(item);
+                registeredItems.Add(item);
                 AddBlueprintFor(item);
             }
         }
 
-        public void SelectByKey(string? key)
+        public void SelectById(string? instanceId)
         {
             SelectedItems.Clear();
 
-            if (string.IsNullOrEmpty(key))
+            if (string.IsNullOrEmpty(instanceId))
                 return;
 
-            var match = items.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.Ordinal));
+            var match = registeredItems
+                .OfType<EzSongSelectCardBlueprintProxy>()
+                .FirstOrDefault(p => string.Equals(p.InstanceId, instanceId, StringComparison.Ordinal));
+
             if (match != null)
                 SelectedItems.Add(match);
         }
 
-        protected override void SelectAll()
+        private void commitCurrentItems()
         {
-            SelectedItems.AddRange(items.Except(SelectedItems).ToArray());
+            var proxies = registeredItems.OfType<EzSongSelectCardBlueprintProxy>().ToArray();
+            if (proxies.Length == 0)
+                return;
+
+            foreach (var proxy in proxies)
+                proxy.ResetSizeToContentAndSyncScale();
+
+            onTransformCommitted?.Invoke(proxies);
         }
 
-        protected override bool TryMoveBlueprints(DragEvent e, IList<(SelectionBlueprint<EzSongSelectCardBlueprintItem> blueprint, Vector2[] originalSnapPositions)> blueprints)
+        protected override void SelectAll()
+        {
+            SelectedItems.AddRange(registeredItems.Except(SelectedItems).ToArray());
+        }
+
+        protected override bool TryMoveBlueprints(DragEvent e, IList<(SelectionBlueprint<ISerialisableDrawable> blueprint, Vector2[] originalSnapPositions)> blueprints)
         {
             if (blueprints.Count == 0)
                 return false;
 
             Vector2 screenSpaceDelta = e.ScreenSpaceMousePosition - e.ScreenSpaceLastMousePosition;
-            return SelectionHandler.HandleMovement(new MoveSelectionEvent<EzSongSelectCardBlueprintItem>(blueprints[0].blueprint, screenSpaceDelta));
+            return SelectionHandler.HandleMovement(new MoveSelectionEvent<ISerialisableDrawable>(blueprints[0].blueprint, screenSpaceDelta));
         }
 
-        protected override SelectionHandler<EzSongSelectCardBlueprintItem> CreateSelectionHandler() =>
+        protected override SelectionHandler<ISerialisableDrawable> CreateSelectionHandler() =>
             new EzSongSelectCardSelectionHandler
             {
-                OnPositionChanged = onPositionChanged,
-                OnAnchorChanged = onAnchorChanged,
-                OnOriginChanged = onOriginChanged,
-                OnDeleteRequested = onDeleteRequested,
+                OnTransformCommitted = commitCurrentItems,
+                OnDeleteRequested = ids => onDeleteRequested?.Invoke(ids),
+                OnBringToFrontRequested = ids => onBringToFrontRequested?.Invoke(ids),
+                OnSendToBackRequested = ids => onSendToBackRequested?.Invoke(ids),
             };
 
-        protected override SelectionBlueprint<EzSongSelectCardBlueprintItem> CreateBlueprintFor(EzSongSelectCardBlueprintItem item)
-            => new EzSongSelectCardSelectionBlueprint(item);
+        protected override SelectionBlueprint<ISerialisableDrawable> CreateBlueprintFor(ISerialisableDrawable component)
+            => new SkinBlueprint(component);
+    }
 
-        private partial class EzSongSelectCardSelectionBlueprint : SelectionBlueprint<EzSongSelectCardBlueprintItem>
+    /// <summary>
+    /// 复用官方 <see cref="SkinSelectionHandler"/> 的旋转/缩放/翻转手柄、9 宫格 Anchor/Origin 右键菜单与重置项，
+    /// 仅把真删除与 Z-order 调整接回选歌卡片多实例列表。
+    /// </summary>
+    public partial class EzSongSelectCardSelectionHandler : SkinSelectionHandler
+    {
+        public Action? OnTransformCommitted { get; set; }
+
+        public Action<IReadOnlyList<string>>? OnDeleteRequested { get; set; }
+
+        public Action<IReadOnlyList<string>>? OnBringToFrontRequested { get; set; }
+
+        public Action<IReadOnlyList<string>>? OnSendToBackRequested { get; set; }
+
+        protected override BindableList<ISerialisableDrawable> TransformSelectionSource => SelectedItems;
+
+        public override bool HandleMovement(MoveSelectionEvent<ISerialisableDrawable> moveEvent)
         {
-            private readonly Box outlineTop;
-            private readonly Box outlineBottom;
-            private readonly Box outlineLeft;
-            private readonly Box outlineRight;
-            private readonly Box hoverFill;
+            bool moved = base.HandleMovement(moveEvent);
+            if (moved)
+                OnTransformCommitted?.Invoke();
 
-            public override bool IsSelectable => Item.Target.Alpha > 0;
-
-            public EzSongSelectCardSelectionBlueprint(EzSongSelectCardBlueprintItem item)
-                : base(item)
-            {
-                RelativeSizeAxes = Axes.None;
-
-                InternalChildren = new Drawable[]
-                {
-                    hoverFill = new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = Color4.White,
-                        Alpha = 0,
-                    },
-                    outlineTop = new Box { RelativeSizeAxes = Axes.X, Height = 1.5f, Anchor = Anchor.TopLeft, Origin = Anchor.TopLeft },
-                    outlineBottom = new Box { RelativeSizeAxes = Axes.X, Height = 1.5f, Anchor = Anchor.BottomLeft, Origin = Anchor.BottomLeft },
-                    outlineLeft = new Box { RelativeSizeAxes = Axes.Y, Width = 1.5f, Anchor = Anchor.TopLeft, Origin = Anchor.TopLeft },
-                    outlineRight = new Box { RelativeSizeAxes = Axes.Y, Width = 1.5f, Anchor = Anchor.TopRight, Origin = Anchor.TopRight },
-                };
-            }
-
-            protected override void Update()
-            {
-                base.Update();
-
-                if (Item.Target.Parent == null)
-                {
-                    Alpha = 0;
-                    return;
-                }
-
-                Quad quad = Item.Target.ScreenSpaceDrawQuad;
-                Vector2 topLeft = Parent!.ToLocalSpace(quad.TopLeft);
-                Vector2 bottomRight = Parent.ToLocalSpace(quad.BottomRight);
-                Vector2 size = bottomRight - topLeft;
-
-                Position = topLeft - new Vector2(2);
-                Size = new Vector2(Math.Max(16, size.X + 4), Math.Max(16, size.Y + 4));
-
-                bool visible = Item.Target.Alpha > 0;
-                Alpha = visible ? 1 : 0;
-
-                Color4 borderColour = IsSelected
-                    ? new Color4(0.29f, 0.76f, 1f, 1f)
-                    : IsHovered
-                        ? new Color4(1f, 0.9f, 0.35f, 0.9f)
-                        : new Color4(1f, 1f, 1f, 0.18f);
-
-                outlineTop.Colour = borderColour;
-                outlineBottom.Colour = borderColour;
-                outlineLeft.Colour = borderColour;
-                outlineRight.Colour = borderColour;
-                hoverFill.Alpha = IsSelected ? 0.10f : IsHovered ? 0.06f : 0f;
-            }
-
-            public override bool ReceivePositionalInputAt(Vector2 screenSpacePos) =>
-                Item.Target.Alpha > 0 && base.ReceivePositionalInputAt(screenSpacePos);
-
-            public override Vector2 ScreenSpaceSelectionPoint => Item.Target.ScreenSpaceDrawQuad.Centre;
+            return moved;
         }
 
-        private partial class EzSongSelectCardSelectionHandler : SelectionHandler<EzSongSelectCardBlueprintItem>
+        public override bool HandleFlip(Direction direction, bool flipOverOrigin)
         {
-            private static readonly (Anchor Anchor, string Label)[] anchor_grid =
-            {
-                (Anchor.TopLeft, "左上 (TopLeft)"),
-                (Anchor.TopCentre, "中上 (TopCentre)"),
-                (Anchor.TopRight, "右上 (TopRight)"),
-                (Anchor.CentreLeft, "左中 (CentreLeft)"),
-                (Anchor.Centre, "居中 (Centre)"),
-                (Anchor.CentreRight, "右中 (CentreRight)"),
-                (Anchor.BottomLeft, "左下 (BottomLeft)"),
-                (Anchor.BottomCentre, "中下 (BottomCentre)"),
-                (Anchor.BottomRight, "右下 (BottomRight)"),
-            };
+            bool flipped = base.HandleFlip(direction, flipOverOrigin);
+            if (flipped)
+                OnTransformCommitted?.Invoke();
 
-            public Action<string, Vector2>? OnPositionChanged { get; set; }
+            return flipped;
+        }
 
-            public Action<string, Anchor>? OnAnchorChanged { get; set; }
+        protected override void DeleteItems(IEnumerable<ISerialisableDrawable> items)
+        {
+            string[] ids = items
+                .OfType<EzSongSelectCardBlueprintProxy>()
+                .Select(p => p.InstanceId)
+                .ToArray();
 
-            public Action<string, Anchor>? OnOriginChanged { get; set; }
+            if (ids.Length == 0)
+                return;
 
-            public Action<string>? OnDeleteRequested { get; set; }
+            OnDeleteRequested?.Invoke(ids);
+        }
 
-            public override bool HandleMovement(MoveSelectionEvent<EzSongSelectCardBlueprintItem> moveEvent)
-            {
-                if (SelectedItems.Count == 0)
-                    return false;
+        protected override void BringSelectionToFront()
+        {
+            string[] ids = SelectedItems
+                .OfType<EzSongSelectCardBlueprintProxy>()
+                .Select(p => p.InstanceId)
+                .ToArray();
 
-                var firstTarget = SelectedItems[0].Target;
-                if (firstTarget.Parent == null)
-                    return false;
+            if (ids.Length == 0)
+                return;
 
-                Vector2 localDelta = firstTarget.Parent.ToLocalSpace(moveEvent.ScreenSpaceDelta) - firstTarget.Parent.ToLocalSpace(Vector2.Zero);
+            OnBringToFrontRequested?.Invoke(ids);
+        }
 
-                foreach (var item in SelectedItems)
-                {
-                    Vector2 nextPos = item.Target.Position + localDelta;
-                    item.Target.Position = nextPos;
-                    OnPositionChanged?.Invoke(item.Key, nextPos);
-                }
+        protected override void SendSelectionToBack()
+        {
+            string[] ids = SelectedItems
+                .OfType<EzSongSelectCardBlueprintProxy>()
+                .Select(p => p.InstanceId)
+                .ToArray();
 
-                return true;
-            }
+            if (ids.Length == 0)
+                return;
 
-            protected override void DeleteItems(IEnumerable<EzSongSelectCardBlueprintItem> items)
-            {
-                foreach (var item in items.ToArray())
-                    OnDeleteRequested?.Invoke(item.Key);
-            }
-
-            protected override IEnumerable<MenuItem> GetContextMenuItemsForSelection(IEnumerable<SelectionBlueprint<EzSongSelectCardBlueprintItem>> selection)
-            {
-                var selected = SelectedItems.ToArray();
-                if (selected.Length == 0)
-                    yield break;
-
-                yield return new OsuMenuItem("锚点 (Anchor)")
-                {
-                    Items = anchor_grid.Select(entry => (MenuItem)new OsuMenuItem(
-                        entry.Label,
-                        selected.Length == 1 && selected[0].Target.Anchor == entry.Anchor ? MenuItemType.Highlighted : MenuItemType.Standard,
-                        () =>
-                        {
-                            foreach (var item in selected)
-                                OnAnchorChanged?.Invoke(item.Key, entry.Anchor);
-                        })).ToArray(),
-                };
-
-                yield return new OsuMenuItem("原点 (Origin)")
-                {
-                    Items = anchor_grid.Select(entry => (MenuItem)new OsuMenuItem(
-                        entry.Label,
-                        selected.Length == 1 && selected[0].Target.Origin == entry.Anchor ? MenuItemType.Highlighted : MenuItemType.Standard,
-                        () =>
-                        {
-                            foreach (var item in selected)
-                                OnOriginChanged?.Invoke(item.Key, entry.Anchor);
-                        })).ToArray(),
-                };
-
-                yield return new OsuMenuItemSpacer();
-
-                yield return new OsuMenuItem("隐藏组件 (Visible = false)", MenuItemType.Destructive, () => DeleteItems(selected));
-            }
+            OnSendToBackRequested?.Invoke(ids);
         }
     }
 }

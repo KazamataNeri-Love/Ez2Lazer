@@ -117,21 +117,23 @@ namespace osu.Game.Screens.Select
         private void refilterForCustomCardChange() => FilterAsync(clearExistingPanels: true);
 
         private static bool requiresCustomCardRefilter(EzSongSelectCardConfig previous, EzSongSelectCardConfig next) =>
-            requiresStyleRefilter(previous.Grouped.Style, next.Grouped.Style)
-            || requiresStyleRefilter(previous.Flat.Style, next.Flat.Style);
+            previous.GroupedSet.Height != next.GroupedSet.Height
+            || previous.GroupedDifficulty.Height != next.GroupedDifficulty.Height
+            || previous.FlatStandalone.Height != next.FlatStandalone.Height
+            || requiresLayoutRefilter(previous.Layout, next.Layout);
 
-        private static bool requiresStyleRefilter(EzSongSelectCardStyle previous, EzSongSelectCardStyle next) =>
-            previous.SetCardHeight != next.SetCardHeight
-            || previous.DifficultyCardHeight != next.DifficultyCardHeight
-            || previous.SingleCardHeight != next.SingleCardHeight
-            || previous.SpacingSetToSet != next.SpacingSetToSet
+        private static bool requiresLayoutRefilter(EzSongSelectLayoutConfig previous, EzSongSelectLayoutConfig next) =>
+            previous.SpacingSetToSet != next.SpacingSetToSet
             || previous.SpacingSetToDifficulty != next.SpacingSetToDifficulty
             || previous.SpacingDifficultyToDifficulty != next.SpacingDifficultyToDifficulty
             || previous.SpacingDifficultyToSet != next.SpacingDifficultyToSet
             || previous.SpacingSingleToSingle != next.SpacingSingleToSingle
-            || previous.XOffsetMode != next.XOffsetMode
-            || previous.XOffsetBase != next.XOffsetBase
-            || previous.XOffsetFactor != next.XOffsetFactor;
+            || previous.GroupedXOffsetMode != next.GroupedXOffsetMode
+            || previous.GroupedXOffsetBase != next.GroupedXOffsetBase
+            || previous.GroupedXOffsetFactor != next.GroupedXOffsetFactor
+            || previous.FlatXOffsetMode != next.FlatXOffsetMode
+            || previous.FlatXOffsetBase != next.FlatXOffsetBase
+            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor;
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationDifficultyCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationPpCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private static readonly IReadOnlyDictionary<BeatmapInfo, double> empty_operation_difficulties = new Dictionary<BeatmapInfo, double>();
@@ -1672,7 +1674,7 @@ namespace osu.Game.Screens.Select
         private double visiblePanelCountBetweenItems(CarouselItem item1, CarouselItem item2)
         {
             float referenceHeight = customCardEnabled?.Value == true
-                ? Math.Max(1f, grouping.BeatmapSetsGroupedTogether ? customCardConfig.Grouped.Style.SetCardHeight : customCardConfig.Flat.Style.SingleCardHeight)
+                ? Math.Max(1f, grouping.BeatmapSetsGroupedTogether ? customCardConfig.GroupedSet.Height : customCardConfig.FlatStandalone.Height)
                 : PanelBeatmapSet.HEIGHT;
 
             return Math.Ceiling(Math.Abs(item1.CarouselYPosition - item2.CarouselYPosition) / referenceHeight);
