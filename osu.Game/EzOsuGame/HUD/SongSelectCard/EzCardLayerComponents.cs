@@ -15,10 +15,12 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Platform;
 using osu.Game.Beatmaps;
+using osu.Game.Beatmaps.Drawables;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Skills;
 using osu.Game.EzOsuGame.Skills.Dan;
+using osu.Game.EzOsuGame.UI;
 using osu.Game.Graphics;
 using osu.Game.Scoring;
 using osu.Game.Screens.Select;
@@ -152,19 +154,38 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     }
 
     /// <summary>
-    /// 卡片封面层，复用真实 <see cref="PanelSetBackground"/>，允许 X/Y 双轴自由缩放（绝不锁死 Scale.Y = 1）。
+    /// 卡片封面层，读取完整 Beatmap 背景并保持原图构图。
     /// </summary>
     public partial class EzCardCoverElement : EzCardComponentBase
     {
-        private readonly PanelSetBackground coverBackground;
+        [SettingSource("封面圆角半径 (CornerRadius)", "只裁切封面图片的圆角半径（px）。")]
+        public new BindableFloat CornerRadius { get; } = new BindableFloat(10f)
+        {
+            MinValue = 0f,
+            MaxValue = EzSongSelectCardConfig.MAX_CORNER_RADIUS,
+            Precision = 1f,
+        };
 
         [Resolved(canBeNull: true)]
         private IBindable<WorkingBeatmap>? workingBeatmap { get; set; }
 
+        private readonly Container clipContainer;
+        private readonly FullBeatmapCover coverBackground;
+        private IBindable<EzMaterialUiMode>? materialUiMode;
+        private WorkingBeatmap? currentBeatmap;
+        private bool coverHidden;
+
         public WorkingBeatmap? CurrentBeatmap
         {
-            get => coverBackground.Beatmap;
-            set => coverBackground.Beatmap = value;
+            get => currentBeatmap;
+            set
+            {
+                if (getBackgroundFileHash(currentBeatmap) == getBackgroundFileHash(value))
+                    return;
+
+                currentBeatmap = value;
+                updateCoverSource();
+            }
         }
 
         public EzCardCoverElement()
@@ -173,20 +194,98 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             Anchor = Anchor.CentreRight;
             Origin = Anchor.CentreRight;
 
-            InternalChild = coverBackground = new PanelSetBackground();
+            InternalChild = clipContainer = new Container
+            {
+                RelativeSizeAxes = Axes.Both,
+                Masking = true,
+                MaskingSmoothness = 2f,
+                CornerRadius = CornerRadius.Value,
+                Child = coverBackground = new FullBeatmapCover
+                {
+                    RelativeSizeAxes = Axes.Both,
+                },
+            };
         }
 
         [BackgroundDependencyLoader]
-        private void load()
+        private void load(Ez2ConfigManager ezConfig)
         {
-            if (coverBackground.Beatmap == null && workingBeatmap != null)
-                coverBackground.Beatmap = workingBeatmap.Value;
+            materialUiMode = ezConfig.GetBindable<EzMaterialUiMode>(Ez2Setting.MaterialUiMode);
+
+            if (workingBeatmap != null)
+                currentBeatmap = workingBeatmap.Value;
+
+            coverHidden = materialUiMode != null && EzMaterialOverlayAlpha.IsEnabled(materialUiMode.Value);
+            updateCoverSource();
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            CornerRadius.BindValueChanged(e => clipContainer.CornerRadius = e.NewValue, true);
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+
+            if (materialUiMode == null)
+                return;
+
+            bool shouldHide = EzMaterialOverlayAlpha.IsEnabled(materialUiMode.Value);
+            if (shouldHide == coverHidden)
+                return;
+
+            coverHidden = shouldHide;
+            updateCoverSource();
         }
 
         public override void ApplyBeatmapData(BeatmapInfo beatmap, WorkingBeatmap? workingBeatmap, double starRating, double pp, double avgKps, double maxKps, EzChartDanVerdict? chartDan, EzSkillTag[]? skillTags)
         {
             if (workingBeatmap != null)
-                coverBackground.Beatmap = workingBeatmap;
+                CurrentBeatmap = workingBeatmap;
+        }
+
+        private void updateCoverSource() => coverBackground.Model = coverHidden ? null : currentBeatmap;
+
+        private static string? getBackgroundFileHash(WorkingBeatmap? working)
+            => working?.BeatmapSetInfo.GetFile(working.Metadata.BackgroundFile)?.File.Hash;
+
+        private partial class FullBeatmapCover : ModelBackedDrawable<WorkingBeatmap>
+        {
+            private const double unload_delay = 10000;
+
+            public new WorkingBeatmap? Model
+            {
+                get => base.Model;
+                set => base.Model = value;
+            }
+
+            protected override double LoadDelay => 50;
+
+            protected override double TransformDuration => 400;
+
+            protected override DelayedLoadWrapper CreateDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad) =>
+                new DelayedLoadUnloadWrapper(createContentFunc, timeBeforeLoad, unload_delay)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                };
+
+            protected override Drawable CreateDrawable(WorkingBeatmap? model)
+            {
+                if (model == null)
+                    return Empty();
+
+                return new BeatmapBackgroundSprite(model)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Anchor = Anchor.Centre,
+                    Origin = Anchor.Centre,
+                    FillMode = FillMode.Fit,
+                    Alpha = 0.7f,
+                };
+            }
         }
     }
 

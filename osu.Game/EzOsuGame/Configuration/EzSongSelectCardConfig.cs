@@ -59,6 +59,7 @@ namespace osu.Game.EzOsuGame.Configuration
         public float SetCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET;
         public float DifficultyCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY;
         public float SingleCardHeight { get; set; } = EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_STANDALONE;
+        public float SelectedAnimationOffset { get; set; }
 
         public float SpacingSetToSet { get; set; } = 4f;
         public float SpacingSetToDifficulty { get; set; } = 4f;
@@ -79,6 +80,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetCardHeight = EzSongSelectCardConfig.ClampFinite(SetCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET);
             DifficultyCardHeight = EzSongSelectCardConfig.ClampFinite(DifficultyCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY);
             SingleCardHeight = EzSongSelectCardConfig.ClampFinite(SingleCardHeight, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT, EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_STANDALONE);
+            SelectedAnimationOffset = EzSongSelectCardConfig.ClampFinite(SelectedAnimationOffset, -1000f, 1000f, 0f);
 
             SpacingSetToSet = EzSongSelectCardConfig.ClampFinite(SpacingSetToSet, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
             SpacingSetToDifficulty = EzSongSelectCardConfig.ClampFinite(SpacingSetToDifficulty, 0f, EzSongSelectCardConfig.MAX_SPACING, 4f);
@@ -104,6 +106,7 @@ namespace osu.Game.EzOsuGame.Configuration
             SetCardHeight = SetCardHeight,
             DifficultyCardHeight = DifficultyCardHeight,
             SingleCardHeight = SingleCardHeight,
+            SelectedAnimationOffset = SelectedAnimationOffset,
             SpacingSetToSet = SpacingSetToSet,
             SpacingSetToDifficulty = SpacingSetToDifficulty,
             SpacingDifficultyToDifficulty = SpacingDifficultyToDifficulty,

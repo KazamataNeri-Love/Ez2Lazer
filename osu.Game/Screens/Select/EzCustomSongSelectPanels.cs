@@ -91,6 +91,29 @@ namespace osu.Game.Screens.Select
                 _ => defaultXOffset,
             };
         }
+
+        public static float CalculatePanelXOffset(
+            EzSongSelectCardXOffsetMode mode,
+            float baseOffset,
+            float factor,
+            float defaultPanelXOffset,
+            float distanceIndex,
+            float selectedAnimationOffset,
+            bool isSelectedOrExpanded,
+            bool isKeyboardSelected,
+            bool isDifficultyOrStandalone)
+        {
+            float defaultSelectedOffset = Panel.CalculateXOffset(defaultPanelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);
+            float stateOffset = Panel.CalculateXOffset(defaultPanelXOffset, isSelectedOrExpanded, isKeyboardSelected, isDifficultyOrStandalone);
+
+            float formulaOffset = mode == EzSongSelectCardXOffsetMode.Default
+                ? defaultSelectedOffset
+                : CalculateXOffset(mode, baseOffset, factor, defaultSelectedOffset, distanceIndex);
+
+            return formulaOffset
+                   + stateOffset - defaultSelectedOffset
+                   + (isSelectedOrExpanded ? selectedAnimationOffset : 0f);
+        }
     }
 
     /// <summary>
@@ -108,6 +131,11 @@ namespace osu.Game.Screens.Select
         private EzLayoutContainer layoutContainer = null!;
         private IEzCardDataReceiver[] receivers = Array.Empty<IEzCardDataReceiver>();
         private bool subscribedToConfigChanged;
+        private bool lastSelected;
+        private bool lastKeyboardSelected;
+        private bool lastExpanded;
+        private float lastDistanceIndex = float.NaN;
+        private double offsetAnimationUntil;
 
         public abstract EzSongSelectCardType CardType { get; }
 
@@ -132,7 +160,16 @@ namespace osu.Game.Screens.Select
             {
                 RelativeSizeAxes = Axes.Both,
             };
-            layoutContainer.OnComponentsLoaded += _ => cacheReceivers();
+            layoutContainer.OnComponentsLoaded += _ =>
+            {
+                cacheReceivers();
+                syncHeightAndCornerRadius();
+
+                if (Item != null)
+                    ReapplyCurrentData();
+
+                RefreshXOffset();
+            };
 
             Content.Child = new Container
             {
@@ -163,8 +200,7 @@ namespace osu.Game.Screens.Select
 
                 layoutContainer.LoadFromStore();
                 syncHeightAndCornerRadius();
-                cacheReceivers();
-                ReapplyCurrentData();
+                RefreshXOffset();
             });
         }
 
@@ -221,18 +257,55 @@ namespace osu.Game.Screens.Select
         {
             base.Update();
 
+            if (Item == null)
+                return;
+
+            var layout = CurrentConfig.Layout;
+            bool selectedOrExpanded = Expanded.Value || Selected.Value;
+            bool isDifficultyOrStandalone = CardType is EzSongSelectCardType.GroupedDifficulty or EzSongSelectCardType.FlatStandalone;
+            float targetHeight = Math.Max(1f, Carousel.GetCustomCardHeight(CardType));
+            float distanceIndex = (float)((Item.CarouselYPosition - Carousel.CurrentSelectionYPosition) / targetHeight);
+
+            bool stateChanged = selectedOrExpanded != (lastExpanded || lastSelected)
+                                || KeyboardSelected.Value != lastKeyboardSelected;
+            bool distanceChanged = !float.IsFinite(lastDistanceIndex) || Math.Abs(distanceIndex - lastDistanceIndex) > 0.001f;
+
+            if (stateChanged)
+            {
+                RefreshXOffset();
+                offsetAnimationUntil = Time.Current + DURATION;
+            }
+            else if (distanceChanged && Time.Current >= offsetAnimationUntil)
+                RefreshXOffset(animated: false);
+
+            lastSelected = Selected.Value;
+            lastKeyboardSelected = KeyboardSelected.Value;
+            lastExpanded = Expanded.Value;
+            lastDistanceIndex = distanceIndex;
+        }
+
+        protected override float CalculateTargetXOffset()
+        {
+            if (Item == null)
+                return base.CalculateTargetXOffset();
+
             var layout = CurrentConfig.Layout;
             var mode = IsGroupedMode ? layout.GroupedXOffsetMode : layout.FlatXOffsetMode;
+            float baseOffset = IsGroupedMode ? layout.GroupedXOffsetBase : layout.FlatXOffsetBase;
+            float factor = IsGroupedMode ? layout.GroupedXOffsetFactor : layout.FlatXOffsetFactor;
+            float targetHeight = Math.Max(1f, Carousel.GetCustomCardHeight(CardType));
+            float distanceIndex = (float)((Item.CarouselYPosition - Carousel.CurrentSelectionYPosition) / targetHeight);
 
-            if (mode != EzSongSelectCardXOffsetMode.Default && Item != null)
-            {
-                float targetHeight = Math.Max(1f, Carousel.GetCustomCardHeight(CardType));
-                double selectedY = Carousel.CurrentSelectionYPosition;
-                float distanceIndex = (float)((Item.CarouselYPosition - selectedY) / targetHeight);
-                float baseOffset = IsGroupedMode ? layout.GroupedXOffsetBase : layout.FlatXOffsetBase;
-                float factor = IsGroupedMode ? layout.GroupedXOffsetFactor : layout.FlatXOffsetFactor;
-                TopLevelContent.X = EzCustomCardLayoutCalculator.CalculateXOffset(mode, baseOffset, factor, TopLevelContent.X, distanceIndex);
-            }
+            return EzCustomCardLayoutCalculator.CalculatePanelXOffset(
+                mode,
+                baseOffset,
+                factor,
+                PanelXOffset,
+                distanceIndex,
+                layout.SelectedAnimationOffset,
+                Expanded.Value || Selected.Value,
+                KeyboardSelected.Value,
+                CardType is EzSongSelectCardType.GroupedDifficulty or EzSongSelectCardType.FlatStandalone);
         }
 
         protected override void Dispose(bool isDisposing)

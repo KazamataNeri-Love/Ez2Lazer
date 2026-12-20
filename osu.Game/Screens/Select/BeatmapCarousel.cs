@@ -149,7 +149,8 @@ namespace osu.Game.Screens.Select
             || previous.GroupedXOffsetFactor != next.GroupedXOffsetFactor
             || previous.FlatXOffsetMode != next.FlatXOffsetMode
             || previous.FlatXOffsetBase != next.FlatXOffsetBase
-            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor;
+            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor
+            || previous.SelectedAnimationOffset != next.SelectedAnimationOffset;
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationDifficultyCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationPpCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private static readonly IReadOnlyDictionary<BeatmapInfo, double> empty_operation_difficulties = new Dictionary<BeatmapInfo, double>();

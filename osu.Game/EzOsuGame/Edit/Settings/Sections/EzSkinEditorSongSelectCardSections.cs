@@ -25,7 +25,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
     }
 
     /// <summary>
-    /// 「谱面布局」小节：启用总开关、三类卡片高度、5 组间距与 Grouped/Flat X 轴偏移公式。
+    /// 「谱面布局」小节：启用总开关、三类卡片高度、5 组间距、X 轴偏移公式与选中动画偏移。
     /// </summary>
     public partial class EzSongSelectCardLayoutSection : EzSkinEditorSettingsGroup
     {
@@ -50,6 +50,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         private readonly Bindable<EzSongSelectCardXOffsetMode> xOffsetModeBindable = new Bindable<EzSongSelectCardXOffsetMode>(EzSongSelectCardXOffsetMode.Default);
         private readonly BindableFloat xOffsetBaseBindable = new BindableFloat { MinValue = -300f, MaxValue = 300f, Precision = 1f };
         private readonly BindableFloat xOffsetFactorBindable = new BindableFloat { MinValue = -50f, MaxValue = 50f, Precision = 0.5f };
+        private readonly BindableFloat selectedAnimationOffsetBindable = new BindableFloat { MinValue = -1000f, MaxValue = 1000f, Precision = 1f };
 
         private EzSongSelectCardConfig currentConfig = new EzSongSelectCardConfig();
         private bool suppressWrite;
@@ -143,6 +144,12 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                     Current = xOffsetFactorBindable,
                     KeyboardStep = 0.5f,
                 },
+                new SettingsSlider<float>
+                {
+                    LabelText = "选中动画偏移 (Selected Animation Offset)",
+                    Current = selectedAnimationOffsetBindable,
+                    KeyboardStep = 1f,
+                },
             };
         }
 
@@ -164,6 +171,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             xOffsetModeBindable.BindValueChanged(e => mutateXOffset(e.NewValue, xOffsetBaseBindable.Value, xOffsetFactorBindable.Value));
             xOffsetBaseBindable.BindValueChanged(e => mutateXOffset(xOffsetModeBindable.Value, e.NewValue, xOffsetFactorBindable.Value));
             xOffsetFactorBindable.BindValueChanged(e => mutateXOffset(xOffsetModeBindable.Value, xOffsetBaseBindable.Value, e.NewValue));
+            selectedAnimationOffsetBindable.BindValueChanged(e => mutateLayout(l => l.SelectedAnimationOffset = e.NewValue));
 
             syncFromState();
         }
@@ -219,6 +227,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 spacingDiffToDiffBindable.Value = layout.SpacingDifficultyToDifficulty;
                 spacingDiffToSetBindable.Value = layout.SpacingDifficultyToSet;
                 spacingSingleToSingleBindable.Value = layout.SpacingSingleToSingle;
+                selectedAnimationOffsetBindable.Value = layout.SelectedAnimationOffset;
 
                 syncXOffsetFromState();
             }

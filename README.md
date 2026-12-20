@@ -273,7 +273,7 @@ Mod 选择界面新增 **NeriMod** 分类列（橙色标识）。
 Ez Skin 编辑器选歌分组新增两个独立场景，直连全局 `SongSelectCardConfig.json`（不写入 per-skin `EzSkin.json`）：
 
 - **谱面卡片**（`EzEditorSceneType.SongSelectCard`）：独立空背景放大预览 `GroupedSet` / `GroupedDifficulty` / `FlatStandalone` 三类完全独立卡片，原地刷新不触发 `BeatmapCarousel.FilterAsync`；内置 **组件布局**（当前卡片类型、按卡片类型严格过滤的多实例组件库、Z-order 实例列表与真删、复刻 HUD 蓝图的拖拽/8 向缩放/旋转/9 宫格 `EzCardAnchor` 右键菜单与 `AnchorOriginVisualiser`、`StarRating` 星级数字专属主题字形开关与主题下拉）、**背景布局**（`EzResources/SongSelect` 去前缀相对子路径 PNG 下拉与路径穿越防御、统一的底图/封面 `X/Y/ScaleX/ScaleY/Rotation/Anchor/Origin` 变换、圆角与带 Alpha 取色）与 **点灯样式**（左侧灯带宽度与 `F/D/C/B/A/S/SH/X/XH` 九键带 Alpha 灯色）。
-- **谱面布局**（`EzEditorSceneType.SongSelectLayout`）：联动真实 Song Select 列表与「谱面卡片」预览屏，实时调整三类卡片高度（`SetCardHeight` / `DifficultyCardHeight` / `SingleCardHeight`）、5 组相邻间距与 `Grouped`/`Flat` X 轴偏移公式。
+- **谱面布局**（`EzEditorSceneType.SongSelectLayout`）：联动真实 Song Select 列表与「谱面卡片」预览屏，实时调整三类卡片高度（`SetCardHeight` / `DifficultyCardHeight` / `SingleCardHeight`）、5 组相邻间距、`Grouped`/`Flat` X 轴偏移公式与选中动画偏移；卡片布局重载后会重新下发当前谱面数据，封面读取完整背景并支持独立圆角。
 - 两个场景内全部下拉控件均采用 ~80ms 快速下拉（`EzFastSettingsDropdown` 系列），全部颜色控件采用支持 `#RRGGBBAA` 的 `EzSettingsColour`。
 
 **涉及文件：**

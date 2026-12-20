@@ -18,6 +18,7 @@ using osu.Game.EzOsuGame.Edit.Scenes;
 using osu.Game.EzOsuGame.HUD.SongSelectCard;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Skinning;
+using osu.Game.Screens.Select;
 
 namespace osu.Game.Tests.NonVisual
 {
@@ -227,6 +228,7 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(defaults.SetCardHeight, Is.EqualTo(80f));
             Assert.That(defaults.DifficultyCardHeight, Is.EqualTo(60f));
             Assert.That(defaults.SingleCardHeight, Is.EqualTo(80f));
+            Assert.That(defaults.SelectedAnimationOffset, Is.EqualTo(0f));
 
             var config = new EzSongSelectCardConfig
             {
@@ -235,6 +237,7 @@ namespace osu.Game.Tests.NonVisual
                     SetCardHeight = 104f,
                     DifficultyCardHeight = 72f,
                     SingleCardHeight = 96f,
+                    SelectedAnimationOffset = 18f,
                     SpacingSetToSet = 12f,
                     SpacingSetToDifficulty = 6f,
                     SpacingDifficultyToDifficulty = 3f,
@@ -253,11 +256,13 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(cloned.SetCardHeight, Is.EqualTo(104f));
             Assert.That(cloned.DifficultyCardHeight, Is.EqualTo(72f));
             Assert.That(cloned.SingleCardHeight, Is.EqualTo(96f));
+            Assert.That(cloned.SelectedAnimationOffset, Is.EqualTo(18f));
 
             var parsed = EzSongSelectCardConfig.Parse(config.Serialize());
             Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(104f));
             Assert.That(parsed.Layout.DifficultyCardHeight, Is.EqualTo(72f));
             Assert.That(parsed.Layout.SingleCardHeight, Is.EqualTo(96f));
+            Assert.That(parsed.Layout.SelectedAnimationOffset, Is.EqualTo(18f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(12f));
             Assert.That(parsed.Layout.GroupedXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Linear));
             Assert.That(parsed.Layout.FlatXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
@@ -265,12 +270,43 @@ namespace osu.Game.Tests.NonVisual
             parsed.Layout.SetCardHeight = 5f;
             parsed.Layout.DifficultyCardHeight = 999f;
             parsed.Layout.SingleCardHeight = float.NaN;
+            parsed.Layout.SelectedAnimationOffset = 9999f;
             parsed.Layout.SpacingSetToSet = 9999f;
             parsed.Normalize();
             Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
             Assert.That(parsed.Layout.DifficultyCardHeight, Is.EqualTo(EzSongSelectCardConfig.MAX_CARD_HEIGHT));
             Assert.That(parsed.Layout.SingleCardHeight, Is.EqualTo(80f));
+            Assert.That(parsed.Layout.SelectedAnimationOffset, Is.EqualTo(1000f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(EzSongSelectCardConfig.MAX_SPACING));
+        }
+
+        [Test]
+        public void TestCustomCardOffsetComposesSelectionStateAndConfiguredAnimationOffset()
+        {
+            float selected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
+                EzSongSelectCardXOffsetMode.Linear,
+                baseOffset: 30f,
+                factor: 4f,
+                defaultPanelXOffset: 20f,
+                distanceIndex: 2f,
+                selectedAnimationOffset: 12f,
+                isSelectedOrExpanded: true,
+                isKeyboardSelected: true,
+                isDifficultyOrStandalone: false);
+
+            float unselected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
+                EzSongSelectCardXOffsetMode.Linear,
+                baseOffset: 30f,
+                factor: 4f,
+                defaultPanelXOffset: 20f,
+                distanceIndex: 2f,
+                selectedAnimationOffset: 12f,
+                isSelectedOrExpanded: false,
+                isKeyboardSelected: false,
+                isDifficultyOrStandalone: false);
+
+            Assert.That(selected, Is.EqualTo(50f).Within(0.01f));
+            Assert.That(unselected, Is.EqualTo(163f).Within(0.01f));
         }
 
         [Test]

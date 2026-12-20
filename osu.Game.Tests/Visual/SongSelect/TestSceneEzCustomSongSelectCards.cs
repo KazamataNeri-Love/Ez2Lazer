@@ -1,10 +1,12 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
@@ -364,8 +366,33 @@ namespace osu.Game.Tests.Visual.SongSelect
                 string[] labels = sliders.Select(s => s.LabelText.ToString()).ToArray();
                 return labels.Contains("曲包标题卡高度 (Set)")
                     && labels.Contains("分组难度卡高度 (Difficulty)")
-                    && labels.Contains("不展开独立卡高度 (Single)");
+                    && labels.Contains("不展开独立卡高度 (Single)")
+                    && labels.Contains("选中动画偏移 (Selected Animation Offset)");
             });
+        }
+
+        [Test]
+        public void TestCoverUsesFullBackgroundAndAdjustableCornerRadius()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            EzCardCoverElement cover = null!;
+            AddStep("set preview cover beatmap and radius", () =>
+            {
+                cover = previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single();
+                cover.CornerRadius.Value = 18f;
+            });
+
+            AddAssert("cover uses uncropped working beatmap background and clips at configured radius", () =>
+            {
+                var clip = cover.ChildrenOfType<Container>().Single(c => c.Masking && Math.Abs(c.CornerRadius - 18f) < 0.01f);
+                return clip.CornerRadius == 18f
+                       && !cover.ChildrenOfType<PanelSetBackground>().Any();
+            });
+
+            AddStep("set radius to zero", () => cover.CornerRadius.Value = 0f);
+            AddUntilStep("cover clipping radius follows zero", () =>
+                cover.ChildrenOfType<Container>().Any(c => c.Masking && c.CornerRadius == 0f));
         }
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)

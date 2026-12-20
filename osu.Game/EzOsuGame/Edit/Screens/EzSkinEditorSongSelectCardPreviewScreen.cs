@@ -129,7 +129,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             setCardHost = createCardHost(EzSongSelectCardType.GroupedSet, out setContainer, out setRightEdgeGuide);
             difficultyCardHost = createCardHost(EzSongSelectCardType.GroupedDifficulty, out difficultyContainer, out difficultyRightEdgeGuide);
             standaloneCardHost = createCardHost(EzSongSelectCardType.FlatStandalone, out standaloneContainer, out standaloneRightEdgeGuide);
-            applyLayoutHeights(currentLayout);
+            applyLayout(currentLayout);
 
             AddInternal(viewport = new Container
             {
@@ -204,11 +204,11 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 if (IsDisposed)
                     return;
 
-                applyLayoutHeights(config.Layout);
+                applyLayout(config.Layout);
             });
         }
 
-        private void applyLayoutHeights(EzSongSelectLayoutConfig layout)
+        private void applyLayout(EzSongSelectLayoutConfig layout)
         {
             var normalized = layout.Clone();
             normalized.Normalize();
@@ -217,6 +217,48 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             setCardHost.Height = normalized.SetCardHeight;
             difficultyCardHost.Height = normalized.DifficultyCardHeight;
             standaloneCardHost.Height = normalized.SingleCardHeight;
+
+            updateGuide(setRightEdgeGuide, EzSongSelectCardType.GroupedSet);
+            updateGuide(difficultyRightEdgeGuide, EzSongSelectCardType.GroupedDifficulty);
+            updateGuide(standaloneRightEdgeGuide, EzSongSelectCardType.FlatStandalone);
+        }
+
+        private void updateGuide(RightEdgeGuideOverlay guide, EzSongSelectCardType type)
+        {
+            (float defaultPanelXOffset, bool isDifficultyOrStandalone, bool isFlat) = type switch
+            {
+                EzSongSelectCardType.GroupedSet => (20f, false, false),
+                EzSongSelectCardType.GroupedDifficulty => (60f, true, false),
+                _ => (20f, true, true),
+            };
+
+            var mode = isFlat ? currentLayout.FlatXOffsetMode : currentLayout.GroupedXOffsetMode;
+            float baseOffset = isFlat ? currentLayout.FlatXOffsetBase : currentLayout.GroupedXOffsetBase;
+            float factor = isFlat ? currentLayout.FlatXOffsetFactor : currentLayout.GroupedXOffsetFactor;
+
+            float selected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
+                mode,
+                baseOffset,
+                factor,
+                defaultPanelXOffset,
+                distanceIndex: 0f,
+                currentLayout.SelectedAnimationOffset,
+                isSelectedOrExpanded: true,
+                isKeyboardSelected: true,
+                isDifficultyOrStandalone);
+
+            float unselected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
+                mode,
+                baseOffset,
+                factor,
+                defaultPanelXOffset,
+                distanceIndex: 1f,
+                currentLayout.SelectedAnimationOffset,
+                isSelectedOrExpanded: false,
+                isKeyboardSelected: false,
+                isDifficultyOrStandalone);
+
+            guide.UpdateOffsets(selected, unselected);
         }
 
         public void ApplyActiveLayer(EzHUDLayer layer) => applyActiveLayer(layer);
@@ -299,17 +341,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 RelativeSizeAxes = Axes.Both,
             };
 
-            (float panelXOffset, bool isDifficultyOrStandalone) = type switch
-            {
-                EzSongSelectCardType.GroupedSet => (20f, false),
-                EzSongSelectCardType.GroupedDifficulty => (60f, true),
-                _ => (20f, true),
-            };
-
-            float selectedOffset = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);
-            float unselectedOffset = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: false, isKeyboardSelected: false, isDifficultyOrStandalone);
-
-            guideOverlay = new RightEdgeGuideOverlay(selectedOffset, unselectedOffset);
+            guideOverlay = new RightEdgeGuideOverlay();
 
             return new PreviewCardHostContainer
             {
@@ -332,9 +364,16 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         /// </summary>
         internal sealed partial class RightEdgeGuideOverlay : CompositeDrawable
         {
-            public float SelectedOffset { get; }
+            private Box unselectedArea = null!;
+            private Box selectedArea = null!;
+            private Box unselectedGuide = null!;
+            private OsuSpriteText unselectedLabel = null!;
+            private Box selectedGuide = null!;
+            private OsuSpriteText selectedLabel = null!;
 
-            public float UnselectedOffset { get; }
+            public float SelectedOffset { get; private set; }
+
+            public float UnselectedOffset { get; private set; }
 
             public override bool PropagatePositionalInputSubTree => false;
 
@@ -344,10 +383,8 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
             internal bool CanConsiderChildForInput(Drawable child) => ShouldBeConsideredForInput(child);
 
-            public RightEdgeGuideOverlay(float selectedOffset, float unselectedOffset)
+            public RightEdgeGuideOverlay()
             {
-                SelectedOffset = selectedOffset;
-                UnselectedOffset = unselectedOffset;
                 RelativeSizeAxes = Axes.Both;
 
                 Color4 selectedColour = Color4Extensions.FromHex("#4EBFFF");
@@ -356,64 +393,71 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 InternalChildren = new Drawable[]
                 {
                     // 未选中态下位于屏幕右边缘外的区域（浅遮罩）
-                    new Box
+                    unselectedArea = new Box
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
                         RelativeSizeAxes = Axes.Y,
-                        Width = unselectedOffset,
                         Colour = unselectedColour.Opacity(0.08f),
                     },
                     // 选中态下仍位于屏幕右边缘外的区域（加深遮罩）
-                    new Box
+                    selectedArea = new Box
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
                         RelativeSizeAxes = Axes.Y,
-                        Width = selectedOffset,
                         Colour = selectedColour.Opacity(0.14f),
                     },
                     // 未选中态右边缘参考线
-                    new Box
+                    unselectedGuide = new Box
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
                         RelativeSizeAxes = Axes.Y,
                         Width = 1.5f,
-                        X = -unselectedOffset,
                         Colour = unselectedColour.Opacity(0.85f),
                     },
-                    new OsuSpriteText
+                    unselectedLabel = new OsuSpriteText
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
-                        X = -unselectedOffset - 4f,
                         Y = 2f,
                         Font = OsuFont.Default.With(size: 9, weight: FontWeight.SemiBold),
                         Colour = unselectedColour.Opacity(0.9f),
                         Text = "未选中态右边缘",
                     },
                     // 选中态右边缘参考线
-                    new Box
+                    selectedGuide = new Box
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
                         RelativeSizeAxes = Axes.Y,
                         Width = 1.5f,
-                        X = -selectedOffset,
                         Colour = selectedColour.Opacity(0.9f),
                     },
-                    new OsuSpriteText
+                    selectedLabel = new OsuSpriteText
                     {
                         Anchor = Anchor.TopRight,
                         Origin = Anchor.TopRight,
-                        X = -selectedOffset - 4f,
                         Y = 2f,
                         Font = OsuFont.Default.With(size: 9, weight: FontWeight.SemiBold),
                         Colour = selectedColour.Opacity(0.95f),
                         Text = "选中态右边缘",
                     },
                 };
+            }
+
+            public void UpdateOffsets(float selectedOffset, float unselectedOffset)
+            {
+                SelectedOffset = selectedOffset;
+                UnselectedOffset = unselectedOffset;
+
+                unselectedArea.Width = unselectedOffset;
+                selectedArea.Width = selectedOffset;
+                unselectedGuide.X = -unselectedOffset;
+                unselectedLabel.X = -unselectedOffset - 4f;
+                selectedGuide.X = -selectedOffset;
+                selectedLabel.X = -selectedOffset - 4f;
             }
         }
 
