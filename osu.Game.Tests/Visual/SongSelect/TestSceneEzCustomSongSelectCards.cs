@@ -419,9 +419,25 @@ namespace osu.Game.Tests.Visual.SongSelect
         }
 
         [Test]
-        public void TestStandaloneLayerShowsItsCardWithinPreviewViewport()
+        public void TestAllCardPreviewsRemainVisibleWhenSwitchingEditTargets()
         {
             setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddUntilStep("set, difficulty and standalone cards are all visible at equal brightness", () =>
+                previewScreen.AllPreviewCardsVisible);
+
+            AddAssert("difficulty layer targets only the difficulty layout", () =>
+                ReferenceEquals(hudLayer.ActiveTarget, previewScreen.DifficultyContainer));
+
+            AddStep("switch to set card layer", () =>
+            {
+                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardSet);
+                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardSet);
+            });
+
+            AddUntilStep("all cards stay visible while set is the edit target", () =>
+                previewScreen.AllPreviewCardsVisible
+                && ReferenceEquals(hudLayer.ActiveTarget, previewScreen.SetContainer));
 
             AddStep("switch to standalone card layer", () =>
             {
@@ -429,19 +445,9 @@ namespace osu.Game.Tests.Visual.SongSelect
                 hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardStandalone);
             });
 
-            AddUntilStep("only standalone card is laid out and visible", () =>
-                previewScreen.PreviewCardHostCount == 1
-                && previewScreen.StandalonePreviewVisible);
-
-            AddStep("switch back to grouped difficulty layer", () =>
-            {
-                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardDifficulty);
-                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardDifficulty);
-            });
-
-            AddUntilStep("set and difficulty cards return to grouped preview", () =>
-                previewScreen.PreviewCardHostCount == 2
-                && !previewScreen.StandalonePreviewVisible);
+            AddUntilStep("all cards stay visible while standalone is the edit target", () =>
+                previewScreen.AllPreviewCardsVisible
+                && ReferenceEquals(hudLayer.ActiveTarget, previewScreen.StandaloneContainer));
         }
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)

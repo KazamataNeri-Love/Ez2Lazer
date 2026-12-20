@@ -107,6 +107,12 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         internal int PreviewCardHostCount => cardStack.Count;
 
+        internal bool AllPreviewCardsVisible =>
+            PreviewCardHostCount == 3
+            && isPreviewCardVisible(setCardHost)
+            && isPreviewCardVisible(difficultyCardHost)
+            && isPreviewCardVisible(standaloneCardHost);
+
         internal bool StandalonePreviewVisible =>
             cardStack.Contains(standaloneCardHost)
             && viewport.ScreenSpaceDrawQuad.Intersects(standaloneCardHost.ScreenSpaceDrawQuad);
@@ -267,65 +273,47 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             switch (layer)
             {
                 case EzHUDLayer.SongSelectCardSet:
-                    showGroupedCardHosts();
                     setCardHost.Show();
                     setCardHost.Alpha = 1f;
                     difficultyCardHost.Show();
-                    difficultyCardHost.Alpha = 0.4f;
-                    standaloneCardHost.Hide();
+                    difficultyCardHost.Alpha = 1f;
+                    standaloneCardHost.Show();
+                    standaloneCardHost.Alpha = 1f;
                     headerHint.Text = "当前编辑：曲包卡（分组 Set）· 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin";
                     break;
 
                 case EzHUDLayer.SongSelectCardStandalone:
-                    showCardHosts(standaloneCardHost);
+                    setCardHost.Show();
+                    setCardHost.Alpha = 1f;
+                    difficultyCardHost.Show();
+                    difficultyCardHost.Alpha = 1f;
                     standaloneCardHost.Show();
                     standaloneCardHost.Alpha = 1f;
                     headerHint.Text = "当前编辑：独立卡（不展开 Standalone）· 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin";
                     break;
 
                 case EzHUDLayer.HudOff:
-                    showCardHosts();
+                    setCardHost.Hide();
+                    difficultyCardHost.Hide();
+                    standaloneCardHost.Hide();
                     headerHint.Text = "HUD 已隐藏";
                     break;
 
                 default:
-                    showGroupedCardHosts();
                     setCardHost.Show();
-                    setCardHost.Alpha = 0.4f;
+                    setCardHost.Alpha = 1f;
                     difficultyCardHost.Show();
                     difficultyCardHost.Alpha = 1f;
-                    standaloneCardHost.Hide();
+                    standaloneCardHost.Show();
+                    standaloneCardHost.Alpha = 1f;
                     headerHint.Text = "当前编辑：难度卡（分组 Difficulty）· 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin";
                     break;
             }
         }
 
-        private void showGroupedCardHosts() => showCardHosts(setCardHost, difficultyCardHost);
-
-        private void showCardHosts(params Container[] hosts)
-        {
-            for (int i = cardStack.Count - 1; i >= 0; i--)
-            {
-                var current = cardStack[i];
-                bool shouldRemain = false;
-
-                foreach (var host in hosts)
-                {
-                    if (ReferenceEquals(current, host))
-                    {
-                        shouldRemain = true;
-                        break;
-                    }
-                }
-
-                if (!shouldRemain)
-                    cardStack.Remove(current, disposeImmediately: false);
-            }
-
-            foreach (var host in hosts)
-                if (!cardStack.Contains(host))
-                    cardStack.Add(host);
-        }
+        private bool isPreviewCardVisible(Container host) =>
+            host.Alpha > 0.99f
+            && viewport.ScreenSpaceDrawQuad.Intersects(host.ScreenSpaceDrawQuad);
 
         protected override void Update()
         {
@@ -344,9 +332,11 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                 standaloneCardHost.Width = cardWidth;
             }
 
-            float stackHeight = currentLayer == EzHUDLayer.SongSelectCardStandalone
-                ? standaloneCardHost.Height
-                : setCardHost.Height + stack_spacing + difficultyCardHost.Height;
+            float stackHeight = setCardHost.Height
+                                + stack_spacing
+                                + difficultyCardHost.Height
+                                + stack_spacing
+                                + standaloneCardHost.Height;
 
             float availableWidth = Math.Max(200f, viewport.DrawWidth - 64f);
             float availableHeight = Math.Max(120f, viewport.DrawHeight - 104f);
