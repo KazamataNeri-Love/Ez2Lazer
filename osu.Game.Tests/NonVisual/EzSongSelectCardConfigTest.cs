@@ -19,6 +19,8 @@ using osu.Game.EzOsuGame.HUD.SongSelectCard;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Skinning;
 using osu.Game.Screens.Select;
+using osu.Game.Scoring;
+using osuTK.Graphics;
 
 namespace osu.Game.Tests.NonVisual
 {
@@ -375,6 +377,29 @@ namespace osu.Game.Tests.NonVisual
 
             Assert.That(source, Is.Not.Null);
             Assert.That(source!.SettingControlType, Is.EqualTo(typeof(EzCardImageElement.CardImageSelectorControl)));
+        }
+
+        [Test]
+        public void TestCardLampIidxAnimationFrameMapping()
+        {
+            var baseColour = (Colour4)Color4.White;
+
+            var normal = EzCardLampElement.GetIidxAnimationColours(ScoreRank.D, baseColour);
+            Assert.That(normal, Has.Count.EqualTo(2));
+            Assert.That(normal[1].R, Is.EqualTo(normal[0].R * 0.8f).Within(0.001f));
+            Assert.That(normal[1].G, Is.EqualTo(normal[0].G * 0.8f).Within(0.001f));
+            Assert.That(normal[1].B, Is.EqualTo(normal[0].B * 0.8f).Within(0.001f));
+
+            Assert.That(EzCardLampElement.GetIidxAnimationColours(ScoreRank.F, baseColour), Has.Count.EqualTo(2));
+            Assert.That(EzCardLampElement.GetIidxAnimationColours(ScoreRank.X, baseColour), Has.Count.EqualTo(2));
+            Assert.That(EzCardLampElement.GetIidxAnimationColours(ScoreRank.XH, baseColour), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void TestCardLampAnimationSettingsAreExposed()
+        {
+            Assert.That(typeof(EzCardLampElement).GetProperty(nameof(EzCardLampElement.AnimationMode))?.GetCustomAttribute<SettingSourceAttribute>(), Is.Not.Null);
+            Assert.That(typeof(EzCardLampElement).GetProperty(nameof(EzCardLampElement.AnimationCycleDurationMs))?.GetCustomAttribute<SettingSourceAttribute>(), Is.Not.Null);
         }
     }
 }

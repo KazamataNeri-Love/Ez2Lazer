@@ -411,6 +411,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     /// <summary>
     /// 卡片成绩灯带层，持有灯带宽度与九键灯色表（F/D/C/B/A/S/SH/X/XH）。
     /// </summary>
+    public enum EzCardLampAnimationMode
+    {
+        Static,
+        IidxReference,
+    }
+
     public partial class EzCardLampElement : EzCardComponentBase
     {
         [SettingSource("灯带宽度", "左侧成绩灯带宽度（px）；设为 0 隐藏。")]
@@ -419,6 +425,17 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             MinValue = 0f,
             MaxValue = EzSongSelectCardConfig.MAX_LAMP_STRIP_WIDTH,
             Precision = 1f,
+        };
+
+        [SettingSource("灯效模式", "静态显示或使用 IIDX 参考评级灯效。")]
+        public Bindable<EzCardLampAnimationMode> AnimationMode { get; } = new Bindable<EzCardLampAnimationMode>(EzCardLampAnimationMode.Static);
+
+        [SettingSource("闪灯周期 (ms)", "基础完整循环周期；F 较慢，X/XH 较快。")]
+        public BindableFloat AnimationCycleDurationMs { get; } = new BindableFloat(600f)
+        {
+            MinValue = 100f,
+            MaxValue = 3000f,
+            Precision = 10f,
         };
 
         [SettingSource("灯色 F")]
@@ -450,6 +467,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
         private readonly Box strip;
         private ScoreRank? currentRank = ScoreRank.S;
+        private Colour4[] animationColours = Array.Empty<Colour4>();
+        private bool animationColoursDirty = true;
 
         internal (Color4 Colour, float Alpha, float Width) StripState => (strip.Colour, strip.Alpha, strip.Width);
 
@@ -486,6 +505,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             ColourSH.BindValueChanged(_ => updateStrip());
             ColourX.BindValueChanged(_ => updateStrip());
             ColourXH.BindValueChanged(_ => updateStrip());
+            AnimationMode.BindValueChanged(_ =>
+            {
+                animationColoursDirty = true;
+                updateStrip();
+            });
+            AnimationCycleDurationMs.BindValueChanged(_ => updateStrip());
 
             updateStrip();
         }
@@ -493,6 +518,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         public override void ApplyRank(ScoreRank? rank)
         {
             currentRank = rank;
+            animationColoursDirty = true;
             updateStrip();
         }
 
@@ -509,6 +535,38 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             _ => ColourF.Value,
         };
 
+        internal static IReadOnlyList<Colour4> GetIidxAnimationColours(ScoreRank rank, Colour4 rankColour)
+        {
+            return rank switch
+            {
+                ScoreRank.F => new[] { (Colour4)Color4Extensions.FromHex("#CC0000"), (Colour4)Color4Extensions.FromHex("#330000") },
+                ScoreRank.D => getBreathingColours(Color4Extensions.FromHex("#9933FF")),
+                ScoreRank.C or ScoreRank.B => getBreathingColours(Color4Extensions.FromHex("#00E676")),
+                ScoreRank.A => getBreathingColours(Color4Extensions.FromHex("#00BFFF")),
+                ScoreRank.S or ScoreRank.SH => getBreathingColours(Color4.White),
+                ScoreRank.X => new[] { (Colour4)Color4Extensions.FromHex("#FF2200"), (Colour4)Color4Extensions.FromHex("#FFD600") },
+                ScoreRank.XH => new[] { (Colour4)Color4Extensions.FromHex("#00FFFF"), (Colour4)Color4Extensions.FromHex("#FFFF00"), (Colour4)Color4Extensions.FromHex("#FFFFFF") },
+                _ => getBreathingColours((Color4)rankColour),
+            };
+        }
+
+        private static Colour4[] getBreathingColours(Color4 colour)
+        {
+            Colour4 linear = colour;
+            return [linear, scaleRgb(linear, 0.8f)];
+        }
+
+        private static Colour4 scaleRgb(Colour4 colour, float scale) =>
+            new Colour4(colour.R * scale, colour.G * scale, colour.B * scale, colour.A);
+
+        protected override void Update()
+        {
+            base.Update();
+
+            if (AnimationMode.Value == EzCardLampAnimationMode.IidxReference && currentRank != null && LampStripWidth.Value > 0f)
+                updateStrip();
+        }
+
         private void updateStrip()
         {
             if (currentRank == null || LampStripWidth.Value <= 0f)
@@ -518,8 +576,53 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                 return;
             }
 
-            strip.Colour = GetColourForRank(currentRank.Value);
+            Colour4 rankColour = GetColourForRank(currentRank.Value);
+
+            if (AnimationMode.Value == EzCardLampAnimationMode.Static)
+            {
+                strip.Colour = rankColour;
+                strip.Alpha = 1f;
+                return;
+            }
+
+            if (animationColoursDirty)
+            {
+                animationColours = GetIidxAnimationColours(currentRank.Value, rankColour).ToArray();
+                animationColoursDirty = false;
+            }
+
+            double cycle = AnimationCycleDurationMs.Value * getCycleMultiplier(currentRank.Value);
+            double phase = cycle <= 0 ? 0 : (Time.Current % cycle) / cycle;
+            strip.Colour = interpolateAnimation(animationColours, phase);
             strip.Alpha = 1f;
+        }
+
+        private static double getCycleMultiplier(ScoreRank rank) => rank switch
+        {
+            ScoreRank.F => 1.5,
+            ScoreRank.X or ScoreRank.XH => 0.5,
+            _ => 1,
+        };
+
+        private static Colour4 interpolateAnimation(IReadOnlyList<Colour4> colours, double phase)
+        {
+            if (colours.Count == 0)
+                return Color4.Transparent;
+
+            if (colours.Count == 1)
+                return colours[0];
+
+            float position = (float)(Math.Clamp(phase, 0, 0.999999) * colours.Count);
+            int index = (int)position;
+            float amount = position - index;
+            Colour4 from = colours[index];
+            Colour4 to = colours[(index + 1) % colours.Count];
+
+            return new Colour4(
+                from.R + (to.R - from.R) * amount,
+                from.G + (to.G - from.G) * amount,
+                from.B + (to.B - from.B) * amount,
+                from.A + (to.A - from.A) * amount);
         }
     }
 }
