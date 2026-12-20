@@ -319,5 +319,15 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.DifficultyTintEnabled), BindingFlags.Public | BindingFlags.Instance), Is.Not.Null);
             Assert.That(bgType.GetProperty(nameof(EzCardBackgroundElement.DifficultyTintOpacity), BindingFlags.Public | BindingFlags.Instance), Is.Not.Null);
         }
+
+        [Test]
+        public void TestCardImagePathUsesDropdownSelector()
+        {
+            var property = typeof(EzCardImageElement).GetProperty(nameof(EzCardImageElement.ImagePath), BindingFlags.Public | BindingFlags.Instance);
+            var source = property?.GetCustomAttribute<SettingSourceAttribute>();
+
+            Assert.That(source, Is.Not.Null);
+            Assert.That(source!.SettingControlType, Is.EqualTo(typeof(EzCardImageElement.CardImageSelectorControl)));
+        }
     }
 }

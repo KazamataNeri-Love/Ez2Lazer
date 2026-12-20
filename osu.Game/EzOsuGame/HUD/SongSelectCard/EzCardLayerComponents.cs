@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
@@ -21,7 +22,9 @@ using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Skills;
 using osu.Game.EzOsuGame.Skills.Dan;
 using osu.Game.EzOsuGame.UI;
+using osu.Game.EzOsuGame.UserInterface;
 using osu.Game.Graphics;
+using osu.Game.Overlays.Settings;
 using osu.Game.Scoring;
 using osu.Game.Screens.Select;
 using osuTK.Graphics;
@@ -295,7 +298,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     /// </summary>
     public partial class EzCardImageElement : EzCardComponentBase
     {
-        [SettingSource("底图 PNG 相对路径", "相对 EzResources/SongSelect 目录的 PNG 文件路径（不含前缀）。")]
+        [SettingSource("底图 PNG", "从 EzResources/SongSelect 中选择底图；空项表示不显示底图。", SettingControlType = typeof(CardImageSelectorControl))]
         public Bindable<string> ImagePath { get; } = new Bindable<string>(string.Empty);
 
         [SettingSource("图片染色 (Tint)", "底图着色乘数。")]
@@ -312,6 +315,31 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         private Texture? loadedTexture;
 
         public IReadOnlyList<string> AvailableImages => EzSongSelectCardPathHelper.ListAvailableBackgrounds(storage);
+
+        public partial class CardImageSelectorControl : EzFastSettingsDropdown<string>
+        {
+            protected override void LoadComplete()
+            {
+                base.LoadComplete();
+
+                var source = (EzCardImageElement)SettingSourceObject;
+                var items = source.AvailableImages
+                                  .Select(EzSongSelectCardPathHelper.NormalizeRelativeSubPath)
+                                  .Where(path => path.Length > 0)
+                                  .Distinct(StringComparer.OrdinalIgnoreCase)
+                                  .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                                  .ToList();
+
+                items.Insert(0, string.Empty);
+
+                string current = EzSongSelectCardPathHelper.NormalizeRelativeSubPath(source.ImagePath.Value);
+                if (current.Length > 0 && !items.Contains(current, StringComparer.OrdinalIgnoreCase))
+                    items.Insert(0, current);
+
+                source.ImagePath.Value = current;
+                Items = items;
+            }
+        }
 
         public EzCardImageElement()
         {
