@@ -114,6 +114,36 @@ namespace osu.Game.Screens.Select
                    + stateOffset - defaultSelectedOffset
                    + (isSelectedOrExpanded ? selectedAnimationOffset : 0f);
         }
+
+        public static float CalculateConfiguredPanelXOffset(
+            EzSongSelectLayoutConfig layout,
+            EzSongSelectCardType cardType,
+            float defaultPanelXOffset,
+            float distanceIndex,
+            bool isSelectedOrExpanded,
+            bool isKeyboardSelected)
+        {
+            (EzSongSelectCardXOffsetMode mode, float baseOffset, float factor, float selectedAnimationOffset) = cardType switch
+            {
+                EzSongSelectCardType.GroupedDifficulty =>
+                    (layout.GroupedDifficultyXOffsetMode, layout.GroupedDifficultyXOffsetBase, layout.GroupedDifficultyXOffsetFactor, layout.GroupedDifficultySelectedAnimationOffset),
+                EzSongSelectCardType.FlatStandalone =>
+                    (layout.FlatXOffsetMode, layout.FlatXOffsetBase, layout.FlatXOffsetFactor, layout.SelectedAnimationOffset),
+                _ =>
+                    (layout.GroupedXOffsetMode, layout.GroupedXOffsetBase, layout.GroupedXOffsetFactor, layout.SelectedAnimationOffset),
+            };
+
+            return CalculatePanelXOffset(
+                mode,
+                baseOffset,
+                factor,
+                defaultPanelXOffset,
+                distanceIndex,
+                selectedAnimationOffset,
+                isSelectedOrExpanded,
+                isKeyboardSelected,
+                cardType is EzSongSelectCardType.GroupedDifficulty or EzSongSelectCardType.FlatStandalone);
+        }
     }
 
     /// <summary>
@@ -138,8 +168,6 @@ namespace osu.Game.Screens.Select
         private double offsetAnimationUntil;
 
         public abstract EzSongSelectCardType CardType { get; }
-
-        protected bool IsGroupedMode => CardType != EzSongSelectCardType.FlatStandalone;
 
         protected EzSongSelectCardConfig CurrentConfig => Carousel.CustomCardConfig;
 
@@ -290,22 +318,16 @@ namespace osu.Game.Screens.Select
                 return base.CalculateTargetXOffset();
 
             var layout = CurrentConfig.Layout;
-            var mode = IsGroupedMode ? layout.GroupedXOffsetMode : layout.FlatXOffsetMode;
-            float baseOffset = IsGroupedMode ? layout.GroupedXOffsetBase : layout.FlatXOffsetBase;
-            float factor = IsGroupedMode ? layout.GroupedXOffsetFactor : layout.FlatXOffsetFactor;
             float targetHeight = Math.Max(1f, Carousel.GetCustomCardHeight(CardType));
             float distanceIndex = (float)((Item.CarouselYPosition - Carousel.CurrentSelectionYPosition) / targetHeight);
 
-            return EzCustomCardLayoutCalculator.CalculatePanelXOffset(
-                mode,
-                baseOffset,
-                factor,
+            return EzCustomCardLayoutCalculator.CalculateConfiguredPanelXOffset(
+                layout,
+                CardType,
                 PanelXOffset,
                 distanceIndex,
-                layout.SelectedAnimationOffset,
                 Expanded.Value || Selected.Value,
-                KeyboardSelected.Value,
-                CardType is EzSongSelectCardType.GroupedDifficulty or EzSongSelectCardType.FlatStandalone);
+                KeyboardSelected.Value);
         }
 
         protected override void Dispose(bool isDisposing)
@@ -471,7 +493,7 @@ namespace osu.Game.Screens.Select
         public override EzSongSelectCardType CardType => EzSongSelectCardType.GroupedDifficulty;
 
         public EzCustomPanelBeatmap()
-            : base(40f)
+            : base(60f)
         {
         }
 

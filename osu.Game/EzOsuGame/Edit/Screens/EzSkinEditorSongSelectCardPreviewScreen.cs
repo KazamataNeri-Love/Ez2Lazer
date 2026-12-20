@@ -225,38 +225,28 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         private void updateGuide(RightEdgeGuideOverlay guide, EzSongSelectCardType type)
         {
-            (float defaultPanelXOffset, bool isDifficultyOrStandalone, bool isFlat) = type switch
+            float defaultPanelXOffset = type switch
             {
-                EzSongSelectCardType.GroupedSet => (20f, false, false),
-                EzSongSelectCardType.GroupedDifficulty => (60f, true, false),
-                _ => (20f, true, true),
+                EzSongSelectCardType.GroupedDifficulty => 60f,
+                EzSongSelectCardType.FlatStandalone or EzSongSelectCardType.GroupedSet => 20f,
+                _ => 20f,
             };
 
-            var mode = isFlat ? currentLayout.FlatXOffsetMode : currentLayout.GroupedXOffsetMode;
-            float baseOffset = isFlat ? currentLayout.FlatXOffsetBase : currentLayout.GroupedXOffsetBase;
-            float factor = isFlat ? currentLayout.FlatXOffsetFactor : currentLayout.GroupedXOffsetFactor;
-
-            float selected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
-                mode,
-                baseOffset,
-                factor,
+            float selected = EzCustomCardLayoutCalculator.CalculateConfiguredPanelXOffset(
+                currentLayout,
+                type,
                 defaultPanelXOffset,
                 distanceIndex: 0f,
-                currentLayout.SelectedAnimationOffset,
                 isSelectedOrExpanded: true,
-                isKeyboardSelected: true,
-                isDifficultyOrStandalone);
+                isKeyboardSelected: true);
 
-            float unselected = EzCustomCardLayoutCalculator.CalculatePanelXOffset(
-                mode,
-                baseOffset,
-                factor,
+            float unselected = EzCustomCardLayoutCalculator.CalculateConfiguredPanelXOffset(
+                currentLayout,
+                type,
                 defaultPanelXOffset,
                 distanceIndex: 1f,
-                currentLayout.SelectedAnimationOffset,
                 isSelectedOrExpanded: false,
-                isKeyboardSelected: false,
-                isDifficultyOrStandalone);
+                isKeyboardSelected: false);
 
             guide.UpdateOffsets(selected, unselected);
         }

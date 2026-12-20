@@ -402,6 +402,22 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 persistTarget(target);
         }
 
+        /// <summary>
+        /// Captures live song-select card layouts into the session cache before the editor changes scenes.
+        /// This keeps the in-memory draft available if a skin refresh reloads the containers immediately after rebinding.
+        /// </summary>
+        public void CapturePendingLayoutsForSceneTransition()
+        {
+            if (scene != EzEditorSceneType.SongSelectCard || liveScreen is not { IsLoaded: true })
+                return;
+
+            foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>())
+            {
+                if (container.ComponentsLoaded)
+                    persistTarget(container);
+            }
+        }
+
         public void DeleteComponent(ISerialisableDrawable component)
         {
             var target = EnumerateTargets().FirstOrDefault(t => t.Components.Contains(component));

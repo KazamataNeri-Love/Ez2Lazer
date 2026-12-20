@@ -147,6 +147,10 @@ namespace osu.Game.Screens.Select
             || previous.GroupedXOffsetMode != next.GroupedXOffsetMode
             || previous.GroupedXOffsetBase != next.GroupedXOffsetBase
             || previous.GroupedXOffsetFactor != next.GroupedXOffsetFactor
+            || previous.GroupedDifficultyXOffsetMode != next.GroupedDifficultyXOffsetMode
+            || previous.GroupedDifficultyXOffsetBase != next.GroupedDifficultyXOffsetBase
+            || previous.GroupedDifficultyXOffsetFactor != next.GroupedDifficultyXOffsetFactor
+            || previous.GroupedDifficultySelectedAnimationOffset != next.GroupedDifficultySelectedAnimationOffset
             || previous.FlatXOffsetMode != next.FlatXOffsetMode
             || previous.FlatXOffsetBase != next.FlatXOffsetBase
             || previous.FlatXOffsetFactor != next.FlatXOffsetFactor

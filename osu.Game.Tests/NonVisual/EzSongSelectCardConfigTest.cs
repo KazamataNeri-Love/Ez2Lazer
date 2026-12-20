@@ -246,6 +246,10 @@ namespace osu.Game.Tests.NonVisual
                     GroupedXOffsetMode = EzSongSelectCardXOffsetMode.Linear,
                     GroupedXOffsetBase = 10f,
                     GroupedXOffsetFactor = 2.5f,
+                    GroupedDifficultyXOffsetMode = EzSongSelectCardXOffsetMode.Parabolic,
+                    GroupedDifficultyXOffsetBase = 22f,
+                    GroupedDifficultyXOffsetFactor = 0.75f,
+                    GroupedDifficultySelectedAnimationOffset = 14f,
                     FlatXOffsetMode = EzSongSelectCardXOffsetMode.Parabolic,
                     FlatXOffsetBase = -5f,
                     FlatXOffsetFactor = 0.5f,
@@ -257,6 +261,8 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(cloned.DifficultyCardHeight, Is.EqualTo(72f));
             Assert.That(cloned.SingleCardHeight, Is.EqualTo(96f));
             Assert.That(cloned.SelectedAnimationOffset, Is.EqualTo(18f));
+            Assert.That(cloned.GroupedDifficultyXOffsetBase, Is.EqualTo(22f));
+            Assert.That(cloned.GroupedDifficultySelectedAnimationOffset, Is.EqualTo(14f));
 
             var parsed = EzSongSelectCardConfig.Parse(config.Serialize());
             Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(104f));
@@ -265,18 +271,24 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(parsed.Layout.SelectedAnimationOffset, Is.EqualTo(18f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(12f));
             Assert.That(parsed.Layout.GroupedXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Linear));
+            Assert.That(parsed.Layout.GroupedDifficultyXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
+            Assert.That(parsed.Layout.GroupedDifficultyXOffsetBase, Is.EqualTo(22f));
+            Assert.That(parsed.Layout.GroupedDifficultyXOffsetFactor, Is.EqualTo(0.75f));
+            Assert.That(parsed.Layout.GroupedDifficultySelectedAnimationOffset, Is.EqualTo(14f));
             Assert.That(parsed.Layout.FlatXOffsetMode, Is.EqualTo(EzSongSelectCardXOffsetMode.Parabolic));
 
             parsed.Layout.SetCardHeight = 5f;
             parsed.Layout.DifficultyCardHeight = 999f;
             parsed.Layout.SingleCardHeight = float.NaN;
             parsed.Layout.SelectedAnimationOffset = 9999f;
+            parsed.Layout.GroupedDifficultySelectedAnimationOffset = -9999f;
             parsed.Layout.SpacingSetToSet = 9999f;
             parsed.Normalize();
             Assert.That(parsed.Layout.SetCardHeight, Is.EqualTo(EzSongSelectCardConfig.MIN_CARD_HEIGHT));
             Assert.That(parsed.Layout.DifficultyCardHeight, Is.EqualTo(EzSongSelectCardConfig.MAX_CARD_HEIGHT));
             Assert.That(parsed.Layout.SingleCardHeight, Is.EqualTo(80f));
             Assert.That(parsed.Layout.SelectedAnimationOffset, Is.EqualTo(1000f));
+            Assert.That(parsed.Layout.GroupedDifficultySelectedAnimationOffset, Is.EqualTo(-1000f));
             Assert.That(parsed.Layout.SpacingSetToSet, Is.EqualTo(EzSongSelectCardConfig.MAX_SPACING));
         }
 
@@ -307,6 +319,41 @@ namespace osu.Game.Tests.NonVisual
 
             Assert.That(selected, Is.EqualTo(50f).Within(0.01f));
             Assert.That(unselected, Is.EqualTo(163f).Within(0.01f));
+        }
+
+        [Test]
+        public void TestGroupedSetAndDifficultyOffsetsAreIndependent()
+        {
+            var layout = new EzSongSelectLayoutConfig
+            {
+                GroupedXOffsetMode = EzSongSelectCardXOffsetMode.Linear,
+                GroupedXOffsetBase = 10f,
+                GroupedXOffsetFactor = 2f,
+                SelectedAnimationOffset = 5f,
+                GroupedDifficultyXOffsetMode = EzSongSelectCardXOffsetMode.Linear,
+                GroupedDifficultyXOffsetBase = 40f,
+                GroupedDifficultyXOffsetFactor = 3f,
+                GroupedDifficultySelectedAnimationOffset = 20f,
+            };
+
+            float setOffset = EzCustomCardLayoutCalculator.CalculateConfiguredPanelXOffset(
+                layout,
+                EzSongSelectCardType.GroupedSet,
+                defaultPanelXOffset: 20f,
+                distanceIndex: 1f,
+                isSelectedOrExpanded: true,
+                isKeyboardSelected: true);
+
+            float difficultyOffset = EzCustomCardLayoutCalculator.CalculateConfiguredPanelXOffset(
+                layout,
+                EzSongSelectCardType.GroupedDifficulty,
+                defaultPanelXOffset: 60f,
+                distanceIndex: 1f,
+                isSelectedOrExpanded: true,
+                isKeyboardSelected: true);
+
+            Assert.That(setOffset, Is.EqualTo(17f).Within(0.01f));
+            Assert.That(difficultyOffset, Is.EqualTo(63f).Within(0.01f));
         }
 
         [Test]

@@ -395,6 +395,29 @@ namespace osu.Game.Tests.Visual.SongSelect
                 cover.ChildrenOfType<Container>().Any(c => c.Masking && c.CornerRadius == 0f));
         }
 
+        [Test]
+        public void TestSceneTransitionCaptureKeepsLiveCardLayoutInPendingStore()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            AddStep("change live set card position without undo event", () =>
+            {
+                var title = previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single();
+                title.Position = new Vector2(137f, 29f);
+
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+            });
+
+            AddAssert("set card layout draft is available from pending store", () =>
+            {
+                var layout = layoutStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                return layout.TryGetDrawableInfo(null, out var infos)
+                       && infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                               .Any(info => info.Type == typeof(EzCardTitleText)
+                                            && info.Position == new Vector2(137f, 29f));
+            });
+        }
+
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)
         {
             float expectedSelected = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);

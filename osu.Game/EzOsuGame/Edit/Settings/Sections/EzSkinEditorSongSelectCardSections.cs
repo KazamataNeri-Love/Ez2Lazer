@@ -20,7 +20,8 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
     /// </summary>
     public enum EzSongSelectCardLayoutMode
     {
-        Grouped,
+        GroupedSet,
+        GroupedDifficulty,
         Flat,
     }
 
@@ -35,7 +36,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
         [Resolved]
         private Storage storage { get; set; } = null!;
 
-        private readonly Bindable<EzSongSelectCardLayoutMode> layoutModeBindable = new Bindable<EzSongSelectCardLayoutMode>(EzSongSelectCardLayoutMode.Grouped);
+        private readonly Bindable<EzSongSelectCardLayoutMode> layoutModeBindable = new Bindable<EzSongSelectCardLayoutMode>(EzSongSelectCardLayoutMode.GroupedSet);
 
         private readonly BindableFloat setCardHeightBindable = new BindableFloat(EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_SET) { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
         private readonly BindableFloat difficultyCardHeightBindable = new BindableFloat(EzSongSelectCardConfig.DEFAULT_CARD_HEIGHT_DIFFICULTY) { MinValue = EzSongSelectCardConfig.MIN_CARD_HEIGHT, MaxValue = EzSongSelectCardConfig.MAX_CARD_HEIGHT, Precision = 1f };
@@ -124,7 +125,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 },
                 new EzFastSettingsEnumDropdown<EzSongSelectCardLayoutMode>
                 {
-                    LabelText = "X 偏移编辑模式",
+                    LabelText = "X 偏移编辑目标",
                     Current = layoutModeBindable,
                 },
                 new EzFastSettingsEnumDropdown<EzSongSelectCardXOffsetMode>
@@ -171,7 +172,7 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             xOffsetModeBindable.BindValueChanged(e => mutateXOffset(e.NewValue, xOffsetBaseBindable.Value, xOffsetFactorBindable.Value));
             xOffsetBaseBindable.BindValueChanged(e => mutateXOffset(xOffsetModeBindable.Value, e.NewValue, xOffsetFactorBindable.Value));
             xOffsetFactorBindable.BindValueChanged(e => mutateXOffset(xOffsetModeBindable.Value, xOffsetBaseBindable.Value, e.NewValue));
-            selectedAnimationOffsetBindable.BindValueChanged(e => mutateLayout(l => l.SelectedAnimationOffset = e.NewValue));
+            selectedAnimationOffsetBindable.BindValueChanged(e => mutateSelectedAnimationOffset(e.NewValue));
 
             syncFromState();
         }
@@ -191,20 +192,40 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             if (suppressWrite)
                 return;
 
-            bool isFlat = layoutModeBindable.Value == EzSongSelectCardLayoutMode.Flat;
+            switch (layoutModeBindable.Value)
+            {
+                case EzSongSelectCardLayoutMode.Flat:
+                    currentConfig.Layout.FlatXOffsetMode = mode;
+                    currentConfig.Layout.FlatXOffsetBase = baseOffset;
+                    currentConfig.Layout.FlatXOffsetFactor = factor;
+                    break;
 
-            if (isFlat)
-            {
-                currentConfig.Layout.FlatXOffsetMode = mode;
-                currentConfig.Layout.FlatXOffsetBase = baseOffset;
-                currentConfig.Layout.FlatXOffsetFactor = factor;
+                case EzSongSelectCardLayoutMode.GroupedDifficulty:
+                    currentConfig.Layout.GroupedDifficultyXOffsetMode = mode;
+                    currentConfig.Layout.GroupedDifficultyXOffsetBase = baseOffset;
+                    currentConfig.Layout.GroupedDifficultyXOffsetFactor = factor;
+                    break;
+
+                default:
+                    currentConfig.Layout.GroupedXOffsetMode = mode;
+                    currentConfig.Layout.GroupedXOffsetBase = baseOffset;
+                    currentConfig.Layout.GroupedXOffsetFactor = factor;
+                    break;
             }
+
+            currentConfig.Normalize();
+            EzSongSelectCardConfigStorage.Save(storage, currentConfig);
+        }
+
+        private void mutateSelectedAnimationOffset(float value)
+        {
+            if (suppressWrite)
+                return;
+
+            if (layoutModeBindable.Value == EzSongSelectCardLayoutMode.GroupedDifficulty)
+                currentConfig.Layout.GroupedDifficultySelectedAnimationOffset = value;
             else
-            {
-                currentConfig.Layout.GroupedXOffsetMode = mode;
-                currentConfig.Layout.GroupedXOffsetBase = baseOffset;
-                currentConfig.Layout.GroupedXOffsetFactor = factor;
-            }
+                currentConfig.Layout.SelectedAnimationOffset = value;
 
             currentConfig.Normalize();
             EzSongSelectCardConfigStorage.Save(storage, currentConfig);
@@ -227,8 +248,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
                 spacingDiffToDiffBindable.Value = layout.SpacingDifficultyToDifficulty;
                 spacingDiffToSetBindable.Value = layout.SpacingDifficultyToSet;
                 spacingSingleToSingleBindable.Value = layout.SpacingSingleToSingle;
-                selectedAnimationOffsetBindable.Value = layout.SelectedAnimationOffset;
-
                 syncXOffsetFromState();
             }
             finally
@@ -245,11 +264,20 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             try
             {
                 var layout = currentConfig.Layout;
-                bool isFlat = layoutModeBindable.Value == EzSongSelectCardLayoutMode.Flat;
+                (EzSongSelectCardXOffsetMode mode, float baseOffset, float factor, float animationOffset) = layoutModeBindable.Value switch
+                {
+                    EzSongSelectCardLayoutMode.Flat =>
+                        (layout.FlatXOffsetMode, layout.FlatXOffsetBase, layout.FlatXOffsetFactor, layout.SelectedAnimationOffset),
+                    EzSongSelectCardLayoutMode.GroupedDifficulty =>
+                        (layout.GroupedDifficultyXOffsetMode, layout.GroupedDifficultyXOffsetBase, layout.GroupedDifficultyXOffsetFactor, layout.GroupedDifficultySelectedAnimationOffset),
+                    _ =>
+                        (layout.GroupedXOffsetMode, layout.GroupedXOffsetBase, layout.GroupedXOffsetFactor, layout.SelectedAnimationOffset),
+                };
 
-                xOffsetModeBindable.Value = isFlat ? layout.FlatXOffsetMode : layout.GroupedXOffsetMode;
-                xOffsetBaseBindable.Value = isFlat ? layout.FlatXOffsetBase : layout.GroupedXOffsetBase;
-                xOffsetFactorBindable.Value = isFlat ? layout.FlatXOffsetFactor : layout.GroupedXOffsetFactor;
+                xOffsetModeBindable.Value = mode;
+                xOffsetBaseBindable.Value = baseOffset;
+                xOffsetFactorBindable.Value = factor;
+                selectedAnimationOffsetBindable.Value = animationOffset;
             }
             finally
             {

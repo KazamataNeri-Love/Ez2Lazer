@@ -70,6 +70,10 @@ namespace osu.Game.EzOsuGame.Configuration
         public EzSongSelectCardXOffsetMode GroupedXOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
         public float GroupedXOffsetBase { get; set; }
         public float GroupedXOffsetFactor { get; set; } = 1f;
+        public EzSongSelectCardXOffsetMode GroupedDifficultyXOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
+        public float GroupedDifficultyXOffsetBase { get; set; }
+        public float GroupedDifficultyXOffsetFactor { get; set; } = 1f;
+        public float GroupedDifficultySelectedAnimationOffset { get; set; }
 
         public EzSongSelectCardXOffsetMode FlatXOffsetMode { get; set; } = EzSongSelectCardXOffsetMode.Default;
         public float FlatXOffsetBase { get; set; }
@@ -94,6 +98,13 @@ namespace osu.Game.EzOsuGame.Configuration
             GroupedXOffsetBase = EzSongSelectCardConfig.ClampFinite(GroupedXOffsetBase, -1000f, 1000f, 0f);
             GroupedXOffsetFactor = EzSongSelectCardConfig.ClampFinite(GroupedXOffsetFactor, -100f, 100f, 1f);
 
+            if (!Enum.IsDefined(GroupedDifficultyXOffsetMode))
+                GroupedDifficultyXOffsetMode = EzSongSelectCardXOffsetMode.Default;
+
+            GroupedDifficultyXOffsetBase = EzSongSelectCardConfig.ClampFinite(GroupedDifficultyXOffsetBase, -1000f, 1000f, 0f);
+            GroupedDifficultyXOffsetFactor = EzSongSelectCardConfig.ClampFinite(GroupedDifficultyXOffsetFactor, -100f, 100f, 1f);
+            GroupedDifficultySelectedAnimationOffset = EzSongSelectCardConfig.ClampFinite(GroupedDifficultySelectedAnimationOffset, -1000f, 1000f, 0f);
+
             if (!Enum.IsDefined(FlatXOffsetMode))
                 FlatXOffsetMode = EzSongSelectCardXOffsetMode.Default;
 
@@ -115,6 +126,10 @@ namespace osu.Game.EzOsuGame.Configuration
             GroupedXOffsetMode = GroupedXOffsetMode,
             GroupedXOffsetBase = GroupedXOffsetBase,
             GroupedXOffsetFactor = GroupedXOffsetFactor,
+            GroupedDifficultyXOffsetMode = GroupedDifficultyXOffsetMode,
+            GroupedDifficultyXOffsetBase = GroupedDifficultyXOffsetBase,
+            GroupedDifficultyXOffsetFactor = GroupedDifficultyXOffsetFactor,
+            GroupedDifficultySelectedAnimationOffset = GroupedDifficultySelectedAnimationOffset,
             FlatXOffsetMode = FlatXOffsetMode,
             FlatXOffsetBase = FlatXOffsetBase,
             FlatXOffsetFactor = FlatXOffsetFactor,
