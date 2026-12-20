@@ -8,6 +8,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Beatmaps.Drawables;
 using osu.Game.Configuration;
@@ -167,6 +168,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     public partial class EzCardStatusPill : EzCardComponentBase
     {
         private readonly BeatmapSetOnlineStatusPill pill;
+        private BeatmapOnlineStatus pendingStatus;
+        private ScheduledDelegate? pendingStatusUpdate;
 
         public EzCardStatusPill()
         {
@@ -181,13 +184,47 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
         public override void ApplySetData(BeatmapSetInfo beatmapSet)
         {
-            pill.Status = beatmapSet.Status;
+            queueStatus(beatmapSet.Status);
         }
 
         public override void ApplyBeatmapData(BeatmapInfo beatmap, WorkingBeatmap? workingBeatmap, double starRating, double pp, double avgKps, double maxKps, EzChartDanVerdict? chartDan, EzSkillTag[]? skillTags)
         {
             if (beatmap.BeatmapSet != null)
-                pill.Status = beatmap.BeatmapSet.Status;
+                queueStatus(beatmap.BeatmapSet.Status);
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+        }
+
+        private void queueStatus(BeatmapOnlineStatus status)
+        {
+            pendingStatus = status;
+            pendingStatusUpdate?.Cancel();
+            pendingStatusUpdate = Schedule(applyPendingStatus);
+        }
+
+        private void applyPendingStatus()
+        {
+            pendingStatusUpdate = null;
+
+            if (IsDisposed)
+                return;
+
+            if (!IsLoaded || !pill.IsLoaded || pill.Parent?.IsLoaded != true)
+            {
+                pendingStatusUpdate = Schedule(applyPendingStatus);
+                return;
+            }
+
+            pill.Status = pendingStatus;
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            pendingStatusUpdate?.Cancel();
+            base.Dispose(isDisposing);
         }
     }
 
