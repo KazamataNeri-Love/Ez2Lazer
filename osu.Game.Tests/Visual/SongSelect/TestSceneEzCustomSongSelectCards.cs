@@ -418,6 +418,32 @@ namespace osu.Game.Tests.Visual.SongSelect
             });
         }
 
+        [Test]
+        public void TestStandaloneLayerShowsItsCardWithinPreviewViewport()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddStep("switch to standalone card layer", () =>
+            {
+                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardStandalone);
+                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardStandalone);
+            });
+
+            AddUntilStep("only standalone card is laid out and visible", () =>
+                previewScreen.PreviewCardHostCount == 1
+                && previewScreen.StandalonePreviewVisible);
+
+            AddStep("switch back to grouped difficulty layer", () =>
+            {
+                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardDifficulty);
+                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardDifficulty);
+            });
+
+            AddUntilStep("set and difficulty cards return to grouped preview", () =>
+                previewScreen.PreviewCardHostCount == 2
+                && !previewScreen.StandalonePreviewVisible);
+        }
+
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)
         {
             float expectedSelected = Panel.CalculateXOffset(panelXOffset, isSelectedOrExpanded: true, isKeyboardSelected: true, isDifficultyOrStandalone);

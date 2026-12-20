@@ -5,6 +5,7 @@ using System;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
+using osu.Framework.Extensions.PolygonExtensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
@@ -103,6 +104,12 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         internal RightEdgeGuideOverlay StandaloneRightEdgeGuide => standaloneRightEdgeGuide;
 
         internal float CurrentCardWidth => currentCardWidth;
+
+        internal int PreviewCardHostCount => cardStack.Count;
+
+        internal bool StandalonePreviewVisible =>
+            cardStack.Contains(standaloneCardHost)
+            && viewport.ScreenSpaceDrawQuad.Intersects(standaloneCardHost.ScreenSpaceDrawQuad);
 
         public EzSkinEditorSongSelectCardPreviewScreen()
         {
@@ -260,6 +267,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             switch (layer)
             {
                 case EzHUDLayer.SongSelectCardSet:
+                    showGroupedCardHosts();
                     setCardHost.Show();
                     setCardHost.Alpha = 1f;
                     difficultyCardHost.Show();
@@ -269,21 +277,19 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     break;
 
                 case EzHUDLayer.SongSelectCardStandalone:
-                    setCardHost.Hide();
-                    difficultyCardHost.Hide();
+                    showCardHosts(standaloneCardHost);
                     standaloneCardHost.Show();
                     standaloneCardHost.Alpha = 1f;
                     headerHint.Text = "当前编辑：独立卡（不展开 Standalone）· 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin";
                     break;
 
                 case EzHUDLayer.HudOff:
-                    setCardHost.Hide();
-                    difficultyCardHost.Hide();
-                    standaloneCardHost.Hide();
+                    showCardHosts();
                     headerHint.Text = "HUD 已隐藏";
                     break;
 
                 default:
+                    showGroupedCardHosts();
                     setCardHost.Show();
                     setCardHost.Alpha = 0.4f;
                     difficultyCardHost.Show();
@@ -292,6 +298,33 @@ namespace osu.Game.EzOsuGame.Edit.Screens
                     headerHint.Text = "当前编辑：难度卡（分组 Difficulty）· 点击选中 · 拖拽/8 向缩放/旋转 · 右键 9 宫格 Anchor/Origin";
                     break;
             }
+        }
+
+        private void showGroupedCardHosts() => showCardHosts(setCardHost, difficultyCardHost);
+
+        private void showCardHosts(params Container[] hosts)
+        {
+            for (int i = cardStack.Count - 1; i >= 0; i--)
+            {
+                var current = cardStack[i];
+                bool shouldRemain = false;
+
+                foreach (var host in hosts)
+                {
+                    if (ReferenceEquals(current, host))
+                    {
+                        shouldRemain = true;
+                        break;
+                    }
+                }
+
+                if (!shouldRemain)
+                    cardStack.Remove(current, disposeImmediately: false);
+            }
+
+            foreach (var host in hosts)
+                if (!cardStack.Contains(host))
+                    cardStack.Add(host);
         }
 
         protected override void Update()
