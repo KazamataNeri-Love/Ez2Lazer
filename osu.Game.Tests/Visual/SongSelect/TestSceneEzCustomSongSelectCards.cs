@@ -404,7 +404,8 @@ namespace osu.Game.Tests.Visual.SongSelect
             {
                 var clip = cover.ChildrenOfType<Container>().Single(c => c.Masking && Math.Abs(c.CornerRadius - 18f) < 0.01f);
                 return cover.RelativeSizeAxes == Axes.None
-                       && cover.AutoSizeAxes == Axes.Both
+                       && cover.AutoSizeAxes == Axes.X
+                       && cover.Height == EzCardCoverElement.COVER_HEIGHT
                        && clip.CornerRadius == 18f
                        && !cover.ChildrenOfType<PanelSetBackground>().Any();
             });
@@ -537,6 +538,7 @@ namespace osu.Game.Tests.Visual.SongSelect
                 osuWorking = new CoverTestWorkingBeatmap(new Beatmap { BeatmapInfo = osuInfo }, osuCoverTexture, Audio);
                 maniaWorking = new CoverTestWorkingBeatmap(new Beatmap { BeatmapInfo = maniaInfo }, maniaCoverTexture, Audio);
                 sourceBoundCover = previewScreen.AddCoverProbe();
+                sourceBoundCover.ApplyBeatmapData(osuInfo, noBackgroundWorking, 0, 0, 0, 0, null, null);
                 previewScreen.Ruleset.Value = osuRuleset;
                 previewScreen.Beatmap.Value = noBackgroundWorking;
             });
@@ -553,6 +555,7 @@ namespace osu.Game.Tests.Visual.SongSelect
 
             AddStep("switch from empty cover source to Mania background", () =>
             {
+                sourceBoundCover.ApplyBeatmapData(maniaInfo, maniaWorking, 0, 0, 0, 0, null, null);
                 previewScreen.Ruleset.Value = maniaRuleset;
                 previewScreen.Beatmap.Value = maniaWorking;
             });
@@ -576,10 +579,10 @@ namespace osu.Game.Tests.Visual.SongSelect
                 && ReferenceEquals(sourceBoundCover.CurrentBeatmap, maniaWorking)
                 && hasCoverTexture(sourceBoundCover, maniaCoverTexture));
 
-            AddAssert("loaded cover textures determine natural size", () =>
+            AddAssert("loaded cover textures use fixed height and source aspect ratio", () =>
             {
-                assertCoverNaturalSize(previewScreen.SetContainer, maniaCoverTexture);
-                assertCoverNaturalSize(previewScreen.StandaloneContainer, maniaCoverTexture);
+                assertCoverFixedHeightAndAspect(previewScreen.SetContainer, maniaCoverTexture);
+                assertCoverFixedHeightAndAspect(previewScreen.StandaloneContainer, maniaCoverTexture);
                 return true;
             });
 
@@ -600,8 +603,8 @@ namespace osu.Game.Tests.Visual.SongSelect
                 && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "OSU CURRENT"
                 && hasCoverTexture(previewScreen.SetContainer, osuCoverTexture)
                 && hasCoverTexture(previewScreen.StandaloneContainer, osuCoverTexture)
-                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, osuWorking)
-                && hasCoverTexture(sourceBoundCover, osuCoverTexture)
+                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, maniaWorking)
+                && hasCoverTexture(sourceBoundCover, maniaCoverTexture)
                 && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
                                .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
 
@@ -643,19 +646,21 @@ namespace osu.Game.Tests.Visual.SongSelect
         private static bool hasAnyCoverTexture(EzCardCoverElement cover) =>
             cover.ChildrenOfType<BeatmapBackgroundSprite>().Any(background => background.Texture != null);
 
-        private static void assertCoverNaturalSize(EzLayoutContainer container, Texture texture)
+        private static void assertCoverFixedHeightAndAspect(EzLayoutContainer container, Texture texture)
         {
             EzCardCoverElement cover = container.Components.OfType<EzCardCoverElement>().Single();
             BeatmapBackgroundSprite background = cover.ChildrenOfType<BeatmapBackgroundSprite>()
                                                       .First(sprite => ReferenceEquals(sprite.Texture, texture));
+            float expectedWidth = EzCardCoverElement.COVER_HEIGHT * texture.DisplayWidth / texture.DisplayHeight;
             string dimensions = string.Join(
                 "; ",
                 cover.ChildrenOfType<Drawable>()
                      .Select(drawable => $"{drawable.GetType().Name}: size={drawable.Size}, draw={drawable.DrawSize}, auto={(drawable is CompositeDrawable composite ? composite.AutoSizeAxes : Axes.None)}"));
 
-            Assert.That(background.Size, Is.EqualTo(texture.DisplaySize), "The background sprite should have the texture's natural dimensions.");
-            Assert.That(cover.Width, Is.EqualTo(texture.DisplayWidth).Within(0.01f), $"The cover should autosize to the texture's natural width. {dimensions}");
-            Assert.That(cover.Height, Is.EqualTo(texture.DisplayHeight).Within(0.01f), $"The cover should autosize to the texture's natural height. {dimensions}");
+            Assert.That(background.Height, Is.EqualTo(EzCardCoverElement.COVER_HEIGHT).Within(0.01f), "The background should use the fixed cover height.");
+            Assert.That(background.Width, Is.EqualTo(expectedWidth).Within(0.01f), $"The background should preserve the source aspect ratio. {dimensions}");
+            Assert.That(cover.Width, Is.EqualTo(expectedWidth).Within(0.01f), $"The cover should adapt its width to the source aspect ratio. {dimensions}");
+            Assert.That(cover.Height, Is.EqualTo(EzCardCoverElement.COVER_HEIGHT).Within(0.01f), $"The cover should keep the fixed height. {dimensions}");
         }
 
         private static string getCardText<T>(EzLayoutContainer container)

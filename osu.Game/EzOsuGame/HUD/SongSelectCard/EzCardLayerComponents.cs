@@ -157,10 +157,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
     }
 
     /// <summary>
-    /// 卡片封面层，读取完整 Beatmap 背景并保持原图构图。
+    /// 卡片封面层，读取所属卡片的 Beatmap 背景，并以固定高度保持原图比例完整显示。
     /// </summary>
     public partial class EzCardCoverElement : EzCardComponentBase
     {
+        public const float COVER_HEIGHT = 360f;
+
         [SettingSource("封面圆角半径 (CornerRadius)", "只裁切封面图片的圆角半径（px）。")]
         public new BindableFloat CornerRadius { get; } = new BindableFloat(10f)
         {
@@ -169,13 +171,9 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             Precision = 1f,
         };
 
-        [Resolved(canBeNull: true)]
-        private IBindable<WorkingBeatmap>? workingBeatmap { get; set; }
-
         private readonly Container clipContainer;
         private readonly FullBeatmapCover coverBackground;
         private WorkingBeatmap? currentBeatmap;
-        private Action<ValueChangedEvent<WorkingBeatmap>>? workingBeatmapChanged;
 
         public WorkingBeatmap? CurrentBeatmap
         {
@@ -199,14 +197,16 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         public EzCardCoverElement()
         {
             RelativeSizeAxes = Axes.None;
-            AutoSizeAxes = Axes.Both;
+            Height = COVER_HEIGHT;
+            AutoSizeAxes = Axes.X;
             Anchor = Anchor.CentreRight;
             Origin = Anchor.CentreRight;
 
             InternalChild = clipContainer = new Container
             {
                 RelativeSizeAxes = Axes.None,
-                AutoSizeAxes = Axes.Both,
+                Height = COVER_HEIGHT,
+                AutoSizeAxes = Axes.X,
                 Masking = true,
                 MaskingSmoothness = 2f,
                 CornerRadius = CornerRadius.Value,
@@ -214,26 +214,11 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             };
         }
 
-        [BackgroundDependencyLoader]
-        private void load()
-        {
-            if (workingBeatmap != null)
-                currentBeatmap = workingBeatmap.Value;
-
-            updateCoverSource();
-        }
-
         protected override void LoadComplete()
         {
             base.LoadComplete();
 
             CornerRadius.BindValueChanged(e => clipContainer.CornerRadius = e.NewValue, true);
-
-            if (workingBeatmap != null)
-            {
-                workingBeatmapChanged = e => CurrentBeatmap = e.NewValue;
-                workingBeatmap.BindValueChanged(workingBeatmapChanged, true);
-            }
         }
 
         public override void ApplyBeatmapData(BeatmapInfo beatmap, WorkingBeatmap? workingBeatmap, double starRating, double pp, double avgKps, double maxKps, EzChartDanVerdict? chartDan, EzSkillTag[]? skillTags)
@@ -254,7 +239,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             public FullBeatmapCover()
             {
                 RelativeSizeAxes = Axes.None;
-                AutoSizeAxes = Axes.Both;
+                Height = COVER_HEIGHT;
+                AutoSizeAxes = Axes.X;
             }
 
             public new WorkingBeatmap? Model
@@ -269,10 +255,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
             protected override DelayedLoadWrapper CreateDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad)
             {
-                Vector2 initialSize = Size;
-
-                if (initialSize.X <= 0 || initialSize.Y <= 0)
-                    initialSize = Vector2.One;
+                Vector2 initialSize = new Vector2(Math.Max(1f, Size.X), COVER_HEIGHT);
 
                 return new NaturalDelayedLoadWrapper(createContentFunc, timeBeforeLoad, unload_delay, initialSize);
             }
@@ -301,7 +284,17 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
                 protected override void EndDelayedLoad(Drawable content)
                 {
-                    // DelayedLoadWrapper does not size itself to non-composite content, so preserve the loaded texture's natural size for its auto-sized parents.
+                    if (content is BeatmapBackgroundSprite background && background.Texture != null && background.Texture.DisplayHeight > 0)
+                    {
+                        float width = COVER_HEIGHT * background.Texture.DisplayWidth / background.Texture.DisplayHeight;
+                        background.Size = new Vector2(width, COVER_HEIGHT);
+                    }
+                    else
+                    {
+                        content.Size = Vector2.Zero;
+                    }
+
+                    // DelayedLoadWrapper does not size itself to non-composite content, so pass the final aspect-preserving size to the auto-sized parents.
                     Size = content.Size;
                     base.EndDelayedLoad(content);
                 }
