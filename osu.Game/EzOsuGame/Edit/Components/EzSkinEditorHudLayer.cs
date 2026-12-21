@@ -339,44 +339,23 @@ namespace osu.Game.EzOsuGame.Edit.Components
         public void DiscardPendingLayouts()
         {
             DiscardPendingSkinLayoutSave();
-
-            var stores = new HashSet<EzConfigLayoutStore>();
-
-            if (layoutLayer != null)
-            {
-                stores.Add(layoutLayer.Store);
-
-                if (layoutLayer.IsLoaded)
-                    stores.Add(layoutLayer.ClientStore);
-            }
-
-            if (liveScreen is { IsLoaded: true })
-            {
-                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>())
-                    stores.Add(container.Store);
-            }
-
-            foreach (var store in stores)
-                store.DiscardPending();
-
-            var reloaded = new HashSet<(EzConfigLayoutStore Store, string File, string? Ruleset)>();
+            layoutLayer?.DiscardPendingLayouts();
 
             if (layoutLayer != null)
             {
                 foreach (var container in layoutLayer.LayoutContainers.ToArray())
-                {
-                    if (reloaded.Add((container.Store, container.LayoutFile, container.Ruleset?.ShortName)))
-                        container.LoadFromStore();
-                }
+                    container.LoadFromStore();
             }
 
             if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
             {
-                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray())
-                {
-                    if (reloaded.Add((container.Store, container.LayoutFile, container.Ruleset?.ShortName)))
-                        container.LoadFromStore();
-                }
+                var containers = liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray();
+
+                foreach (var container in containers)
+                    container.Store.DiscardPending(container.LayoutFile);
+
+                foreach (var container in containers.Where(c => c.ComponentsLoaded))
+                    container.LoadFromStore();
             }
 
             refreshBlueprints();
