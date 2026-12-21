@@ -388,7 +388,9 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddAssert("cover uses uncropped working beatmap background and clips at configured radius", () =>
             {
                 var clip = cover.ChildrenOfType<Container>().Single(c => c.Masking && Math.Abs(c.CornerRadius - 18f) < 0.01f);
-                return clip.CornerRadius == 18f
+                return cover.RelativeSizeAxes == Axes.None
+                       && cover.AutoSizeAxes == Axes.Both
+                       && clip.CornerRadius == 18f
                        && !cover.ChildrenOfType<PanelSetBackground>().Any();
             });
 

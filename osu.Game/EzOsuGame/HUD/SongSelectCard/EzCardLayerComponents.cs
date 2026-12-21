@@ -193,20 +193,19 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
         public EzCardCoverElement()
         {
-            RelativeSizeAxes = Axes.Both;
+            RelativeSizeAxes = Axes.None;
+            AutoSizeAxes = Axes.Both;
             Anchor = Anchor.CentreRight;
             Origin = Anchor.CentreRight;
 
             InternalChild = clipContainer = new Container
             {
-                RelativeSizeAxes = Axes.Both,
+                RelativeSizeAxes = Axes.None,
+                AutoSizeAxes = Axes.Both,
                 Masking = true,
                 MaskingSmoothness = 2f,
                 CornerRadius = CornerRadius.Value,
-                Child = coverBackground = new FullBeatmapCover
-                {
-                    RelativeSizeAxes = Axes.Both,
-                },
+                Child = coverBackground = new FullBeatmapCover(),
             };
         }
 
@@ -259,6 +258,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         {
             private const double unload_delay = 10000;
 
+            public FullBeatmapCover()
+            {
+                RelativeSizeAxes = Axes.None;
+                AutoSizeAxes = Axes.Both;
+            }
+
             public new WorkingBeatmap? Model
             {
                 get => base.Model;
@@ -282,10 +287,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
                 return new BeatmapBackgroundSprite(model)
                 {
-                    RelativeSizeAxes = Axes.Both,
                     Anchor = Anchor.Centre,
                     Origin = Anchor.Centre,
-                    FillMode = FillMode.Fit,
                     Alpha = 0.7f,
                 };
             }
