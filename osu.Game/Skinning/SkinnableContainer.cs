@@ -68,9 +68,9 @@ namespace osu.Game.Skinning
         {
             int generation = ++reloadGeneration;
 
+            ComponentsLoaded = false;
             ClearInternal();
             components.Clear();
-            ComponentsLoaded = false;
 
             content = componentsContainer ?? new Container
             {

@@ -439,6 +439,64 @@ namespace osu.Game.Tests.Visual.SongSelect
         }
 
         [Test]
+        public void TestDiscardingUnsavedCardEditKeepsSavedLayout()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            EzCardTitleText title = null!;
+            EzConfigLayoutStore cardStore = null!;
+
+            AddStep("save a baseline card layout", () =>
+            {
+                title = previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single();
+                cardStore = previewScreen.SetContainer.Store;
+                title.Position = new Vector2(137f, 29f);
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+                Assert.That(cardStore.FlushPending(EzLayoutFiles.SONG_SELECT_CARD_SET), Is.True);
+                var saved = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                Assert.That(saved.TryGetDrawableInfo(null, out var savedInfos), Is.True);
+                Assert.That(savedInfos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                    .Any(info => info.Type == typeof(EzCardTitleText)
+                                                 && info.Position == new Vector2(137f, 29f)), Is.True);
+            });
+
+            AddStep("edit the saved card layout and capture the session draft", () =>
+            {
+                title.Position = new Vector2(271f, 41f);
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+                var pending = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                Assert.That(pending.TryGetDrawableInfo(null, out var pendingInfos), Is.True);
+                Assert.That(pendingInfos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                      .Any(info => info.Type == typeof(EzCardTitleText)
+                                                   && info.Position == new Vector2(271f, 41f)), Is.True);
+            });
+
+            AddStep("discard the unsaved card edit", () => hudLayer.DiscardPendingLayouts());
+
+            AddUntilStep("discard restores the saved card layout", () =>
+                previewScreen.SetContainer.ComponentsLoaded
+                && previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single().Position == new Vector2(137f, 29f));
+
+            AddAssert("discard leaves the saved layout on disk", () =>
+            {
+                var loaded = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                bool hasLayout = loaded.TryGetDrawableInfo(null, out var infos);
+                string positions = hasLayout
+                    ? string.Join(", ", infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                               .Where(info => info.Type == typeof(EzCardTitleText))
+                                               .Select(info => info.Position.ToString()))
+                    : "<no global layout>";
+                Assert.That(hasLayout
+                            && infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                     .Any(info => info.Type == typeof(EzCardTitleText)
+                                                  && info.Position == new Vector2(137f, 29f)),
+                    Is.True,
+                    $"Expected saved title position (137, 29), found {positions}.");
+                return true;
+            });
+        }
+
+        [Test]
         public void TestAllCardPreviewsRemainVisibleWhenSwitchingEditTargets()
         {
             setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
