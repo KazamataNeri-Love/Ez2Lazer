@@ -21,12 +21,12 @@ using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Skills;
 using osu.Game.EzOsuGame.Skills.Dan;
-using osu.Game.EzOsuGame.UI;
 using osu.Game.EzOsuGame.UserInterface;
 using osu.Game.Graphics;
 using osu.Game.Overlays.Settings;
 using osu.Game.Scoring;
 using osu.Game.Screens.Select;
+using osuTK;
 using osuTK.Graphics;
 
 namespace osu.Game.EzOsuGame.HUD.SongSelectCard
@@ -174,9 +174,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
         private readonly Container clipContainer;
         private readonly FullBeatmapCover coverBackground;
-        private IBindable<EzMaterialUiMode>? materialUiMode;
         private WorkingBeatmap? currentBeatmap;
-        private bool coverHidden;
+        private Action<ValueChangedEvent<WorkingBeatmap>>? workingBeatmapChanged;
 
         public WorkingBeatmap? CurrentBeatmap
         {
@@ -216,14 +215,11 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         }
 
         [BackgroundDependencyLoader]
-        private void load(Ez2ConfigManager ezConfig)
+        private void load()
         {
-            materialUiMode = ezConfig.GetBindable<EzMaterialUiMode>(Ez2Setting.MaterialUiMode);
-
             if (workingBeatmap != null)
                 currentBeatmap = workingBeatmap.Value;
 
-            coverHidden = materialUiMode != null && EzMaterialOverlayAlpha.IsEnabled(materialUiMode.Value);
             updateCoverSource();
         }
 
@@ -232,21 +228,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             base.LoadComplete();
 
             CornerRadius.BindValueChanged(e => clipContainer.CornerRadius = e.NewValue, true);
-        }
 
-        protected override void Update()
-        {
-            base.Update();
-
-            if (materialUiMode == null)
-                return;
-
-            bool shouldHide = EzMaterialOverlayAlpha.IsEnabled(materialUiMode.Value);
-            if (shouldHide == coverHidden)
-                return;
-
-            coverHidden = shouldHide;
-            updateCoverSource();
+            if (workingBeatmap != null)
+            {
+                workingBeatmapChanged = e => CurrentBeatmap = e.NewValue;
+                workingBeatmap.BindValueChanged(workingBeatmapChanged, true);
+            }
         }
 
         public override void ApplyBeatmapData(BeatmapInfo beatmap, WorkingBeatmap? workingBeatmap, double starRating, double pp, double avgKps, double maxKps, EzChartDanVerdict? chartDan, EzSkillTag[]? skillTags)
@@ -255,7 +242,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                 CurrentBeatmap = workingBeatmap;
         }
 
-        private void updateCoverSource() => coverBackground.Model = coverHidden ? null : currentBeatmap;
+        private void updateCoverSource() => coverBackground.Model = currentBeatmap;
 
         private static string? getBackgroundFileHash(WorkingBeatmap? working)
             => working?.BeatmapSetInfo.GetFile(working.Metadata.BackgroundFile)?.File.Hash;
@@ -280,8 +267,15 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
             protected override double TransformDuration => 400;
 
-            protected override DelayedLoadWrapper CreateDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad) =>
-                new NaturalDelayedLoadWrapper(createContentFunc, timeBeforeLoad, unload_delay);
+            protected override DelayedLoadWrapper CreateDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad)
+            {
+                Vector2 initialSize = Size;
+
+                if (initialSize.X <= 0 || initialSize.Y <= 0)
+                    initialSize = Vector2.One;
+
+                return new NaturalDelayedLoadWrapper(createContentFunc, timeBeforeLoad, unload_delay, initialSize);
+            }
 
             protected override Drawable CreateDrawable(WorkingBeatmap? model)
             {
@@ -298,11 +292,18 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
             private partial class NaturalDelayedLoadWrapper : DelayedLoadUnloadWrapper
             {
-                public NaturalDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad, double timeBeforeUnload)
+                public NaturalDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad, double timeBeforeUnload, Vector2 initialSize)
                     : base(createContentFunc, timeBeforeLoad, timeBeforeUnload)
                 {
                     RelativeSizeAxes = Axes.None;
-                    AutoSizeAxes = Axes.Both;
+                    Size = initialSize;
+                }
+
+                protected override void EndDelayedLoad(Drawable content)
+                {
+                    // DelayedLoadWrapper does not size itself to non-composite content, so preserve the loaded texture's natural size for its auto-sized parents.
+                    Size = content.Size;
+                    base.EndDelayedLoad(content);
                 }
             }
         }
