@@ -183,7 +183,13 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             get => currentBeatmap;
             set
             {
-                if (getBackgroundFileHash(currentBeatmap) == getBackgroundFileHash(value))
+                if (ReferenceEquals(currentBeatmap, value))
+                    return;
+
+                string? currentHash = getBackgroundFileHash(currentBeatmap);
+                string? nextHash = getBackgroundFileHash(value);
+
+                if (currentHash != null && currentHash == nextHash)
                     return;
 
                 currentBeatmap = value;
@@ -275,10 +281,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
             protected override double TransformDuration => 400;
 
             protected override DelayedLoadWrapper CreateDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad) =>
-                new DelayedLoadUnloadWrapper(createContentFunc, timeBeforeLoad, unload_delay)
-                {
-                    RelativeSizeAxes = Axes.Both,
-                };
+                new NaturalDelayedLoadWrapper(createContentFunc, timeBeforeLoad, unload_delay);
 
             protected override Drawable CreateDrawable(WorkingBeatmap? model)
             {
@@ -291,6 +294,16 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                     Origin = Anchor.Centre,
                     Alpha = 0.7f,
                 };
+            }
+
+            private partial class NaturalDelayedLoadWrapper : DelayedLoadUnloadWrapper
+            {
+                public NaturalDelayedLoadWrapper(Func<Drawable> createContentFunc, double timeBeforeLoad, double timeBeforeUnload)
+                    : base(createContentFunc, timeBeforeLoad, timeBeforeUnload)
+                {
+                    RelativeSizeAxes = Axes.None;
+                    AutoSizeAxes = Axes.Both;
+                }
             }
         }
     }

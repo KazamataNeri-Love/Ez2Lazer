@@ -11,6 +11,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
+using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Edit.Components;
@@ -21,9 +22,12 @@ using osu.Game.EzOsuGame.Layout;
 using osu.Game.Graphics.Cursor;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.SkinEditor;
+using osu.Game.Models;
+using osu.Game.Rulesets.Osu;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
 using osu.Game.Skinning;
+using osu.Game.Tests.Beatmaps;
 using osuTK;
 using osuTK.Input;
 
@@ -471,6 +475,60 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddAssert("set card rejects star counter from another layer", () =>
                 !previewScreen.SetContainer.Components.OfType<EzCardStarCounter>().Any()
                 && hudLayer.SelectedComponents.Count == 0);
+        }
+
+        [Test]
+        public void TestPreviewUsesConcreteBeatmapForCardDataCoverAndSpread()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            var ruleset = new OsuRuleset().RulesetInfo;
+            var info = new BeatmapInfo(ruleset, new BeatmapDifficulty(), new BeatmapMetadata
+            {
+                Title = "Preview Title",
+                TitleUnicode = "Preview Title",
+                Artist = "Preview Artist",
+                Author = new RealmUser { Username = "Preview Mapper" },
+            })
+            {
+                DifficultyName = "PREVIEW",
+            };
+            var set = new BeatmapSetInfo(new[] { info });
+            info.BeatmapSet = set;
+            var working = new TestWorkingBeatmap(new Beatmap { BeatmapInfo = info });
+
+            AddStep("inject concrete preview beatmap", () => previewScreen.SetSource(working, ruleset));
+
+            AddAssert("preview source is stored", () => previewScreen.PreviewBeatmapHash == working.BeatmapInfo.Hash);
+            AddUntilStep("preview containers finish loading", () => previewScreen.PreviewComponentsLoaded);
+            AddUntilStep("preview data dispatch runs", () => previewScreen.PreviewDataApplyCount > 0);
+
+            AddAssert("card title reflects concrete source",
+                () => previewScreen.SetContainer.Components
+                                   .OfType<EzCardTitleText>()
+                                   .Single()
+                                   .ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>()
+                                   .Single()
+                                   .Text.ToString(),
+                () => Is.EqualTo("Preview Title"));
+
+            AddUntilStep("card cover uses concrete source", () =>
+                ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, working));
+
+            AddUntilStep("card spread uses concrete source", () =>
+            {
+                var spread = previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display;
+                return ReferenceEquals(spread.BeatmapSet.Value, set) && spread.Alpha > 0;
+            });
+
+            AddStep("reload set card layout after source injection", () => previewScreen.SetContainer.LoadFromStore());
+
+            AddUntilStep("reloaded set card retains concrete preview data", () =>
+                previewScreen.SetContainer.ComponentsLoaded
+                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().SingleOrDefault()?.CurrentBeatmap, working)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().SingleOrDefault() is { } reloadedSpread
+                && ReferenceEquals(reloadedSpread.Display.BeatmapSet.Value, set)
+                && reloadedSpread.Display.Alpha > 0);
         }
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)
