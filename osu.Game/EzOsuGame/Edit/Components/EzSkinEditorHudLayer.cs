@@ -514,16 +514,31 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (drawableInfo == null)
                 return;
 
+            SkinnableContainer? target = ActiveTarget;
+            if (target == null)
+                return;
+
             ChangeHandler?.BeginChange();
 
-            var instances = drawableInfo.Select(d => d.CreateInstance()).OfType<ISerialisableDrawable>().ToArray();
             selectedComponents.Clear();
 
-            foreach (var instance in instances)
+            foreach (var info in drawableInfo)
             {
-                // Pasted components carry their serialised transform, so placement must not reset it.
-                if (ActiveTarget != null && EzSkinEditorContainerPlacement.TryPlace(ActiveTarget, instance, false))
-                    selectedComponents.Add(instance);
+                if (scene == EzEditorSceneType.SongSelectCard && !isAllowedInActiveLayer(info.Type))
+                    continue;
+
+                Drawable instance = info.CreateInstance();
+                if (instance is not ISerialisableDrawable serialisable)
+                {
+                    instance.Dispose();
+                    continue;
+                }
+
+                // Pasted components carry their own transform, so placement must not reset it.
+                if (EzSkinEditorContainerPlacement.TryPlace(target, serialisable, false))
+                    selectedComponents.Add(serialisable);
+                else
+                    instance.Dispose();
             }
 
             ChangeHandler?.EndChange();
@@ -616,6 +631,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// </summary>
         public bool TryPlaceComponent(Type type)
         {
+            if (!isAllowedInActiveLayer(type))
+                return false;
+
             if (Activator.CreateInstance(type) is not ISerialisableDrawable component)
                 return false;
 
@@ -635,7 +653,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             SkinnableContainer? target = ActiveTarget;
 
-            if (target == null)
+            if (target == null || !isAllowedInActiveLayer(component.GetType()))
                 return false;
 
             if (!EzSkinEditorContainerPlacement.TryPlace(target, component, applyDefaults))
@@ -647,6 +665,11 @@ namespace osu.Game.EzOsuGame.Edit.Components
             persistTarget(target);
             return true;
         }
+
+        private bool isAllowedInActiveLayer(Type? componentType) =>
+            componentType != null
+            && (scene != EzEditorSceneType.SongSelectCard
+                || EzSkinEditorHudWhitelist.IsAllowed(scene, layer, componentType));
 
         private void updateLayoutLayerVisibility()
         {

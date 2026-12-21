@@ -108,7 +108,7 @@ namespace osu.Game.Skinning
             }
             catch (Exception e)
             {
-                Logger.Error(e, $"Unable to create skin component {Type.Name}");
+                Logger.Error(e, $"Unable to create skin component {Type?.Name ?? "<unknown>"}");
                 return Drawable.Empty();
             }
         }

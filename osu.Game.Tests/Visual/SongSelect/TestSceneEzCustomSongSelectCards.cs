@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
@@ -22,6 +23,7 @@ using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
+using osu.Game.Skinning;
 using osuTK;
 using osuTK.Input;
 
@@ -448,6 +450,25 @@ namespace osu.Game.Tests.Visual.SongSelect
             AddUntilStep("all cards stay visible while standalone is the edit target", () =>
                 previewScreen.AllPreviewCardsVisible
                 && ReferenceEquals(hudLayer.ActiveTarget, previewScreen.StandaloneContainer));
+        }
+
+        [Test]
+        public void TestPasteRejectsComponentFromAnotherCardLayer()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            AddStep("paste standalone/difficulty-only star counter into set card", () =>
+            {
+                hudLayer.Clipboard.Content.Value = JsonConvert.SerializeObject(new[]
+                {
+                    new SerialisedDrawableInfo(new EzCardStarCounter()),
+                });
+                hudLayer.PasteClipboard();
+            });
+
+            AddAssert("set card rejects star counter from another layer", () =>
+                !previewScreen.SetContainer.Components.OfType<EzCardStarCounter>().Any()
+                && hudLayer.SelectedComponents.Count == 0);
         }
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)

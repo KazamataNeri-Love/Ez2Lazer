@@ -401,5 +401,13 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(typeof(EzCardLampElement).GetProperty(nameof(EzCardLampElement.AnimationMode))?.GetCustomAttribute<SettingSourceAttribute>(), Is.Not.Null);
             Assert.That(typeof(EzCardLampElement).GetProperty(nameof(EzCardLampElement.AnimationCycleDurationMs))?.GetCustomAttribute<SettingSourceAttribute>(), Is.Not.Null);
         }
+
+        [Test]
+        public void TestCardLampAnimationSamplingCapsUpdatesWithoutChangingFastCycleResolution()
+        {
+            Assert.That(EzCardLampElement.GetAnimationSampleInterval(600), Is.EqualTo(1000.0 / 60).Within(0.001));
+            Assert.That(EzCardLampElement.GetAnimationSampleInterval(50), Is.EqualTo(12.5).Within(0.001));
+            Assert.That(EzCardLampElement.GetAnimationSampleInterval(0), Is.EqualTo(1000.0 / 60).Within(0.001));
+        }
     }
 }

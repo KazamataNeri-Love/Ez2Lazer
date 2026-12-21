@@ -469,6 +469,11 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         private ScoreRank? currentRank = ScoreRank.S;
         private Colour4[] animationColours = Array.Empty<Colour4>();
         private bool animationColoursDirty = true;
+        private bool animationCycleDirty = true;
+        private double animationCycleDuration;
+        private double lastAnimationSampleTime = double.NegativeInfinity;
+
+        private const double max_animation_update_interval = 1000.0 / 60;
 
         internal (Color4 Colour, float Alpha, float Width) StripState => (strip.Colour, strip.Alpha, strip.Width);
 
@@ -510,7 +515,12 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                 animationColoursDirty = true;
                 updateStrip();
             });
-            AnimationCycleDurationMs.BindValueChanged(_ => updateStrip());
+            AnimationCycleDurationMs.BindValueChanged(_ =>
+            {
+                animationCycleDirty = true;
+                lastAnimationSampleTime = double.NegativeInfinity;
+                updateStrip();
+            });
 
             updateStrip();
         }
@@ -519,6 +529,8 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         {
             currentRank = rank;
             animationColoursDirty = true;
+            animationCycleDirty = true;
+            lastAnimationSampleTime = double.NegativeInfinity;
             updateStrip();
         }
 
@@ -559,12 +571,28 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
         private static Colour4 scaleRgb(Colour4 colour, float scale) =>
             new Colour4(colour.R * scale, colour.G * scale, colour.B * scale, colour.A);
 
+        internal static double GetAnimationSampleInterval(double cycleDurationMs) =>
+            double.IsFinite(cycleDurationMs) && cycleDurationMs > 0
+                ? Math.Min(max_animation_update_interval, cycleDurationMs / 4)
+                : max_animation_update_interval;
+
         protected override void Update()
         {
             base.Update();
 
-            if (AnimationMode.Value == EzCardLampAnimationMode.IidxReference && currentRank != null && LampStripWidth.Value > 0f)
-                updateStrip();
+            if (AnimationMode.Value != EzCardLampAnimationMode.IidxReference
+                || currentRank == null
+                || LampStripWidth.Value <= 0f
+                || !IsPresent)
+                return;
+
+            if (animationCycleDirty)
+                updateAnimationCycle();
+
+            if (Time.Current - lastAnimationSampleTime < GetAnimationSampleInterval(animationCycleDuration))
+                return;
+
+            updateStrip();
         }
 
         private void updateStrip()
@@ -580,7 +608,7 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
 
             if (AnimationMode.Value == EzCardLampAnimationMode.Static)
             {
-                strip.Colour = rankColour;
+                setStripColour(rankColour);
                 strip.Alpha = 1f;
                 return;
             }
@@ -591,10 +619,28 @@ namespace osu.Game.EzOsuGame.HUD.SongSelectCard
                 animationColoursDirty = false;
             }
 
-            double cycle = AnimationCycleDurationMs.Value * getCycleMultiplier(currentRank.Value);
-            double phase = cycle <= 0 ? 0 : (Time.Current % cycle) / cycle;
-            strip.Colour = interpolateAnimation(animationColours, phase);
+            if (animationCycleDirty)
+                updateAnimationCycle();
+
+            double phase = (Time.Current % animationCycleDuration) / animationCycleDuration;
+            setStripColour(interpolateAnimation(animationColours, phase));
             strip.Alpha = 1f;
+            lastAnimationSampleTime = Time.Current;
+        }
+
+        private void updateAnimationCycle()
+        {
+            if (currentRank == null)
+                return;
+
+            animationCycleDuration = Math.Max(1, AnimationCycleDurationMs.Value * getCycleMultiplier(currentRank.Value));
+            animationCycleDirty = false;
+        }
+
+        private void setStripColour(Colour4 colour)
+        {
+            if (strip.Colour != (Color4)colour)
+                strip.Colour = colour;
         }
 
         private static double getCycleMultiplier(ScoreRank rank) => rank switch
