@@ -95,9 +95,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         private EzSongSelectLayoutConfig currentLayout = new EzSongSelectLayoutConfig();
 
         private IBindable<EzHUDLayer>? activeLayerBindable;
-        private IWorkingBeatmap? previewBeatmap;
-        private RulesetInfo? previewRuleset;
-        private readonly Bindable<RulesetInfo> previewRulesetBindable = new Bindable<RulesetInfo>();
+        private bool previewDataApplyScheduled;
 
         internal EzLayoutContainer SetContainer => setContainer;
 
@@ -113,7 +111,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         internal float CurrentCardWidth => currentCardWidth;
 
-        internal string? PreviewBeatmapHash => previewBeatmap?.BeatmapInfo.Hash;
+        internal string? PreviewBeatmapHash => Beatmap?.Value.BeatmapInfo.Hash;
 
         internal bool PreviewComponentsLoaded =>
             setContainer.ComponentsLoaded && difficultyContainer.ComponentsLoaded && standaloneContainer.ComponentsLoaded;
@@ -132,35 +130,10 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             cardStack.Contains(standaloneCardHost)
             && viewport.ScreenSpaceDrawQuad.Intersects(standaloneCardHost.ScreenSpaceDrawQuad);
 
-        public EzSkinEditorSongSelectCardPreviewScreen(IWorkingBeatmap? previewBeatmap = null, RulesetInfo? previewRuleset = null)
+        public EzSkinEditorSongSelectCardPreviewScreen()
         {
-            this.previewBeatmap = previewBeatmap;
-            this.previewRuleset = previewRuleset;
-            if (previewRuleset != null)
-                previewRulesetBindable.Value = previewRuleset;
-
             Anchor = Anchor.Centre;
             Origin = Anchor.Centre;
-        }
-
-        public void SetSource(IWorkingBeatmap? beatmap, RulesetInfo? ruleset)
-        {
-            bool unchanged = previewBeatmap?.BeatmapInfo.Hash == beatmap?.BeatmapInfo.Hash
-                             && previewRuleset?.ShortName == ruleset?.ShortName;
-
-            previewBeatmap = beatmap;
-            previewRuleset = ruleset;
-
-            if (ruleset != null)
-                previewRulesetBindable.Value = ruleset;
-
-            if (!unchanged && IsLoaded)
-            {
-                if (PreviewComponentsLoaded)
-                    applyPreviewData();
-                else
-                    scheduleApplyPreviewData();
-            }
         }
 
         protected override void LogoArriving(OsuLogo? logo, bool resuming)
@@ -233,6 +206,9 @@ namespace osu.Game.EzOsuGame.Edit.Screens
         {
             base.LoadComplete();
 
+            Beatmap.BindValueChanged(onPreviewBeatmapChanged);
+            Ruleset.BindValueChanged(onPreviewRulesetChanged);
+
             EzSongSelectCardConfigStorage.ConfigChanged += onCardConfigChanged;
 
             if (sceneBar != null)
@@ -267,16 +243,17 @@ namespace osu.Game.EzOsuGame.Edit.Screens
             });
         }
 
+        private void onPreviewBeatmapChanged(ValueChangedEvent<WorkingBeatmap> _) => scheduleApplyPreviewData();
+
+        private void onPreviewRulesetChanged(ValueChangedEvent<RulesetInfo> _) => scheduleApplyPreviewData();
+
         private void applyPreviewData()
         {
-            if (previewBeatmap == null || previewRuleset == null)
-                return;
-
             PreviewDataApplyCount++;
 
-            BeatmapInfo beatmap = (BeatmapInfo)previewBeatmap.BeatmapInfo;
+            WorkingBeatmap working = Beatmap.Value;
+            BeatmapInfo beatmap = working.BeatmapInfo;
             BeatmapSetInfo set = beatmap.BeatmapSet ?? new BeatmapSetInfo();
-            WorkingBeatmap? working = previewBeatmap as WorkingBeatmap;
             HashSet<BeatmapInfo> visibleBeatmaps = new HashSet<BeatmapInfo>(set.Beatmaps);
 
             foreach (var container in new[] { setContainer, difficultyContainer, standaloneContainer })
@@ -306,19 +283,19 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
         private void scheduleApplyPreviewData()
         {
-            if (!IsLoaded || previewBeatmap == null || previewRuleset == null)
+            if (!IsLoaded || previewDataApplyScheduled)
                 return;
 
+            previewDataApplyScheduled = true;
             Schedule(() =>
             {
-                if (IsDisposed || previewBeatmap == null || previewRuleset == null)
+                previewDataApplyScheduled = false;
+
+                if (IsDisposed || !IsLoaded)
                     return;
 
                 if (!setContainer.ComponentsLoaded || !difficultyContainer.ComponentsLoaded || !standaloneContainer.ComponentsLoaded)
-                {
-                    scheduleApplyPreviewData();
                     return;
-                }
 
                 applyPreviewData();
             });
@@ -459,7 +436,7 @@ namespace osu.Game.EzOsuGame.Edit.Screens
 
             guideOverlay = new RightEdgeGuideOverlay();
 
-            return new PreviewCardHostContainer(previewRulesetBindable)
+            return new PreviewCardHostContainer(Ruleset)
             {
                 Anchor = Anchor.TopLeft,
                 Origin = Anchor.TopLeft,

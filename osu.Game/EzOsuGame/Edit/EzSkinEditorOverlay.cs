@@ -331,9 +331,7 @@ namespace osu.Game.EzOsuGame.Edit
                 if (screen is EzSkinEditorSongSelectCardPreviewScreen || State.Value != Visibility.Visible)
                     return;
 
-                screen.Push(new EzSkinEditorSongSelectCardPreviewScreen(
-                    Workspace?.PreviewState.PreviewBeatmap.Value,
-                    Workspace?.PreviewState.Ruleset.Value));
+                screen.Push(new EzSkinEditorSongSelectCardPreviewScreen());
             }, new[] { typeof(MainMenu) });
         }
 

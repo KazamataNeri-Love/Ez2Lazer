@@ -23,6 +23,7 @@ using osu.Game.Graphics.Cursor;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Models;
+using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Osu;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
@@ -482,54 +483,99 @@ namespace osu.Game.Tests.Visual.SongSelect
         {
             setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
 
-            var ruleset = new OsuRuleset().RulesetInfo;
-            var info = new BeatmapInfo(ruleset, new BeatmapDifficulty(), new BeatmapMetadata
+            var osuRuleset = new OsuRuleset().RulesetInfo;
+            var maniaRuleset = new ManiaRuleset().RulesetInfo;
+            var osuInfo = new BeatmapInfo(osuRuleset, new BeatmapDifficulty(), new BeatmapMetadata
             {
-                Title = "Preview Title",
-                TitleUnicode = "Preview Title",
+                Title = "Osu Preview Title",
+                TitleUnicode = "Osu Preview Title",
                 Artist = "Preview Artist",
                 Author = new RealmUser { Username = "Preview Mapper" },
             })
             {
-                DifficultyName = "PREVIEW",
+                DifficultyName = "OSU CURRENT",
             };
-            var set = new BeatmapSetInfo(new[] { info });
-            info.BeatmapSet = set;
-            var working = new TestWorkingBeatmap(new Beatmap { BeatmapInfo = info });
-
-            AddStep("inject concrete preview beatmap", () => previewScreen.SetSource(working, ruleset));
-
-            AddAssert("preview source is stored", () => previewScreen.PreviewBeatmapHash == working.BeatmapInfo.Hash);
-            AddUntilStep("preview containers finish loading", () => previewScreen.PreviewComponentsLoaded);
-            AddUntilStep("preview data dispatch runs", () => previewScreen.PreviewDataApplyCount > 0);
-
-            AddAssert("card title reflects concrete source",
-                () => previewScreen.SetContainer.Components
-                                   .OfType<EzCardTitleText>()
-                                   .Single()
-                                   .ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>()
-                                   .Single()
-                                   .Text.ToString(),
-                () => Is.EqualTo("Preview Title"));
-
-            AddUntilStep("card cover uses concrete source", () =>
-                ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, working));
-
-            AddUntilStep("card spread uses concrete source", () =>
+            var maniaInfo = new BeatmapInfo(maniaRuleset, new BeatmapDifficulty(), new BeatmapMetadata
             {
-                var spread = previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display;
-                return ReferenceEquals(spread.BeatmapSet.Value, set) && spread.Alpha > 0;
+                Title = "Mania Preview Title",
+                TitleUnicode = "Mania Preview Title",
+                Artist = "Preview Artist",
+                Author = new RealmUser { Username = "Preview Mapper" },
+            })
+            {
+                DifficultyName = "MANIA CURRENT",
+            };
+            var set = new BeatmapSetInfo(new[] { osuInfo, maniaInfo })
+            {
+                HostingKind = BeatmapSetHostingKind.External,
+            };
+            osuInfo.BeatmapSet = set;
+            maniaInfo.BeatmapSet = set;
+            var osuWorking = new TestWorkingBeatmap(new Beatmap { BeatmapInfo = osuInfo }, audioManager: Audio);
+            var maniaWorking = new TestWorkingBeatmap(new Beatmap { BeatmapInfo = maniaInfo }, audioManager: Audio);
+
+            AddStep("bind current OsuScreen beatmap and Mania ruleset", () =>
+            {
+                previewScreen.Ruleset.Value = maniaRuleset;
+                previewScreen.Beatmap.Value = maniaWorking;
             });
 
-            AddStep("reload set card layout after source injection", () => previewScreen.SetContainer.LoadFromStore());
+            AddUntilStep("preview containers finish loading", () => previewScreen.PreviewComponentsLoaded);
+            AddUntilStep("Mania source drives titles, difficulty, covers and spread", () =>
+                previewScreen.PreviewDataApplyCount > 0
+                && previewScreen.PreviewBeatmapHash == maniaWorking.BeatmapInfo.Hash
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "MANIA CURRENT"
+                && getCardText<EzCardTitleText>(previewScreen.StandaloneContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.StandaloneContainer) == "MANIA CURRENT"
+                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking)
+                && ReferenceEquals(previewScreen.StandaloneContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking)
+                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display.BeatmapSet.Value, set)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
 
-            AddUntilStep("reloaded set card retains concrete preview data", () =>
-                previewScreen.SetContainer.ComponentsLoaded
-                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().SingleOrDefault()?.CurrentBeatmap, working)
-                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().SingleOrDefault() is { } reloadedSpread
-                && ReferenceEquals(reloadedSpread.Display.BeatmapSet.Value, set)
-                && reloadedSpread.Display.Alpha > 0);
+            AddStep("switch current OsuScreen source", () =>
+            {
+                previewScreen.Ruleset.Value = osuRuleset;
+                previewScreen.Beatmap.Value = osuWorking;
+            });
+
+            AddUntilStep("source change updates difficulty, cover and Ruleset-filtered spread", () =>
+                previewScreen.PreviewBeatmapHash == osuWorking.BeatmapInfo.Hash
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Osu Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "OSU CURRENT"
+                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, osuWorking)
+                && ReferenceEquals(previewScreen.StandaloneContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, osuWorking)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
+
+            AddStep("reload all card layouts and change source during asynchronous load", () =>
+            {
+                previewScreen.SetContainer.LoadFromStore();
+                previewScreen.DifficultyContainer.LoadFromStore();
+                previewScreen.StandaloneContainer.LoadFromStore();
+                previewScreen.Ruleset.Value = maniaRuleset;
+                previewScreen.Beatmap.Value = maniaWorking;
+            });
+
+            AddUntilStep("all reloaded card types receive the latest source", () =>
+                previewScreen.PreviewComponentsLoaded
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "MANIA CURRENT"
+                && getCardText<EzCardTitleText>(previewScreen.StandaloneContainer) == "Mania Preview Title"
+                && ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking)
+                && ReferenceEquals(previewScreen.StandaloneContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
         }
+
+        private static string getCardText<T>(EzLayoutContainer container)
+            where T : Drawable =>
+            container.Components.OfType<T>()
+                     .Single()
+                     .ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>()
+                     .Single()
+                     .Text.ToString();
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)
         {

@@ -265,7 +265,6 @@ namespace osu.Game.EzOsuGame.Edit
 
             if (getCurrentScreen() is EzSkinEditorSongSelectCardPreviewScreen { IsLoaded: true } existing)
             {
-                existing.SetSource(workspace.PreviewState.PreviewBeatmap.Value, workspace.PreviewState.Ruleset.Value);
                 bindSongSelectCardPreview(existing);
                 return;
             }
