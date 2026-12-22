@@ -1,21 +1,38 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Linq;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Audio;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
+using osu.Framework.Graphics.Rendering;
+using osu.Framework.Graphics.Textures;
+using osu.Framework.Platform;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
+using osu.Game.Beatmaps;
+using osu.Game.Beatmaps.Drawables;
+using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.Edit.Screens;
+using osu.Game.EzOsuGame.Edit.Settings.Sections;
 using osu.Game.EzOsuGame.HUD.SongSelectCard;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Graphics.Cursor;
+using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.SkinEditor;
+using osu.Game.Models;
+using osu.Game.Rulesets.Mania;
+using osu.Game.Rulesets.Osu;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Screens.Select;
+using osu.Game.Skinning;
+using osu.Game.Tests.Beatmaps;
 using osuTK;
 using osuTK.Input;
 
@@ -26,7 +43,16 @@ namespace osu.Game.Tests.Visual.SongSelect
         [Resolved]
         private EzConfigLayoutStore layoutStore { get; set; } = null!;
 
-        private EzSkinEditorSongSelectCardPreviewScreen previewScreen = null!;
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+        [Resolved]
+        private IRenderer renderer { get; set; } = null!;
+
+        [Resolved]
+        private Ez2ConfigManager ezConfig { get; set; } = null!;
+
+        private CoverProbePreviewScreen previewScreen = null!;
         private EzSkinEditorHudLayer hudLayer = null!;
 
         [SetUp]
@@ -36,6 +62,7 @@ namespace osu.Game.Tests.Visual.SongSelect
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_SET);
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_DIFFICULTY);
             layoutStore.Reset(EzLayoutFiles.SONG_SELECT_CARD_STANDALONE);
+            EzSongSelectCardConfigStorage.Save(storage, new EzSongSelectCardConfig());
         });
 
         private void setupPreviewWithHudLayer(EzHUDLayer layer = EzHUDLayer.SongSelectCardDifficulty)
@@ -46,7 +73,7 @@ namespace osu.Game.Tests.Visual.SongSelect
                 {
                     RelativeSizeAxes = Axes.Both,
                 };
-                previewScreen = new EzSkinEditorSongSelectCardPreviewScreen
+                previewScreen = new CoverProbePreviewScreen
                 {
                     RelativeSizeAxes = Axes.Both,
                 };
@@ -316,6 +343,413 @@ namespace osu.Game.Tests.Visual.SongSelect
                 assertGuide(previewScreen.DifficultyRightEdgeGuide, 60f, true);
                 assertGuide(previewScreen.StandaloneRightEdgeGuide, 20f, true);
             });
+        }
+
+        [Test]
+        public void TestLayoutCardHeightsSyncPreviewScreenAndLayoutSectionHasThreeSliders()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddStep("update layout card heights via storage", () =>
+            {
+                EzSongSelectCardConfigStorage.Save(storage, new EzSongSelectCardConfig
+                {
+                    Layout = new EzSongSelectLayoutConfig
+                    {
+                        SetCardHeight = 112f,
+                        DifficultyCardHeight = 74f,
+                        SingleCardHeight = 96f,
+                    },
+                });
+            });
+
+            AddUntilStep("preview screen card hosts reflect updated layout heights", () =>
+                previewScreen.SetContainer.Parent!.Height == 112f
+                && previewScreen.DifficultyContainer.Parent!.Height == 74f
+                && previewScreen.StandaloneContainer.Parent!.Height == 96f);
+
+            EzSongSelectCardLayoutSection layoutSection = null!;
+
+            AddStep("mount EzSongSelectCardLayoutSection", () =>
+            {
+                Add(layoutSection = new EzSongSelectCardLayoutSection());
+            });
+
+            AddUntilStep("wait for layout section loaded", () => layoutSection.IsLoaded);
+
+            AddAssert("layout section exposes three card height sliders", () =>
+            {
+                var sliders = layoutSection.ChildrenOfType<SettingsSlider<float>>().ToArray();
+                string[] labels = sliders.Select(s => s.LabelText.ToString()).ToArray();
+                return labels.Contains("曲包标题卡高度 (Set)")
+                    && labels.Contains("分组难度卡高度 (Difficulty)")
+                    && labels.Contains("不展开独立卡高度 (Single)")
+                    && labels.Contains("选中动画偏移 (Selected Animation Offset)");
+            });
+        }
+
+        [Test]
+        public void TestCoverUsesFullBackgroundAndAdjustableCornerRadius()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            EzCardCoverElement cover = null!;
+            AddStep("set preview cover beatmap and radius", () =>
+            {
+                cover = previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single();
+                cover.CornerRadius.Value = 18f;
+            });
+
+            AddAssert("cover uses uncropped working beatmap background and clips at configured radius", () =>
+            {
+                var clip = cover.ChildrenOfType<Container>().Single(c => c.Masking && Math.Abs(c.CornerRadius - 18f) < 0.01f);
+                return cover.RelativeSizeAxes == Axes.None
+                       && cover.AutoSizeAxes == Axes.X
+                       && cover.Height == EzCardCoverElement.COVER_HEIGHT
+                       && clip.CornerRadius == 18f
+                       && !cover.ChildrenOfType<PanelSetBackground>().Any();
+            });
+
+            AddStep("set radius to zero", () => cover.CornerRadius.Value = 0f);
+            AddUntilStep("cover clipping radius follows zero", () =>
+                cover.ChildrenOfType<Container>().Any(c => c.Masking && c.CornerRadius == 0f));
+        }
+
+        [Test]
+        public void TestSceneTransitionCaptureKeepsLiveCardLayoutInPendingStore()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            AddStep("change live set card position without undo event", () =>
+            {
+                var title = previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single();
+                title.Position = new Vector2(137f, 29f);
+
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+            });
+
+            AddAssert("set card layout draft is available from pending store", () =>
+            {
+                var layout = layoutStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                return layout.TryGetDrawableInfo(null, out var infos)
+                       && infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                               .Any(info => info.Type == typeof(EzCardTitleText)
+                                            && info.Position == new Vector2(137f, 29f));
+            });
+        }
+
+        [Test]
+        public void TestDiscardingUnsavedCardEditKeepsSavedLayout()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            EzCardTitleText title = null!;
+            EzConfigLayoutStore cardStore = null!;
+
+            AddStep("save a baseline card layout", () =>
+            {
+                title = previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single();
+                cardStore = previewScreen.SetContainer.Store;
+                title.Position = new Vector2(137f, 29f);
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+                Assert.That(cardStore.FlushPending(EzLayoutFiles.SONG_SELECT_CARD_SET), Is.True);
+                var saved = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                Assert.That(saved.TryGetDrawableInfo(null, out var savedInfos), Is.True);
+                Assert.That(savedInfos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                    .Any(info => info.Type == typeof(EzCardTitleText)
+                                                 && info.Position == new Vector2(137f, 29f)), Is.True);
+            });
+
+            AddStep("edit the saved card layout and capture the session draft", () =>
+            {
+                title.Position = new Vector2(271f, 41f);
+                hudLayer.CapturePendingLayoutsForSceneTransition();
+                var pending = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                Assert.That(pending.TryGetDrawableInfo(null, out var pendingInfos), Is.True);
+                Assert.That(pendingInfos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                      .Any(info => info.Type == typeof(EzCardTitleText)
+                                                   && info.Position == new Vector2(271f, 41f)), Is.True);
+            });
+
+            AddStep("discard the unsaved card edit", () => hudLayer.DiscardPendingLayouts());
+
+            AddUntilStep("discard restores the saved card layout", () =>
+                previewScreen.SetContainer.ComponentsLoaded
+                && previewScreen.SetContainer.Components.OfType<EzCardTitleText>().Single().Position == new Vector2(137f, 29f));
+
+            AddAssert("discard leaves the saved layout on disk", () =>
+            {
+                var loaded = cardStore.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
+                bool hasLayout = loaded.TryGetDrawableInfo(null, out var infos);
+                string positions = hasLayout
+                    ? string.Join(", ", infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                               .Where(info => info.Type == typeof(EzCardTitleText))
+                                               .Select(info => info.Position.ToString()))
+                    : "<no global layout>";
+                Assert.That(hasLayout
+                            && infos!.OfType<osu.Game.Skinning.SerialisedDrawableInfo>()
+                                     .Any(info => info.Type == typeof(EzCardTitleText)
+                                                  && info.Position == new Vector2(137f, 29f)),
+                    Is.True,
+                    $"Expected saved title position (137, 29), found {positions}.");
+                return true;
+            });
+        }
+
+        [Test]
+        public void TestAllCardPreviewsRemainVisibleWhenSwitchingEditTargets()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardDifficulty);
+
+            AddUntilStep("set, difficulty and standalone cards are all visible at equal brightness", () =>
+                previewScreen.AllPreviewCardsVisible);
+
+            AddAssert("difficulty layer targets only the difficulty layout", () =>
+                ReferenceEquals(hudLayer.ActiveTarget, previewScreen.DifficultyContainer));
+
+            AddStep("switch to set card layer", () =>
+            {
+                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardSet);
+                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardSet);
+            });
+
+            AddUntilStep("all cards stay visible while set is the edit target", () =>
+                previewScreen.AllPreviewCardsVisible
+                && ReferenceEquals(hudLayer.ActiveTarget, previewScreen.SetContainer));
+
+            AddStep("switch to standalone card layer", () =>
+            {
+                previewScreen.ApplyActiveLayer(EzHUDLayer.SongSelectCardStandalone);
+                hudLayer.Apply(EzEditorSceneType.SongSelectCard, previewScreen, null, EzHUDLayer.SongSelectCardStandalone);
+            });
+
+            AddUntilStep("all cards stay visible while standalone is the edit target", () =>
+                previewScreen.AllPreviewCardsVisible
+                && ReferenceEquals(hudLayer.ActiveTarget, previewScreen.StandaloneContainer));
+        }
+
+        [Test]
+        public void TestPasteRejectsComponentFromAnotherCardLayer()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            AddStep("paste standalone/difficulty-only star counter into set card", () =>
+            {
+                hudLayer.Clipboard.Content.Value = JsonConvert.SerializeObject(new[]
+                {
+                    new SerialisedDrawableInfo(new EzCardStarCounter()),
+                });
+                hudLayer.PasteClipboard();
+            });
+
+            AddAssert("set card rejects star counter from another layer", () =>
+                !previewScreen.SetContainer.Components.OfType<EzCardStarCounter>().Any()
+                && hudLayer.SelectedComponents.Count == 0);
+        }
+
+        [Test]
+        public void TestPreviewUsesConcreteBeatmapForCardDataCoverAndSpread()
+        {
+            setupPreviewWithHudLayer(EzHUDLayer.SongSelectCardSet);
+
+            var osuRuleset = new OsuRuleset().RulesetInfo;
+            var maniaRuleset = new ManiaRuleset().RulesetInfo;
+            var osuInfo = new BeatmapInfo(osuRuleset, new BeatmapDifficulty(), new BeatmapMetadata
+            {
+                Title = "Osu Preview Title",
+                TitleUnicode = "Osu Preview Title",
+                Artist = "Preview Artist",
+                Author = new RealmUser { Username = "Preview Mapper" },
+            })
+            {
+                DifficultyName = "OSU CURRENT",
+            };
+            var maniaInfo = new BeatmapInfo(maniaRuleset, new BeatmapDifficulty(), new BeatmapMetadata
+            {
+                Title = "Mania Preview Title",
+                TitleUnicode = "Mania Preview Title",
+                Artist = "Preview Artist",
+                Author = new RealmUser { Username = "Preview Mapper" },
+            })
+            {
+                DifficultyName = "MANIA CURRENT",
+            };
+            var set = new BeatmapSetInfo(new[] { osuInfo, maniaInfo })
+            {
+                HostingKind = BeatmapSetHostingKind.External,
+            };
+            osuInfo.BeatmapSet = set;
+            maniaInfo.BeatmapSet = set;
+            TestWorkingBeatmap noBackgroundWorking = null!;
+            CoverTestWorkingBeatmap osuWorking = null!;
+            CoverTestWorkingBeatmap maniaWorking = null!;
+            EzCardCoverElement sourceBoundCover = null!;
+            Texture osuCoverTexture = null!;
+            Texture maniaCoverTexture = null!;
+
+            AddStep("create cover textures and bind current OsuScreen beatmap", () =>
+            {
+                ezConfig.SetValue(Ez2Setting.MaterialUiMode, EzMaterialUiMode.LiquidGlass);
+                osuCoverTexture = renderer.CreateTexture(64, 32);
+                maniaCoverTexture = renderer.CreateTexture(48, 24);
+                noBackgroundWorking = new TestWorkingBeatmap(new Beatmap { BeatmapInfo = osuInfo }, audioManager: Audio);
+                osuWorking = new CoverTestWorkingBeatmap(new Beatmap { BeatmapInfo = osuInfo }, osuCoverTexture, Audio);
+                maniaWorking = new CoverTestWorkingBeatmap(new Beatmap { BeatmapInfo = maniaInfo }, maniaCoverTexture, Audio);
+                sourceBoundCover = previewScreen.AddCoverProbe();
+                sourceBoundCover.ApplyBeatmapData(osuInfo, noBackgroundWorking, 0, 0, 0, 0, null, null);
+                previewScreen.Ruleset.Value = osuRuleset;
+                previewScreen.Beatmap.Value = noBackgroundWorking;
+            });
+
+            AddUntilStep("preview containers finish loading", () => previewScreen.PreviewComponentsLoaded);
+
+            AddUntilStep("beatmap without a background leaves all covers empty", () =>
+                ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, noBackgroundWorking)
+                && ReferenceEquals(previewScreen.StandaloneContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, noBackgroundWorking)
+                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, noBackgroundWorking)
+                && !hasAnyCoverTexture(previewScreen.SetContainer)
+                && !hasAnyCoverTexture(previewScreen.StandaloneContainer)
+                && !hasAnyCoverTexture(sourceBoundCover));
+
+            AddStep("switch from empty cover source to Mania background", () =>
+            {
+                sourceBoundCover.ApplyBeatmapData(maniaInfo, maniaWorking, 0, 0, 0, 0, null, null);
+                previewScreen.Ruleset.Value = maniaRuleset;
+                previewScreen.Beatmap.Value = maniaWorking;
+            });
+
+            AddUntilStep("Mania source drives card text", () =>
+                previewScreen.PreviewDataApplyCount > 0
+                && ezConfig.Get<EzMaterialUiMode>(Ez2Setting.MaterialUiMode) == EzMaterialUiMode.LiquidGlass
+                && previewScreen.PreviewBeatmapHash == maniaWorking.BeatmapInfo.Hash
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "MANIA CURRENT"
+                && getCardText<EzCardTitleText>(previewScreen.StandaloneContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.StandaloneContainer) == "MANIA CURRENT");
+
+            AddUntilStep("LiquidGlass set and standalone covers receive current working beatmap", () =>
+                ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking)
+                && ReferenceEquals(previewScreen.StandaloneContainer.Components.OfType<EzCardCoverElement>().Single().CurrentBeatmap, maniaWorking));
+
+            AddUntilStep("LiquidGlass set and standalone covers load their textures", () =>
+                hasCoverTexture(previewScreen.SetContainer, maniaCoverTexture)
+                && hasCoverTexture(previewScreen.StandaloneContainer, maniaCoverTexture)
+                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, maniaWorking)
+                && hasCoverTexture(sourceBoundCover, maniaCoverTexture));
+
+            AddAssert("loaded cover textures use fixed height and source aspect ratio", () =>
+            {
+                assertCoverFixedHeightAndAspect(previewScreen.SetContainer, maniaCoverTexture);
+                assertCoverFixedHeightAndAspect(previewScreen.StandaloneContainer, maniaCoverTexture);
+                return true;
+            });
+
+            AddUntilStep("Mania spread uses current set and ruleset filter", () =>
+                ReferenceEquals(previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display.BeatmapSet.Value, set)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
+
+            AddStep("switch current OsuScreen source and cover texture", () =>
+            {
+                previewScreen.Ruleset.Value = osuRuleset;
+                previewScreen.Beatmap.Value = osuWorking;
+            });
+
+            AddUntilStep("source change updates difficulty, cover and Ruleset-filtered spread", () =>
+                previewScreen.PreviewBeatmapHash == osuWorking.BeatmapInfo.Hash
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Osu Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "OSU CURRENT"
+                && hasCoverTexture(previewScreen.SetContainer, osuCoverTexture)
+                && hasCoverTexture(previewScreen.StandaloneContainer, osuCoverTexture)
+                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, maniaWorking)
+                && hasCoverTexture(sourceBoundCover, maniaCoverTexture)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
+
+            AddStep("reload all card layouts and change source during asynchronous load", () =>
+            {
+                previewScreen.SetContainer.LoadFromStore();
+                previewScreen.DifficultyContainer.LoadFromStore();
+                previewScreen.StandaloneContainer.LoadFromStore();
+                previewScreen.Ruleset.Value = maniaRuleset;
+                previewScreen.Beatmap.Value = maniaWorking;
+            });
+
+            AddUntilStep("all reloaded card types receive the latest source", () =>
+                previewScreen.PreviewComponentsLoaded
+                && getCardText<EzCardTitleText>(previewScreen.SetContainer) == "Mania Preview Title"
+                && getCardText<EzCardDifficultyText>(previewScreen.DifficultyContainer) == "MANIA CURRENT"
+                && getCardText<EzCardTitleText>(previewScreen.StandaloneContainer) == "Mania Preview Title"
+                && hasCoverTexture(previewScreen.SetContainer, maniaCoverTexture)
+                && hasCoverTexture(previewScreen.StandaloneContainer, maniaCoverTexture)
+                && ReferenceEquals(sourceBoundCover.CurrentBeatmap, maniaWorking)
+                && hasCoverTexture(sourceBoundCover, maniaCoverTexture)
+                && previewScreen.SetContainer.Components.OfType<EzCardSpreadDisplay>().Single().Display
+                               .ChildrenOfType<osu.Framework.Graphics.Shapes.Circle>().Count() == 1);
+        }
+
+        private static bool hasCoverTexture(EzLayoutContainer container, Texture texture)
+        {
+            EzCardCoverElement cover = container.Components.OfType<EzCardCoverElement>().Single();
+
+            return hasCoverTexture(cover, texture);
+        }
+
+        private static bool hasCoverTexture(EzCardCoverElement cover, Texture texture) =>
+            cover.ChildrenOfType<BeatmapBackgroundSprite>().Any(background => ReferenceEquals(background.Texture, texture));
+
+        private static bool hasAnyCoverTexture(EzLayoutContainer container) =>
+            container.Components.OfType<EzCardCoverElement>().Any(hasAnyCoverTexture);
+
+        private static bool hasAnyCoverTexture(EzCardCoverElement cover) =>
+            cover.ChildrenOfType<BeatmapBackgroundSprite>().Any(background => background.Texture != null);
+
+        private static void assertCoverFixedHeightAndAspect(EzLayoutContainer container, Texture texture)
+        {
+            EzCardCoverElement cover = container.Components.OfType<EzCardCoverElement>().Single();
+            BeatmapBackgroundSprite background = cover.ChildrenOfType<BeatmapBackgroundSprite>()
+                                                      .First(sprite => ReferenceEquals(sprite.Texture, texture));
+            float expectedWidth = EzCardCoverElement.COVER_HEIGHT * texture.DisplayWidth / texture.DisplayHeight;
+            string dimensions = string.Join(
+                "; ",
+                cover.ChildrenOfType<Drawable>()
+                     .Select(drawable => $"{drawable.GetType().Name}: size={drawable.Size}, draw={drawable.DrawSize}, auto={(drawable is CompositeDrawable composite ? composite.AutoSizeAxes : Axes.None)}"));
+
+            Assert.That(background.Height, Is.EqualTo(EzCardCoverElement.COVER_HEIGHT).Within(0.01f), "The background should use the fixed cover height.");
+            Assert.That(background.Width, Is.EqualTo(expectedWidth).Within(0.01f), $"The background should preserve the source aspect ratio. {dimensions}");
+            Assert.That(cover.Width, Is.EqualTo(expectedWidth).Within(0.01f), $"The cover should adapt its width to the source aspect ratio. {dimensions}");
+            Assert.That(cover.Height, Is.EqualTo(EzCardCoverElement.COVER_HEIGHT).Within(0.01f), $"The cover should keep the fixed height. {dimensions}");
+        }
+
+        private static string getCardText<T>(EzLayoutContainer container)
+            where T : Drawable =>
+            container.Components.OfType<T>()
+                     .Single()
+                     .ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>()
+                     .Single()
+                     .Text.ToString();
+
+        private sealed class CoverTestWorkingBeatmap : TestWorkingBeatmap
+        {
+            private readonly Texture? background;
+
+            public CoverTestWorkingBeatmap(Beatmap beatmap, Texture? background, AudioManager audioManager)
+                : base(beatmap, audioManager: audioManager)
+            {
+                this.background = background;
+            }
+
+            public override Texture? GetBackground() => background;
+        }
+
+        private partial class CoverProbePreviewScreen : EzSkinEditorSongSelectCardPreviewScreen
+        {
+            public EzCardCoverElement AddCoverProbe()
+            {
+                var cover = new EzCardCoverElement();
+                AddInternal(cover);
+                return cover;
+            }
         }
 
         private static void assertGuide(EzSkinEditorSongSelectCardPreviewScreen.RightEdgeGuideOverlay guide, float panelXOffset, bool isDifficultyOrStandalone)

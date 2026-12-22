@@ -212,6 +212,11 @@ namespace osu.Game.Screens.Select
             this.FadeIn(DURATION, Easing.OutQuint);
         }
 
+        protected virtual float CalculateTargetXOffset() =>
+            CalculateXOffset(PanelXOffset, Expanded.Value || Selected.Value, KeyboardSelected.Value, this is PanelBeatmap || this is PanelBeatmapStandalone);
+
+        protected void RefreshXOffset(bool animated = true) => updateXOffset(animated);
+
         protected override void FreeAfterUse()
         {
             base.FreeAfterUse();
@@ -300,9 +305,7 @@ namespace osu.Game.Screens.Select
 
         private void updateXOffset(bool animated = true)
         {
-            float x = CalculateXOffset(PanelXOffset, Expanded.Value || Selected.Value, KeyboardSelected.Value, this is PanelBeatmap || this is PanelBeatmapStandalone);
-
-            TopLevelContent.MoveToX(x, animated ? DURATION : 0, Easing.OutQuint);
+            TopLevelContent.MoveToX(CalculateTargetXOffset(), animated ? DURATION : 0, Easing.OutQuint);
         }
 
         protected override bool OnHover(HoverEvent e)

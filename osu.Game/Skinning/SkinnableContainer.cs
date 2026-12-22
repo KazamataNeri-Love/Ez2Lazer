@@ -42,6 +42,7 @@ namespace osu.Game.Skinning
         public bool ComponentsLoaded { get; private set; }
 
         private CancellationTokenSource? cancellationSource;
+        private int reloadGeneration;
 
         /// <summary>
         /// Optional external container. When set, <see cref="Reload(Container?)"/> proxies its
@@ -65,9 +66,11 @@ namespace osu.Game.Skinning
 
         public void Reload(Container? componentsContainer)
         {
+            int generation = ++reloadGeneration;
+
+            ComponentsLoaded = false;
             ClearInternal();
             components.Clear();
-            ComponentsLoaded = false;
 
             content = componentsContainer ?? new Container
             {
@@ -75,10 +78,17 @@ namespace osu.Game.Skinning
             };
 
             cancellationSource?.Cancel();
-            cancellationSource = null;
+            cancellationSource?.Dispose();
+            cancellationSource = new CancellationTokenSource();
 
             LoadComponentAsync(content, wrapper =>
             {
+                if (generation != reloadGeneration || IsDisposed)
+                {
+                    wrapper.Expire();
+                    return;
+                }
+
                 foreach (var component in wrapper.Children.OfType<ISerialisableDrawable>().ToArray())
                 {
                     if (components.Contains(component))
@@ -104,7 +114,7 @@ namespace osu.Game.Skinning
 
                 ComponentsLoaded = true;
                 OnComponentsLoaded?.Invoke(this);
-            }, (cancellationSource = new CancellationTokenSource()).Token);
+            }, cancellationSource.Token);
         }
 
         /// <inheritdoc cref="ISerialisableDrawableContainer"/>

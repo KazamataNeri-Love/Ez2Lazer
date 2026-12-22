@@ -349,7 +349,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
             {
-                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray())
+                var containers = liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray();
+
+                foreach (var container in containers)
+                    container.Store.DiscardPending(container.LayoutFile);
+
+                foreach (var container in containers.Where(c => c.ComponentsLoaded))
                     container.LoadFromStore();
             }
 
@@ -400,6 +405,22 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             foreach (var target in EnumerateTargets())
                 persistTarget(target);
+        }
+
+        /// <summary>
+        /// Captures live song-select card layouts into the session cache before the editor changes scenes.
+        /// This keeps the in-memory draft available if a skin refresh reloads the containers immediately after rebinding.
+        /// </summary>
+        public void CapturePendingLayoutsForSceneTransition()
+        {
+            if (scene != EzEditorSceneType.SongSelectCard || liveScreen is not { IsLoaded: true })
+                return;
+
+            foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>())
+            {
+                if (container.ComponentsLoaded)
+                    persistTarget(container);
+            }
         }
 
         public void DeleteComponent(ISerialisableDrawable component)
@@ -498,16 +519,31 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (drawableInfo == null)
                 return;
 
+            SkinnableContainer? target = ActiveTarget;
+            if (target == null)
+                return;
+
             ChangeHandler?.BeginChange();
 
-            var instances = drawableInfo.Select(d => d.CreateInstance()).OfType<ISerialisableDrawable>().ToArray();
             selectedComponents.Clear();
 
-            foreach (var instance in instances)
+            foreach (var info in drawableInfo)
             {
-                // Pasted components carry their serialised transform, so placement must not reset it.
-                if (ActiveTarget != null && EzSkinEditorContainerPlacement.TryPlace(ActiveTarget, instance, false))
-                    selectedComponents.Add(instance);
+                if (scene == EzEditorSceneType.SongSelectCard && !isAllowedInActiveLayer(info.Type))
+                    continue;
+
+                Drawable instance = info.CreateInstance();
+                if (instance is not ISerialisableDrawable serialisable)
+                {
+                    instance.Dispose();
+                    continue;
+                }
+
+                // Pasted components carry their own transform, so placement must not reset it.
+                if (EzSkinEditorContainerPlacement.TryPlace(target, serialisable, false))
+                    selectedComponents.Add(serialisable);
+                else
+                    instance.Dispose();
             }
 
             ChangeHandler?.EndChange();
@@ -536,19 +572,18 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         private void captureLiveTargets()
         {
-            if (layoutLayer != null)
+            if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
+            {
+                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().Where(c => c.ComponentsLoaded).ToArray())
+                    persistTarget(container);
+            }
+            else if (layoutLayer != null)
             {
                 foreach (var container in layoutLayer.LayoutContainers.ToArray())
                     persistTarget(container);
             }
             else
                 persistActiveTarget();
-
-            if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
-            {
-                foreach (var container in liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray())
-                    persistTarget(container);
-            }
 
             if (!HasPendingSkinLayoutSave || liveScreen is not { IsLoaded: true })
                 return;
@@ -560,7 +595,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private void persistTarget(SkinnableContainer target)
         {
             if (target is EzLayoutContainer ezLayout)
+            {
+                if (!ezLayout.ComponentsLoaded)
+                    return;
+
                 ezLayout.Store.Capture(ezLayout);
+            }
             else
                 persistSkinTarget(target);
         }
@@ -600,6 +640,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// </summary>
         public bool TryPlaceComponent(Type type)
         {
+            if (!isAllowedInActiveLayer(type))
+                return false;
+
             if (Activator.CreateInstance(type) is not ISerialisableDrawable component)
                 return false;
 
@@ -619,7 +662,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             SkinnableContainer? target = ActiveTarget;
 
-            if (target == null)
+            if (target == null || !isAllowedInActiveLayer(component.GetType()))
                 return false;
 
             if (!EzSkinEditorContainerPlacement.TryPlace(target, component, applyDefaults))
@@ -631,6 +674,11 @@ namespace osu.Game.EzOsuGame.Edit.Components
             persistTarget(target);
             return true;
         }
+
+        private bool isAllowedInActiveLayer(Type? componentType) =>
+            componentType != null
+            && (scene != EzEditorSceneType.SongSelectCard
+                || EzSkinEditorHudWhitelist.IsAllowed(scene, layer, componentType));
 
         private void updateLayoutLayerVisibility()
         {

@@ -30,8 +30,6 @@ using osu.Game.Configuration;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Configuration;
-using osu.Game.EzOsuGame.HUD.SongSelectCard;
-using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.Skills;
 using osu.Game.EzOsuGame.Startup;
 using osu.Game.EzOsuGame.UI;
@@ -78,10 +76,6 @@ namespace osu.Game.Screens.Select
         private Bindable<EzMaterialUiMode> materialUiMode = null!;
         private Bindable<bool> customCardEnabled = null!;
         private EzSongSelectCardConfig customCardConfig = new EzSongSelectCardConfig();
-        private EzConfigLayoutStore? customCardLayoutStore;
-        private float customCardSetHeight = EzCardComponentBase.DEFAULT_CARD_HEIGHT_SET;
-        private float customCardDifficultyHeight = EzCardComponentBase.DEFAULT_CARD_HEIGHT_DIFFICULTY;
-        private float customCardStandaloneHeight = EzCardComponentBase.DEFAULT_CARD_HEIGHT_STANDALONE;
         private IBindable<int> activeSongsBranchVersion = null!;
 
         /// <summary>
@@ -89,12 +83,18 @@ namespace osu.Game.Screens.Select
         /// </summary>
         public EzSongSelectCardConfig CustomCardConfig => customCardConfig;
 
-        internal float GetCustomCardHeight(EzSongSelectCardType type) => type switch
+        internal float GetCustomCardHeight(EzSongSelectCardType type)
         {
-            EzSongSelectCardType.GroupedSet => customCardSetHeight,
-            EzSongSelectCardType.GroupedDifficulty => customCardDifficultyHeight,
-            _ => customCardStandaloneHeight,
-        };
+            var layout = customCardConfig.Layout;
+            float height = type switch
+            {
+                EzSongSelectCardType.GroupedSet => layout.SetCardHeight,
+                EzSongSelectCardType.GroupedDifficulty => layout.DifficultyCardHeight,
+                _ => layout.SingleCardHeight,
+            };
+
+            return Math.Clamp(height, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT);
+        }
 
         /// <summary>
         /// 自定义卡片配置更新后触发（通知在池中的自定义卡片刷新样式与布局）。
@@ -119,7 +119,7 @@ namespace osu.Game.Screens.Select
             var normalized = config.Clone();
             normalized.Normalize();
 
-            bool geometryChanged = refreshCustomCardHeights() || requiresLayoutRefilter(customCardConfig.Layout, normalized.Layout);
+            bool geometryChanged = requiresLayoutRefilter(customCardConfig.Layout, normalized.Layout);
             bool enabledChanged = enabled.HasValue && customCardEnabled != null && customCardEnabled.Value != enabled.Value;
 
             customCardConfig = normalized;
@@ -133,26 +133,13 @@ namespace osu.Game.Screens.Select
                 Scheduler.AddOnce(refilterForCustomCardChange);
         }
 
-        private bool refreshCustomCardHeights()
-        {
-            if (customCardLayoutStore == null)
-                return false;
-
-            float set = EzSongSelectCardDefaults.ResolveCardHeight(customCardLayoutStore, EzSongSelectCardType.GroupedSet);
-            float diff = EzSongSelectCardDefaults.ResolveCardHeight(customCardLayoutStore, EzSongSelectCardType.GroupedDifficulty);
-            float standalone = EzSongSelectCardDefaults.ResolveCardHeight(customCardLayoutStore, EzSongSelectCardType.FlatStandalone);
-
-            bool changed = set != customCardSetHeight || diff != customCardDifficultyHeight || standalone != customCardStandaloneHeight;
-            customCardSetHeight = set;
-            customCardDifficultyHeight = diff;
-            customCardStandaloneHeight = standalone;
-            return changed;
-        }
-
         private void refilterForCustomCardChange() => FilterAsync(clearExistingPanels: true);
 
         private static bool requiresLayoutRefilter(EzSongSelectLayoutConfig previous, EzSongSelectLayoutConfig next) =>
-            previous.SpacingSetToSet != next.SpacingSetToSet
+            previous.SetCardHeight != next.SetCardHeight
+            || previous.DifficultyCardHeight != next.DifficultyCardHeight
+            || previous.SingleCardHeight != next.SingleCardHeight
+            || previous.SpacingSetToSet != next.SpacingSetToSet
             || previous.SpacingSetToDifficulty != next.SpacingSetToDifficulty
             || previous.SpacingDifficultyToDifficulty != next.SpacingDifficultyToDifficulty
             || previous.SpacingDifficultyToSet != next.SpacingDifficultyToSet
@@ -160,9 +147,14 @@ namespace osu.Game.Screens.Select
             || previous.GroupedXOffsetMode != next.GroupedXOffsetMode
             || previous.GroupedXOffsetBase != next.GroupedXOffsetBase
             || previous.GroupedXOffsetFactor != next.GroupedXOffsetFactor
+            || previous.GroupedDifficultyXOffsetMode != next.GroupedDifficultyXOffsetMode
+            || previous.GroupedDifficultyXOffsetBase != next.GroupedDifficultyXOffsetBase
+            || previous.GroupedDifficultyXOffsetFactor != next.GroupedDifficultyXOffsetFactor
+            || previous.GroupedDifficultySelectedAnimationOffset != next.GroupedDifficultySelectedAnimationOffset
             || previous.FlatXOffsetMode != next.FlatXOffsetMode
             || previous.FlatXOffsetBase != next.FlatXOffsetBase
-            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor;
+            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor
+            || previous.SelectedAnimationOffset != next.SelectedAnimationOffset;
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationDifficultyCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationPpCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private static readonly IReadOnlyDictionary<BeatmapInfo, double> empty_operation_difficulties = new Dictionary<BeatmapInfo, double>();
@@ -252,7 +244,7 @@ namespace osu.Game.Screens.Select
                     GetSkillAxisForOperationsAsync = getSkillAxisForOperationsAsync,
                     GetCustomItemHeight = (isGrouped, model) =>
                         customCardEnabled?.Value == true
-                            ? EzCustomCardLayoutCalculator.CalculatePanelHeight(customCardSetHeight, customCardDifficultyHeight, customCardStandaloneHeight, isGrouped, model)
+                            ? EzCustomCardLayoutCalculator.CalculatePanelHeight(customCardConfig.Layout.SetCardHeight, customCardConfig.Layout.DifficultyCardHeight, customCardConfig.Layout.SingleCardHeight, isGrouped, model)
                             : model is GroupedBeatmapSet ? PanelBeatmapSet.HEIGHT : (isGrouped ? PanelBeatmap.HEIGHT : PanelBeatmapStandalone.HEIGHT),
                 }
             };
@@ -289,11 +281,9 @@ namespace osu.Game.Screens.Select
         }
 
         [BackgroundDependencyLoader]
-        private void load(BeatmapStore beatmapStore, AudioManager audio, OsuConfigManager config, Ez2ConfigManager ezConfig, Storage storage, EzConfigLayoutStore layoutStore, CancellationToken? cancellationToken)
+        private void load(BeatmapStore beatmapStore, AudioManager audio, OsuConfigManager config, Ez2ConfigManager ezConfig, Storage storage, CancellationToken? cancellationToken)
         {
-            customCardLayoutStore = layoutStore;
             customCardConfig = EzSongSelectCardConfigStorage.Load(storage);
-            refreshCustomCardHeights();
             customCardEnabled = ezConfig.GetBindable<bool>(Ez2Setting.SongSelectCustomCardEnabled);
             customCardEnabled.BindValueChanged(_ =>
             {
@@ -1705,7 +1695,7 @@ namespace osu.Game.Screens.Select
         private double visiblePanelCountBetweenItems(CarouselItem item1, CarouselItem item2)
         {
             float referenceHeight = customCardEnabled?.Value == true
-                ? Math.Max(1f, grouping.BeatmapSetsGroupedTogether ? customCardSetHeight : customCardStandaloneHeight)
+                ? Math.Max(1f, grouping.BeatmapSetsGroupedTogether ? customCardConfig.Layout.SetCardHeight : customCardConfig.Layout.SingleCardHeight)
                 : PanelBeatmapSet.HEIGHT;
 
             return Math.Ceiling(Math.Abs(item1.CarouselYPosition - item2.CarouselYPosition) / referenceHeight);

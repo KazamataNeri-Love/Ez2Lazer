@@ -10,7 +10,7 @@ using osu.Game.EzOsuGame.Localization;
 namespace osu.Game.EzOsuGame.Edit.Scenes
 {
     /// <summary>
-    /// 选歌组「谱面布局」场景：联动真实 Song Select 列表调整 5 组相邻间距与 X 轴偏移公式（三类卡片高度归属「谱面卡片」）。
+    /// 选歌组「谱面布局」场景：联动真实 Song Select 列表调整三类卡片高度、5 组相邻间距与 X 轴偏移动画。
     /// </summary>
     public class SongSelectLayoutSceneStrategy : IEzSkinEditorSceneStrategy
     {
