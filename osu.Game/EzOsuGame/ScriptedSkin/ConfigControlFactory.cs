@@ -57,33 +57,20 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             return container;
         }
 
-        private static FillFlowContainer createHeader(ConfigMetadata metadata)
+        private static Container createHeader(ConfigMetadata metadata)
         {
-            var header = new FillFlowContainer
+            return new Container
             {
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
-                Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 2),
-                Child = new OsuSpriteText
+                Child = new SpriteTextWithTooltip
                 {
                     Text = metadata.DisplayName,
                     Font = OsuFont.Default.With(size: 14, weight: FontWeight.Bold),
                     Colour = Color4.White,
+                    TooltipText = metadata.Description ?? string.Empty,
                 },
             };
-
-            if (!string.IsNullOrEmpty(metadata.Description))
-            {
-                header.Add(new OsuSpriteText
-                {
-                    Text = metadata.Description,
-                    Font = OsuFont.Default.With(size: 11),
-                    Colour = Color4.Gray,
-                });
-            }
-
-            return header;
         }
 
         private static SliderBar<float> createFloatSlider(ConfigMetadata metadata, Action<object?> onValueChanged)

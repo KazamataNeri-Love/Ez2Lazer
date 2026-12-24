@@ -12,6 +12,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Textures;
 using osu.Game.Audio;
 using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.IO;
 using osu.Game.Skinning;
@@ -96,6 +97,10 @@ namespace osu.Game.Tests.Skins
 
             Assert.That(dropdown.Current.Value, Is.EqualTo("CustomStage"));
             Assert.That(dropdown.Items, Contains.Item("CustomStage"));
+
+            var header = control.Children.OfType<Container>().First();
+            var label = header.Children.OfType<SpriteTextWithTooltip>().Single();
+            Assert.That(label.TooltipText.ToString(), Is.EqualTo("Switch stage theme"));
         }
 
         public enum StubThickness
@@ -107,7 +112,7 @@ namespace osu.Game.Tests.Skins
 
         private sealed class StubConfigSkin : IScriptedSkin, IScriptedSkinConfigAware
         {
-            [SkinConfig("Stage", OptionsDirectory = "stages")]
+            [SkinConfig("Stage", OptionsDirectory = "stages", Description = "Switch stage theme")]
             public string Stage { get; set; } = "27 HEROIC VERSE";
 
             [SkinConfig("Turntable", OptionsDirectory = "customize/turntable", OptionsPattern = "*.png")]
