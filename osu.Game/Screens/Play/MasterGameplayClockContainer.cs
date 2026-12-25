@@ -58,6 +58,8 @@ namespace osu.Game.Screens.Play
 
         private Track track;
 
+        private double? introSkipDestination;
+
         [Resolved]
         private MusicController musicController { get; set; } = null!;
 
@@ -113,15 +115,48 @@ namespace osu.Game.Screens.Play
         }
 
         /// <summary>
+        /// Ensures gameplay starts at least <paramref name="leadInBeatmapMs"/> beatmap milliseconds before the first hit object
+        /// and protects that lead-in window from being skipped past.
+        /// </summary>
+        /// <param name="leadInBeatmapMs">Minimum lead-in duration in beatmap milliseconds.</param>
+        /// <param name="firstObjectTime">Optional first hit object start time; defaults to the beatmap's first hit object.</param>
+        /// <returns>The effective intro skip destination, or <see langword="null"/> if no lead-in override was applied.</returns>
+        public double? ApplyMinimumIntroLeadIn(double leadInBeatmapMs, double? firstObjectTime = null)
+        {
+            if (!double.IsFinite(leadInBeatmapMs) || leadInBeatmapMs <= 0)
+            {
+                introSkipDestination = null;
+                return null;
+            }
+
+            double firstTime = firstObjectTime
+                               ?? (beatmap.HitObjects.Count > 0 ? beatmap.HitObjects[0].StartTime : GameplayStartTime);
+
+            double protectedIntroStart = firstTime - leadInBeatmapMs;
+            StartTime = Math.Min(StartTime, protectedIntroStart);
+
+            double skipDestination = Math.Min(GameplayStartTime - MINIMUM_SKIP_TIME, protectedIntroStart);
+            introSkipDestination = skipDestination;
+            return skipDestination;
+        }
+
+        /// <summary>
         /// Skip forward to the next valid skip point.
         /// </summary>
         /// <param name="fullLength"><c>true</c> to skip as close to gameplay as possible, or <c>false</c> to skip only to the next valid skip point.</param>
         public void Skip(bool fullLength = false)
         {
-            if (GameplayClock.CurrentTime > GameplayStartTime - MINIMUM_SKIP_TIME)
-                return;
+            double skipTarget = introSkipDestination ?? (GameplayStartTime - MINIMUM_SKIP_TIME);
 
-            double skipTarget = GameplayStartTime - MINIMUM_SKIP_TIME;
+            if (introSkipDestination.HasValue)
+            {
+                if (GameplayClock.CurrentTime >= skipTarget)
+                    return;
+            }
+            else if (GameplayClock.CurrentTime > skipTarget)
+            {
+                return;
+            }
 
             if (!fullLength && StartTime < -10000 && GameplayClock.CurrentTime < 0 && skipTarget > 6000)
                 // double skip exception for storyboards with very long intros

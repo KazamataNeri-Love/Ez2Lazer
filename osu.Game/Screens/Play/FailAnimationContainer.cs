@@ -17,6 +17,7 @@ using osu.Game.Audio;
 using osu.Game.Audio.Effects;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Graphics;
 using osu.Game.Rulesets.Objects.Drawables;
 using osu.Game.Rulesets.UI;
@@ -37,6 +38,8 @@ namespace osu.Game.Screens.Play
         private readonly DrawableRuleset drawableRuleset;
         private readonly BindableDouble trackFreq = new BindableDouble(1);
         private readonly BindableDouble volumeAdjustment = new BindableDouble(0.5);
+        private readonly BindableDouble customVolumeAdjustment = new BindableDouble(1);
+        private readonly BindableDouble failProgress = new BindableDouble();
 
         private Container filters = null!;
 
@@ -48,11 +51,27 @@ namespace osu.Game.Screens.Play
         private AudioFilter failHighPassFilter = null!;
 
         private const float duration = 2500;
+        private const double fade_audio_duration = 500;
 
         private SkinnableSound failSample = null!;
 
         [Resolved]
         private OsuConfigManager config { get; set; } = null!;
+
+        /// <summary>
+        /// Whether native visual distortions, masking, red flash, background dim, and hitobject scatter should be skipped.
+        /// </summary>
+        public bool DisableVisualAnimation { get; init; }
+
+        /// <summary>
+        /// Total duration (ms) before <see cref="OnComplete"/> fires.
+        /// </summary>
+        public double FailDuration { get; init; } = duration;
+
+        /// <summary>
+        /// Track audio handling mode while failing.
+        /// </summary>
+        public EzScriptedFailAudioMode FailAudioMode { get; init; } = EzScriptedFailAudioMode.Default;
 
         protected override Container<Drawable> Content { get; } = new Container
         {
@@ -104,7 +123,9 @@ namespace osu.Game.Screens.Play
         }
 
         private bool started;
+        private bool completed;
         private bool filtersRemoved;
+        private double activeFailDuration = duration;
 
         /// <summary>
         /// Start the fail animation playing.
@@ -117,25 +138,49 @@ namespace osu.Game.Screens.Play
 
             started = true;
 
-            this.TransformBindableTo(trackFreq, 0, duration).OnComplete(_ =>
+            activeFailDuration = double.IsFinite(FailDuration)
+                ? Math.Clamp(FailDuration, 0, EzScriptedSkinGameplayPolicy.MAX_FAIL_DURATION_MS)
+                : duration;
+
+            switch (FailAudioMode)
             {
-                // Don't reset frequency as the pause screen may appear post transform, causing a second frequency sweep.
-                removeFilters(false);
-                OnComplete?.Invoke();
-            });
+                case EzScriptedFailAudioMode.Stop:
+                    customVolumeAdjustment.Value = 0;
+                    track.AddAdjustment(AdjustableProperty.Volume, customVolumeAdjustment);
+                    track.Stop();
+                    break;
 
-            failHighPassFilter.CutoffTo(300);
-            failLowPassFilter.CutoffTo(300, duration, Easing.OutCubic);
-            failSample.Play();
+                case EzScriptedFailAudioMode.Fade:
+                    double fadeDuration = Math.Min(fade_audio_duration, activeFailDuration);
+                    customVolumeAdjustment.Value = 1;
+                    track.AddAdjustment(AdjustableProperty.Volume, customVolumeAdjustment);
+                    this.TransformBindableTo(customVolumeAdjustment, 0, fadeDuration, Easing.OutQuad);
+                    break;
 
-            track.AddAdjustment(AdjustableProperty.Frequency, trackFreq);
-            track.AddAdjustment(AdjustableProperty.Volume, volumeAdjustment);
+                default:
+                    double audioDuration = Math.Min(duration, activeFailDuration);
+                    this.TransformBindableTo(trackFreq, 0, audioDuration);
+
+                    failHighPassFilter.CutoffTo(300);
+                    failLowPassFilter.CutoffTo(300, audioDuration, Easing.OutCubic);
+                    failSample.Play();
+
+                    track.AddAdjustment(AdjustableProperty.Frequency, trackFreq);
+                    track.AddAdjustment(AdjustableProperty.Volume, volumeAdjustment);
+                    break;
+            }
+
+            // Retain a host-level transform even when visual distortion is disabled so OnComplete and Esc FinishTransforms(true) work uniformly.
+            this.TransformBindableTo(failProgress, 1, activeFailDuration).OnComplete(_ => completeFail());
+
+            if (DisableVisualAnimation)
+                return;
 
             applyToPlayfield(drawableRuleset.Playfield);
-            drawableRuleset.Playfield.HitObjectContainer.FadeOut(duration / 2);
+            drawableRuleset.Playfield.HitObjectContainer.FadeOut(activeFailDuration / 2);
 
             if (config.Get<bool>(OsuSetting.FadePlayfieldWhenHealthLow))
-                redFlashLayer.FadeOutFromOne(1000);
+                redFlashLayer.FadeOutFromOne(Math.Min(1000, activeFailDuration));
 
             Content.Masking = true;
 
@@ -146,12 +191,27 @@ namespace osu.Game.Screens.Play
                 Depth = float.MaxValue
             });
 
-            Content.ScaleTo(0.85f, duration, Easing.OutQuart);
-            Content.RotateTo(1, duration, Easing.OutQuart);
-            Content.FadeColour(Color4.Gray, duration);
+            Content.ScaleTo(0.85f, activeFailDuration, Easing.OutQuart);
+            Content.RotateTo(1, activeFailDuration, Easing.OutQuart);
+            Content.FadeColour(Color4.Gray, activeFailDuration);
 
             // Will be restored by `ApplyToBackground` logic in `SongSelect`.
             Background?.FadeColour(OsuColour.Gray(0.3f), 60);
+        }
+
+        private void completeFail()
+        {
+            if (completed)
+                return;
+
+            completed = true;
+
+            if (FailAudioMode == EzScriptedFailAudioMode.Fade)
+                track.Stop();
+
+            // Don't reset frequency as the pause screen may appear post transform, causing a second frequency sweep.
+            removeFilters(false);
+            OnComplete?.Invoke();
         }
 
         /// <summary>
@@ -171,7 +231,10 @@ namespace osu.Game.Screens.Play
                 return;
 
             if (resetTrackFrequency)
+            {
                 track.RemoveAdjustment(AdjustableProperty.Frequency, trackFreq);
+                track.RemoveAdjustment(AdjustableProperty.Volume, customVolumeAdjustment);
+            }
 
             track.RemoveAdjustment(AdjustableProperty.Volume, volumeAdjustment);
 
@@ -181,11 +244,23 @@ namespace osu.Game.Screens.Play
             RemoveInternal(filters, true);
         }
 
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing && started && track != null)
+            {
+                track.RemoveAdjustment(AdjustableProperty.Frequency, trackFreq);
+                track.RemoveAdjustment(AdjustableProperty.Volume, volumeAdjustment);
+                track.RemoveAdjustment(AdjustableProperty.Volume, customVolumeAdjustment);
+            }
+
+            base.Dispose(isDisposing);
+        }
+
         protected override void Update()
         {
             base.Update();
 
-            if (!started)
+            if (!started || DisableVisualAnimation)
                 return;
 
             applyToPlayfield(drawableRuleset.Playfield);
@@ -224,9 +299,9 @@ namespace osu.Game.Screens.Play
         {
             using (obj.BeginAbsoluteSequence(failTime))
             {
-                obj.RotateTo(randomRotation, duration);
-                obj.ScaleTo(originalScale * 0.5f, duration);
-                obj.MoveTo(originalPosition + new Vector2(0, 400), duration);
+                obj.RotateTo(randomRotation, activeFailDuration);
+                obj.ScaleTo(originalScale * 0.5f, activeFailDuration);
+                obj.MoveTo(originalPosition + new Vector2(0, 400), activeFailDuration);
             }
         }
     }

@@ -298,6 +298,24 @@ Ez Skin 编辑器选歌分组新增两个独立场景，直连全局 `SongSelect
 `NeriHUDHealth` 用独立可选主题的 `combo/number/{digit}` 字形把当前血量显示成 `0–100` 整数，所有规则集通用：`1%` 以下的正值显示 `1`，失败动画期间保持可见并显示 `0`。血量主题经组件设置「血量主题」单独挑选，不再跟随全局主题；Ez Pro Skin 侧栏新增 `血量` 标签页，以数字 `1`、`2`、`3` 并排预览各主题字形并一键切换。
 **涉及文件：** `osu.Game/EzOsuGame/HUD/NeriHUDHealth.cs`
 
+### 脚本皮肤游玩时序与失败演出协议
+
+面向 `.csx` 脚本皮肤开放纯 `IScriptedSkin.GetConfig<string, T>` 基础类型字符串只读协议（零新增接口/枚举，不新增全局设置，非脚本皮肤与谱面自带皮肤零开销保持原版行为；同一 `.csx` 放回官版可零报错平滑降级），进局一次性读取并安全钳制：
+
+| 协议键 | 类型 | 缺省 / 钳制范围 | 说明 |
+|---|---|---|---|
+| `ez/gameplay/intro_lead_in_ms` | `double` | `0`（`0..15000`） | 开局最小真实墙钟缓冲（按模组倍率折算进负时间 `StartTime`；自动保护缓冲窗不被 `QuickRestart` / `SkipWithGameplayKeys` 掐断，跳过联机/观战/编辑器） |
+| `ez/gameplay/outro_delay_ms` | `double` | `1000`（`1000..30000`） | 普通通关最小尾场停顿墙钟 ms（通关瞬间并行启动成绩导入，与长 Storyboard 尾场取并集；停顿期 600ms 尾杀冷却后支持 `SkipCutscene` / 左键点击 / 触屏 / Esc 直达结算，禁用轨道键跳过；跳过联机/编辑器/心流/快速轮换） |
+| `ez/gameplay/outro_fc_delay_ms` | `double` | 回退 `outro_delay_ms`（`1000..30000`） | Full Combo 最小尾场停顿墙钟 ms（兼容 Mania `StableClassic` 与 `IsComboHit = false` 断连及回放倒退重置） |
+| `ez/gameplay/disable_fail_animation` | `bool` | `false` | 消除原生失败缩放、旋转倾斜、变灰、Masking、红闪、背景压暗与 Note 散落 |
+| `ez/gameplay/fail_duration_ms` | `double` | `2500`（`0..15000`） | 失败演出持续时长 ms，到期照常停表并弹出 `FailOverlay`（期间按 Esc 仍经 `FinishTransforms(true)` 立即弹出） |
+| `ez/gameplay/fail_audio_mode` | `string` | `"default"` | 失败音轨控制：`"default"`（原生黑胶降速滤波）、`"stop"`（立即停轨静音无滤波）、`"fade"`（短淡出无滤波） |
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/ScriptedSkin/EzScriptedSkinGameplayPolicy.cs`、`EzScriptedOutroSkipHandler.cs`
+- `osu.Game/Screens/Play/MasterGameplayClockContainer.cs`、`FailAnimationContainer.cs`、`Player.cs`
+- `osu.Game.Tests/Skins/ScriptedSkinGameplayPolicyTest.cs`
+
 ---
 
 ## 六、选歌与 BMS
