@@ -122,5 +122,86 @@ namespace osu.Game.Rulesets.Mania.EzMania.Localization
         public static readonly LocalisableString MATCH_HIT_POSITION_LAYOUT_DESCRIPTION = new EzLocalizationManager.EzLocalisableString(
             "开启后锚点为底部中心、原点为中心，纵坐标对齐判定线高度",
             "When enabled, uses bottom-centre anchor, centre origin, and aligns Y to the hit position.");
+
+        // NeriHUDHitResultScore (1:1 IIDX Judge)
+        public static readonly LocalisableString NERI_HIT_RESULT_SCORE_COMPONENT_NAME = new EzLocalizationManager.EzLocalisableString("IIDX 判定区", "IIDX Judge Display");
+
+        public static readonly LocalisableString IIDX_JUDGE_THEME_LABEL = new EzLocalizationManager.EzLocalisableString("判定主题", "Judge Theme");
+        public static readonly LocalisableString IIDX_JUDGE_THEME_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("独立加载 EzResources/GameTheme 下的判定与连击资源（不受全局主题覆写）", "Independently load judge and combo assets from EzResources/GameTheme.");
+
+        public static readonly LocalisableString IIDX_JUDGE_DISPLAY_MODE_LABEL = new EzLocalizationManager.EzLocalisableString("显示模式", "Judge Display");
+        public static readonly LocalisableString IIDX_JUDGE_DISPLAY_MODE_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("切换判定字+连击、仅居中连击或仅判定字", "Switch between Text + Combo, Combo Only (centered), or Text Only.");
+        public static readonly LocalisableString IIDX_JUDGE_DISPLAY_TEXT_COMBO = new EzLocalizationManager.EzLocalisableString("判定字 + 连击", "Text + Combo");
+        public static readonly LocalisableString IIDX_JUDGE_DISPLAY_COMBO_ONLY = new EzLocalizationManager.EzLocalisableString("仅连击（居中）", "Combo Only (Centered)");
+        public static readonly LocalisableString IIDX_JUDGE_DISPLAY_TEXT_ONLY = new EzLocalizationManager.EzLocalisableString("仅判定字", "Text Only");
+
+        public static readonly LocalisableString IIDX_JUDGE_FONT_SIZE_LABEL = new EzLocalizationManager.EzLocalisableString("判定缩放（%）", "Judge Font Size (%)");
+        public static readonly LocalisableString IIDX_JUDGE_FONT_SIZE_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("按 IIDX 街机 10%–300% 档位缩放判定字与连击数", "Scale the judge word and combo digits from 10% to 300% in 10% steps.");
+
+        public static readonly LocalisableString IIDX_JUDGE_WORD_GAP_LABEL = new EzLocalizationManager.EzLocalisableString("判定字与连击间距", "Word-Number Gap");
+        public static readonly LocalisableString IIDX_JUDGE_WORD_GAP_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("微调判定字与右侧连击数字之间的像素间距（0 为街机默认）", "Adjust pixel gap between judge word and combo digits (0 = arcade default).");
+
+        public static readonly LocalisableString IIDX_JUDGE_FLICKER_LABEL = new EzLocalizationManager.EzLocalisableString("判定闪烁", "Judge Flicker");
+        public static readonly LocalisableString IIDX_JUDGE_FLICKER_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("开启时复刻 IIDX 120Hz PGREAT 三色彩闪与非 PGREAT 500ms 闪烁；关闭时常亮", "Replicates IIDX 120Hz PGREAT 3-colour cycle and non-PGREAT blink when enabled.");
+
+        public static readonly LocalisableString IIDX_JUDGE_DURATION_LABEL = new EzLocalizationManager.EzLocalisableString("判定显示时长（ms）", "Display Duration (ms)");
+        public static readonly LocalisableString IIDX_JUDGE_DURATION_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("单次判定的停留时长，IIDX 街机默认为 500ms", "Duration each judgement remains visible; arcade IIDX default is 500ms.");
+
+        public static readonly LocalisableString IIDX_FAST_SLOW_POSITION_LABEL = new EzLocalizationManager.EzLocalisableString("FAST / SLOW 位置", "FAST / SLOW");
+        public static readonly LocalisableString IIDX_FAST_SLOW_POSITION_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("对应 IIDX 街机 FAST / SLOW 位置预设（Type A 上方 / Type B 侧边 / Type C 下方 / 关闭）", "Arcade FAST / SLOW position preset (Type A above, Type B side, Type C below, or Off).");
+
+        public static readonly LocalisableString IIDX_DETAIL_POS_OFF = new EzLocalizationManager.EzLocalisableString("关闭", "OFF");
+        public static readonly LocalisableString IIDX_DETAIL_POS_TYPE_A = new EzLocalizationManager.EzLocalisableString("Type A（判定上方）", "Type A");
+        public static readonly LocalisableString IIDX_DETAIL_POS_TYPE_B = new EzLocalizationManager.EzLocalisableString("Type B（判定外侧）", "Type B");
+        public static readonly LocalisableString IIDX_DETAIL_POS_TYPE_C = new EzLocalizationManager.EzLocalisableString("Type C（判定下方）", "Type C");
+
+        public static readonly LocalisableString IIDX_FAST_SLOW_TRIGGER_LABEL = new EzLocalizationManager.EzLocalisableString("FAST / SLOW 触发范围", "FAST / SLOW Trigger");
+        public static readonly LocalisableString IIDX_FAST_SLOW_TRIGGER_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("选择仅非 PGREAT 显示、超过毫秒阈值显示或全部非 0 偏移显示", "Choose when FAST / SLOW appears.");
+        public static readonly LocalisableString IIDX_FAST_SLOW_TRIGGER_NON_PERFECT = new EzLocalizationManager.EzLocalisableString("仅非 PGREAT（IIDX 标准）", "Non-PGREAT (IIDX Standard)");
+        public static readonly LocalisableString IIDX_FAST_SLOW_TRIGGER_THRESHOLD = new EzLocalizationManager.EzLocalisableString("按偏移阈值（ms）", "Offset Threshold (ms)");
+        public static readonly LocalisableString IIDX_FAST_SLOW_TRIGGER_ALL = new EzLocalizationManager.EzLocalisableString("全部非 0 偏移", "All Non-Zero Offsets");
+
+        public static readonly LocalisableString IIDX_FAST_SLOW_THRESHOLD_LABEL = new EzLocalizationManager.EzLocalisableString("FAST / SLOW 阈值（ms）", "FAST / SLOW Threshold (ms)");
+        public static readonly LocalisableString IIDX_FAST_SLOW_THRESHOLD_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("仅在触发范围为“按偏移阈值”时生效", "Minimum absolute offset in ms when using Threshold trigger.");
+
+        public static readonly LocalisableString IIDX_SCRATCH_FS_LABEL = new EzLocalizationManager.EzLocalisableString("盘轨独立 FAST / SLOW", "Scratch FAST / SLOW");
+        public static readonly LocalisableString IIDX_SCRATCH_FS_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("7K1S/14K2S 盘轨优先使用 SEarly / SLate 独立一行显示", "Displays separate S-FAST / S-SLOW for scratch lanes in 7K1S/14K2S.");
+
+        public static readonly LocalisableString IIDX_FAST_SLOW_OFFSET_X_LABEL = new EzLocalizationManager.EzLocalisableString("FAST / SLOW X 偏移", "FAST / SLOW Offset X");
+        public static readonly LocalisableString IIDX_FAST_SLOW_OFFSET_Y_LABEL = new EzLocalizationManager.EzLocalisableString("FAST / SLOW Y 偏移", "FAST / SLOW Offset Y");
+        public static readonly LocalisableString IIDX_FAST_SLOW_SHOW_MS_LABEL = new EzLocalizationManager.EzLocalisableString("显示偏移毫秒数", "Show Offset (ms)");
+        public static readonly LocalisableString IIDX_FAST_SLOW_SHOW_MS_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("在 FAST / SLOW 旁附带当前打击的 ±ms 偏移值", "Append the hit offset in ms beside FAST / SLOW.");
+
+        public static readonly LocalisableString IIDX_GHOST_POSITION_LABEL = new EzLocalizationManager.EzLocalisableString("Ghost 实时分差位置", "Ghost Position");
+        public static readonly LocalisableString IIDX_GHOST_POSITION_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("显示基于 EX Score（2×一级 + 二级）的实时分差，Type A 与 FAST/SLOW 自动并排错位", "Display live EX Score delta (2x Perfect + Great). Type A shifts beside FAST/SLOW.");
+
+        public static readonly LocalisableString IIDX_GHOST_TARGET_LABEL = new EzLocalizationManager.EzLocalisableString("Ghost 对比来源", "Ghost Target");
+        public static readonly LocalisableString IIDX_GHOST_TARGET_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("优先对比本谱最佳成绩（无记录时回退目标等级），或始终对比目标等级", "Compare against My Best (falling back to target rank) or Target Only.");
+        public static readonly LocalisableString IIDX_GHOST_TARGET_MYBEST = new EzLocalizationManager.EzLocalisableString("My Best → 目标等级", "My Best -> Target");
+        public static readonly LocalisableString IIDX_GHOST_TARGET_ONLY = new EzLocalizationManager.EzLocalisableString("仅目标等级", "Target Only");
+
+        public static readonly LocalisableString IIDX_GHOST_RANK_LABEL = new EzLocalizationManager.EzLocalisableString("目标等级线", "Target Rank");
+        public static readonly LocalisableString IIDX_GHOST_RANK_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("目标 EX 比例线（AAA=8/9、AA=7/9、A=6/9、MAX=满分）", "Target EX Score ratio (AAA=8/9, AA=7/9, A=6/9, MAX=100%).");
+
+        public static readonly LocalisableString IIDX_GHOST_COLOUR_LABEL = new EzLocalizationManager.EzLocalisableString("Ghost 分差配色", "Ghost Colour");
+        public static readonly LocalisableString IIDX_GHOST_COLOUR_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("正分差白色 / 负分差红色，或全程纯白", "White for positive and red for negative, or white only.");
+        public static readonly LocalisableString IIDX_GHOST_COLOUR_WR = new EzLocalizationManager.EzLocalisableString("白 / 红", "White / Red");
+        public static readonly LocalisableString IIDX_GHOST_COLOUR_W = new EzLocalizationManager.EzLocalisableString("纯白", "White Only");
+
+        public static readonly LocalisableString IIDX_GHOST_OFFSET_X_LABEL = new EzLocalizationManager.EzLocalisableString("Ghost X 偏移", "Ghost Offset X");
+        public static readonly LocalisableString IIDX_GHOST_OFFSET_Y_LABEL = new EzLocalizationManager.EzLocalisableString("Ghost Y 偏移", "Ghost Offset Y");
+
+        public static readonly LocalisableString IIDX_TIMING_BAR_SHOW_LABEL = new EzLocalizationManager.EzLocalisableString("显示判定偏移条", "Show Timing Bar");
+        public static readonly LocalisableString IIDX_TIMING_BAR_SHOW_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("在判定区上/下方整合显示近期打击偏移分布条", "Show an integrated hit timing error bar above or below the judge area.");
+
+        public static readonly LocalisableString IIDX_TIMING_BAR_POS_LABEL = new EzLocalizationManager.EzLocalisableString("偏移条位置", "Timing Bar Position");
+        public static readonly LocalisableString IIDX_TIMING_BAR_POS_ABOVE = new EzLocalizationManager.EzLocalisableString("判定上方", "Above");
+        public static readonly LocalisableString IIDX_TIMING_BAR_POS_BELOW = new EzLocalizationManager.EzLocalisableString("判定下方", "Below");
+
+        public static readonly LocalisableString IIDX_TIMING_BAR_OFFSET_Y_LABEL = new EzLocalizationManager.EzLocalisableString("偏移条 Y 偏移", "Timing Bar Offset Y");
+        public static readonly LocalisableString IIDX_TIMING_BAR_WIDTH_LABEL = new EzLocalizationManager.EzLocalisableString("偏移条宽度", "Timing Bar Width");
+        public static readonly LocalisableString IIDX_TIMING_BAR_HEIGHT_LABEL = new EzLocalizationManager.EzLocalisableString("偏移条高度", "Timing Bar Height");
+        public static readonly LocalisableString IIDX_TIMING_BAR_RANGE_LABEL = new EzLocalizationManager.EzLocalisableString("偏移条量程（±ms）", "Timing Bar Range (±ms)");
+        public static readonly LocalisableString IIDX_TIMING_BAR_FADE_LABEL = new EzLocalizationManager.EzLocalisableString("刻度淡出时长（ms）", "Tick Fade Duration (ms)");
     }
 }
