@@ -11,7 +11,6 @@ using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Graphics.Containers;
 using osu.Game.Screens;
 using osu.Game.Screens.Play;
-using osu.Game.Screens.Ranking;
 using osu.Game.Screens.Select;
 
 namespace osu.Game.EzOsuGame.Edit
@@ -43,7 +42,7 @@ namespace osu.Game.EzOsuGame.Edit
         private EzSkinEditorSongSelectCardPreviewScreen? boundSongSelectCardPreview;
         private EzSkinEditorPreviewManiaScreen? boundFullMapPreview;
         private EzSkinEditorBeatmapComposePreviewScreen? boundBeatmapCompose;
-        private ResultsScreen? boundResults;
+        private OsuScreen? boundResults;
         private EzVisualizerScreen? boundMusicPlayer;
 
         private Drawable? hiddenStoryboard;
@@ -146,7 +145,7 @@ namespace osu.Game.EzOsuGame.Edit
                         return;
 
                     case EzEditorSceneType.ResultsHud:
-                        if (current is ResultsScreen { IsLoaded: true } results && !ReferenceEquals(boundResults, results))
+                        if (current is { IsLoaded: true } results && EzSkinEditorSceneRegistry.IsResultsScreen(results.GetType()) && !ReferenceEquals(boundResults, results))
                             bindResults(results);
                         return;
 
@@ -320,7 +319,7 @@ namespace osu.Game.EzOsuGame.Edit
             workspace.BindHudToTarget(null, layoutLayer);
             updateScreenSizing();
 
-            if (getCurrentScreen() is ResultsScreen { IsLoaded: true } existing)
+            if (getCurrentScreen() is OsuScreen { IsLoaded: true } existing && EzSkinEditorSceneRegistry.IsResultsScreen(existing.GetType()))
             {
                 bindResults(existing);
                 return;
@@ -404,7 +403,7 @@ namespace osu.Game.EzOsuGame.Edit
             tryCompleteSceneLoading(songSelect);
         }
 
-        private void bindResults(ResultsScreen results)
+        private void bindResults(OsuScreen results)
         {
             boundResults = results;
             boundSongSelect = null;

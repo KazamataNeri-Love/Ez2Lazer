@@ -14,7 +14,6 @@ using osu.Game.EzOsuGame.HUD.MusicPlayer;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Rulesets;
 using osu.Game.Screens.Play;
-using osu.Game.Screens.Ranking;
 using osu.Game.Screens.Select;
 using osuTK;
 
@@ -160,7 +159,9 @@ namespace osu.Game.EzOsuGame.Layout
                 updateSongSelectContainerVisibility();
             }
 
-            if (game.ScreenStack.CurrentScreen is ResultsScreen results && results.IsLoaded)
+            if (game.ScreenStack.CurrentScreen is CompositeDrawable results
+                && EzSkinEditorSceneRegistry.IsResultsScreen(results.GetType())
+                && results.IsLoaded)
                 recreateResultsContainer(results);
             else
                 expireResultsContainer();

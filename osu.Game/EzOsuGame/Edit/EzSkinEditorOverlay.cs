@@ -22,15 +22,19 @@ using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Graphics.Containers;
 using osu.Game.Input.Bindings;
 using osu.Game.Online.API;
+using osu.Game.Online.API.Requests.Responses;
 using osu.Game.Overlays;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Mods;
+using osu.Game.Rulesets.Objects;
+using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 using osu.Game.Screens;
 using osu.Game.Screens.Menu;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Ranking;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Screens.Select;
 using osu.Game.Skinning;
 using osu.Game.Users;
@@ -101,6 +105,8 @@ namespace osu.Game.EzOsuGame.Edit
         private readonly Bindable<HUDVisibilityMode> configVisibilityMode = new Bindable<HUDVisibilityMode>();
         private LeasedBindable<HUDVisibilityMode>? leasedVisibilityMode;
 
+        private readonly Bindable<bool> useResultsV2 = new Bindable<bool>();
+
         protected override bool BlockNonPositionalInput => true;
 
         public EzSkinEditorOverlay(ScalingContainer scalingContainer)
@@ -115,6 +121,7 @@ namespace osu.Game.EzOsuGame.Edit
         {
             config.BindWith(OsuSetting.BeatmapSkins, beatmapSkins);
             config.BindWith(OsuSetting.HUDVisibilityMode, configVisibilityMode);
+            config.BindWith(OsuSetting.UseResultsV2, useResultsV2);
         }
 
         public EzSkinEditorScreen? Workspace { get; private set; }
@@ -359,8 +366,20 @@ namespace osu.Game.EzOsuGame.Edit
         {
             performer?.PerformFromScreen(screen =>
             {
-                if (screen is ResultsScreen || State.Value != Visibility.Visible)
+                if (EzSkinEditorSceneRegistry.IsResultsScreen(screen.GetType()) || State.Value != Visibility.Visible)
                     return;
+
+                if (useResultsV2.Value)
+                {
+                    var results = new SoloResultsScreenV2(createEditorPreviewScore())
+                    {
+                        CanRetry = false,
+                        AllowWatchingReplay = false,
+                    };
+                    results.StartAnimating();
+                    screen.Push(results);
+                    return;
+                }
 
                 screen.Push(new SoloResultsScreen(createEditorPreviewScore())
                 {
@@ -380,16 +399,75 @@ namespace osu.Game.EzOsuGame.Edit
             }, new[] { typeof(MainMenu) });
         }
 
-        private ScoreInfo createEditorPreviewScore() => new ScoreInfo(beatmap.Value.BeatmapInfo, ruleset.Value)
+        private ScoreInfo createEditorPreviewScore() => CreateEditorPreviewScore(beatmap.Value.BeatmapInfo, ruleset.Value, api.LocalUser.Value);
+
+        internal static ScoreInfo CreateEditorPreviewScore(BeatmapInfo beatmapInfo, RulesetInfo rulesetInfo, APIUser user) => new ScoreInfo(beatmapInfo, rulesetInfo)
         {
-            User = api.LocalUser.Value,
+            User = user,
             TotalScore = 1_000_000,
             Accuracy = 1,
             MaxCombo = 1000,
             Rank = ScoreRank.X,
             Date = DateTimeOffset.Now,
             Position = 1,
+            Statistics = new Dictionary<HitResult, int>
+            {
+                [HitResult.Perfect] = 820,
+                [HitResult.Great] = 140,
+                [HitResult.Good] = 28,
+                [HitResult.Ok] = 8,
+                [HitResult.Meh] = 3,
+                [HitResult.Miss] = 1,
+            },
+            HitEvents = createEditorPreviewHitEvents(),
+            HealthGraph = createEditorPreviewHealthGraph(),
         };
+
+        private static List<HitEvent> createEditorPreviewHitEvents()
+        {
+            (double offset, HitResult result)[] samples =
+            [
+                (-18, HitResult.Great),
+                (-9, HitResult.Great),
+                (-4, HitResult.Perfect),
+                (0, HitResult.Perfect),
+                (5, HitResult.Perfect),
+                (11, HitResult.Great),
+                (19, HitResult.Good),
+                (-6, HitResult.Perfect),
+                (7, HitResult.Great),
+                (2, HitResult.Perfect),
+            ];
+
+            var events = new List<HitEvent>(samples.Length);
+            HitObject? last = null;
+
+            for (int i = 0; i < samples.Length; i++)
+            {
+                var current = new HitObject
+                {
+                    StartTime = (i + 1) * 1000,
+                    HitWindows = new DefaultHitWindows(),
+                };
+                events.Add(new HitEvent(samples[i].offset, 1.0, samples[i].result, current, last, null));
+                last = current;
+            }
+
+            return events;
+        }
+
+        private static List<HealthValue> createEditorPreviewHealthGraph() =>
+        [
+            new HealthValue(0, 0.22),
+            new HealthValue(15000, 0.36),
+            new HealthValue(30000, 0.52),
+            new HealthValue(45000, 0.44),
+            new HealthValue(60000, 0.68),
+            new HealthValue(75000, 0.82),
+            new HealthValue(90000, 0.78),
+            new HealthValue(105000, 0.90),
+            new HealthValue(120000, 0.94),
+        ];
 
         private void enterBeatmapCompose()
         {
