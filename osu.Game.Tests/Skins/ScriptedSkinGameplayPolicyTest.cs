@@ -81,6 +81,10 @@ namespace osu.Game.Tests.Skins
                     [EzScriptedSkinGameplayPolicy.KEY_DISABLE_FAIL_ANIMATION] = true,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_DURATION_MS] = -10.0,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_AUDIO_MODE] = "  STOP  ",
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_ON_ADJUST] = true,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_READY_MS] = -250.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_RELEASE_GRACE_MS] = -50.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_MAX_MS] = -1000.0,
                 });
 
                 var lowPolicy = EzScriptedSkinGameplayPolicy.Read(createWrapper(lowScript));
@@ -90,6 +94,10 @@ namespace osu.Game.Tests.Skins
                 Assert.That(lowPolicy.DisableFailAnimation, Is.True);
                 Assert.That(lowPolicy.FailDurationMs, Is.EqualTo(0));
                 Assert.That(lowPolicy.FailAudioMode, Is.EqualTo(EzScriptedFailAudioMode.Stop));
+                Assert.That(lowPolicy.IntroHoldOnAdjust, Is.True);
+                Assert.That(lowPolicy.IntroHoldReadyMs, Is.EqualTo(0));
+                Assert.That(lowPolicy.IntroHoldReleaseGraceMs, Is.EqualTo(0));
+                Assert.That(lowPolicy.IntroHoldMaxMs, Is.EqualTo(0));
 
                 var highScript = new StubScriptedSkin(new Dictionary<string, object>
                 {
@@ -99,6 +107,10 @@ namespace osu.Game.Tests.Skins
                     [EzScriptedSkinGameplayPolicy.KEY_DISABLE_FAIL_ANIMATION] = false,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_DURATION_MS] = 99999.0,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_AUDIO_MODE] = "FaDe",
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_ON_ADJUST] = true,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_READY_MS] = 99999.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_RELEASE_GRACE_MS] = 99999.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_MAX_MS] = 99999.0,
                 });
 
                 var highPolicy = EzScriptedSkinGameplayPolicy.Read(createWrapper(highScript));
@@ -108,6 +120,31 @@ namespace osu.Game.Tests.Skins
                 Assert.That(highPolicy.DisableFailAnimation, Is.False);
                 Assert.That(highPolicy.FailDurationMs, Is.EqualTo(15000));
                 Assert.That(highPolicy.FailAudioMode, Is.EqualTo(EzScriptedFailAudioMode.Fade));
+                Assert.That(highPolicy.IntroHoldOnAdjust, Is.True);
+                Assert.That(highPolicy.IntroHoldReadyMs, Is.EqualTo(5000));
+                Assert.That(highPolicy.IntroHoldReleaseGraceMs, Is.EqualTo(3000));
+                Assert.That(highPolicy.IntroHoldMaxMs, Is.EqualTo(30000));
+
+                var normalHoldScript = new StubScriptedSkin(new Dictionary<string, object>
+                {
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_ON_ADJUST] = true,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_READY_MS] = 1800.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_RELEASE_GRACE_MS] = 750.0,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_MAX_MS] = 12000.0,
+                });
+
+                var normalHoldPolicy = EzScriptedSkinGameplayPolicy.Read(createWrapper(normalHoldScript));
+                Assert.That(normalHoldPolicy.IntroHoldOnAdjust, Is.True);
+                Assert.That(normalHoldPolicy.IntroHoldReadyMs, Is.EqualTo(1800));
+                Assert.That(normalHoldPolicy.IntroHoldReleaseGraceMs, Is.EqualTo(750));
+                Assert.That(normalHoldPolicy.IntroHoldMaxMs, Is.EqualTo(12000));
+
+                // Legacy 6-argument constructor remains source-compatible and populates intro-hold defaults.
+                var legacyPolicy = new EzScriptedSkinGameplayPolicy(3000, 2000, 2500, true, 1200, EzScriptedFailAudioMode.Stop);
+                Assert.That(legacyPolicy.IntroHoldOnAdjust, Is.False);
+                Assert.That(legacyPolicy.IntroHoldReadyMs, Is.EqualTo(EzScriptedSkinGameplayPolicy.DEFAULT_INTRO_HOLD_READY_MS));
+                Assert.That(legacyPolicy.IntroHoldReleaseGraceMs, Is.EqualTo(EzScriptedSkinGameplayPolicy.DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS));
+                Assert.That(legacyPolicy.IntroHoldMaxMs, Is.EqualTo(EzScriptedSkinGameplayPolicy.DEFAULT_INTRO_HOLD_MAX_MS));
             });
 
             AddStep("verify NaN, infinity, and unknown fail audio mode fall back to defaults", () =>
@@ -119,6 +156,9 @@ namespace osu.Game.Tests.Skins
                     [EzScriptedSkinGameplayPolicy.KEY_OUTRO_FC_DELAY_MS] = double.NegativeInfinity,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_DURATION_MS] = double.NaN,
                     [EzScriptedSkinGameplayPolicy.KEY_FAIL_AUDIO_MODE] = "invalid_mode",
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_READY_MS] = double.NaN,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_RELEASE_GRACE_MS] = double.PositiveInfinity,
+                    [EzScriptedSkinGameplayPolicy.KEY_INTRO_HOLD_MAX_MS] = double.NegativeInfinity,
                 });
 
                 var policy = EzScriptedSkinGameplayPolicy.Read(createWrapper(invalidScript));
@@ -290,6 +330,198 @@ namespace osu.Game.Tests.Skins
 
             AddStep("perform Skip() with zero lead-in", () => defaultClock.Skip());
             AddAssert("zero lead-in preserves upstream skip boundary (13000)", () => defaultClock.CurrentTime, () => Is.EqualTo(13000).Within(10));
+        }
+
+        [Test]
+        public void TestIntroHoldNotArmedOnLongIntro()
+        {
+            double wallTimeMs = 1000;
+            MasterGameplayClockContainer longClock = null!;
+
+            AddStep("setup long-intro clock (StartTime >= 0)", () =>
+            {
+                var beatmap = createBeatmapWithFirstObject(15000);
+                var working = new ClockBackedTestWorkingBeatmap(beatmap, null, null, Audio);
+
+                longClock = new MasterGameplayClockContainer(working, 14000)
+                {
+                    IntroHoldWallClockMs = () => wallTimeMs,
+                };
+
+                longClock.ApplyMinimumIntroLeadIn(3000, 15000);
+                Assert.That(longClock.StartTime, Is.EqualTo(0));
+
+                longClock.ConfigureIntroAdjustmentHold(-10, 1000, 20000);
+                Assert.That(longClock.IsIntroHoldArmed, Is.False);
+
+                Child = longClock;
+                longClock.Reset(startClock: true);
+            });
+
+            AddStep("send active and pulse adjustment signals on long-intro clock", () =>
+            {
+                longClock.SetIntroAdjustmentActive(true);
+                longClock.PulseIntroAdjustment();
+            });
+
+            AddUntilStep("clock runs normally without ever holding", () => longClock.IsRunning && !longClock.IsHoldingIntroForAdjustment);
+            AddAssert("StartTime remains 0 without inserting silence", () => longClock.StartTime, () => Is.EqualTo(0));
+            AddAssert("IsPaused remains false", () => longClock.IsPaused.Value, () => Is.False);
+        }
+
+        [Test]
+        public void TestIntroHoldFreezesAtGateAndResumesAfterGraceWithValidPlaybackRate()
+        {
+            double wallTimeMs = 1000;
+            double frozenTime = 0;
+            MasterGameplayClockContainer clock = null!;
+
+            AddStep("setup short-intro clock with armed intro hold gate", () =>
+            {
+                var beatmap = createBeatmapWithFirstObject(500);
+                var working = new ClockBackedTestWorkingBeatmap(beatmap, null, null, Audio);
+
+                clock = new MasterGameplayClockContainer(working, 500)
+                {
+                    ShouldValidatePlaybackRate = true,
+                    IntroHoldWallClockMs = () => wallTimeMs,
+                };
+
+                clock.ApplyMinimumIntroLeadIn(700, 500); // StartTime = -200
+                Assert.That(clock.StartTime, Is.EqualTo(-200));
+
+                clock.ConfigureIntroAdjustmentHold(-100, releaseGraceMs: 1000, maxHoldMs: 20000);
+                Assert.That(clock.IsIntroHoldArmed, Is.True);
+
+                Child = clock;
+                clock.Reset(startClock: true);
+                clock.SetIntroAdjustmentActive(true);
+            });
+
+            AddUntilStep("clock freezes in place upon reaching hold gate", () => clock.IsHoldingIntroForAdjustment);
+
+            AddStep("verify frozen state does not pause or rewind", () =>
+            {
+                frozenTime = clock.CurrentTime;
+                Assert.That(clock.IsPaused.Value, Is.False);
+                Assert.That(clock.IsRunning, Is.False);
+                Assert.That(frozenTime, Is.GreaterThanOrEqualTo(-100));
+                Assert.That(frozenTime, Is.LessThan(0));
+            });
+
+            AddStep("hold continuously for 5000ms wall time", () => wallTimeMs += 5000);
+            AddAssert("still holding without time rewind", () =>
+                clock.IsHoldingIntroForAdjustment
+                && !clock.IsRunning
+                && !clock.IsPaused.Value
+                && Math.Abs(clock.CurrentTime - frozenTime) < 0.001);
+
+            AddStep("release adjustment control and advance 999ms (still within 1000ms grace)", () =>
+            {
+                clock.SetIntroAdjustmentActive(false);
+                wallTimeMs += 999;
+            });
+
+            AddAssert("still holding during release grace window", () => clock.IsHoldingIntroForAdjustment && !clock.IsRunning);
+
+            AddStep("advance final 1ms to complete release grace", () => wallTimeMs += 1);
+            AddUntilStep("clock resumes automatically after release grace", () => !clock.IsHoldingIntroForAdjustment && clock.IsRunning);
+
+            AddAssert("clock never rewound and PlaybackRateValid remains true", () =>
+                clock.CurrentTime >= frozenTime
+                && !clock.IsPaused.Value
+                && clock.PlaybackRateValid.Value);
+        }
+
+        [Test]
+        public void TestIntroHoldMaxDurationForcesRelease()
+        {
+            double wallTimeMs = 1000;
+            MasterGameplayClockContainer clock = null!;
+
+            AddStep("setup short-intro clock with 5000ms max hold", () =>
+            {
+                var beatmap = createBeatmapWithFirstObject(500);
+                var working = new ClockBackedTestWorkingBeatmap(beatmap, null, null, Audio);
+
+                clock = new MasterGameplayClockContainer(working, 500)
+                {
+                    ShouldValidatePlaybackRate = true,
+                    IntroHoldWallClockMs = () => wallTimeMs,
+                };
+
+                clock.ApplyMinimumIntroLeadIn(700, 500);
+                clock.ConfigureIntroAdjustmentHold(-100, releaseGraceMs: 1000, maxHoldMs: 5000);
+
+                Child = clock;
+                clock.Reset(startClock: true);
+                clock.SetIntroAdjustmentActive(true);
+            });
+
+            AddUntilStep("clock enters hold", () => clock.IsHoldingIntroForAdjustment);
+
+            AddStep("advance wall time to 4999ms while still held", () => wallTimeMs += 4999);
+            AddAssert("still holding just before max hold limit", () => clock.IsHoldingIntroForAdjustment && !clock.IsRunning);
+
+            AddStep("advance wall time to 5000ms max hold limit", () => wallTimeMs += 1);
+            AddUntilStep("max hold limit forces clock to resume even while active", () => !clock.IsHoldingIntroForAdjustment && clock.IsRunning);
+            AddAssert("PlaybackRateValid stays true after forced release", () => clock.PlaybackRateValid.Value, () => Is.True);
+        }
+
+        [Test]
+        public void TestIntroHoldSingleShotGateAndResetRecovery()
+        {
+            double wallTimeMs = 1000;
+            int gatePassedCount = 0;
+            MasterGameplayClockContainer clock = null!;
+
+            AddStep("setup short-intro clock without initial adjustment", () =>
+            {
+                var beatmap = createBeatmapWithFirstObject(500);
+                var working = new ClockBackedTestWorkingBeatmap(beatmap, null, null, Audio);
+
+                clock = new MasterGameplayClockContainer(working, 500)
+                {
+                    IntroHoldWallClockMs = () => wallTimeMs,
+                };
+
+                clock.ApplyMinimumIntroLeadIn(700, 500); // StartTime = -200
+                clock.ConfigureIntroAdjustmentHold(-150, releaseGraceMs: 1000, maxHoldMs: 20000);
+                clock.IntroHoldGatePassed += () => gatePassedCount++;
+
+                Child = clock;
+                clock.Reset(startClock: true);
+            });
+
+            AddUntilStep("clock passes gate into Get Ready without holding", () => gatePassedCount == 1);
+
+            AddStep("trigger adjustments after gate passed", () =>
+            {
+                clock.SetIntroAdjustmentActive(true);
+                clock.PulseIntroAdjustment();
+            });
+
+            AddAssert("adjustments after gate passed never re-freeze playback", () =>
+                !clock.IsHoldingIntroForAdjustment
+                && clock.IsRunning
+                && !clock.IsPaused.Value);
+
+            AddStep("reset clock (retry) and send pulse adjustment before gate", () =>
+            {
+                clock.SetIntroAdjustmentActive(false);
+                clock.Reset(startClock: true);
+                clock.PulseIntroAdjustment();
+            });
+
+            AddUntilStep("retry re-arms gate and freezes at holdGateTime again", () => clock.IsHoldingIntroForAdjustment);
+
+            AddStep("real pause Stop() clears intro hold without conflicting with IsPaused", () =>
+            {
+                clock.Stop();
+                Assert.That(clock.IsPaused.Value, Is.True);
+                Assert.That(clock.IsHoldingIntroForAdjustment, Is.False);
+                Assert.That(clock.IsRunning, Is.False);
+            });
         }
 
         [Test]
@@ -481,10 +713,9 @@ namespace osu.Game.Tests.Skins
                 InputManager.Click(MouseButton.Left);
                 InputManager.BeginTouch(new Touch(TouchSource.Touch1, handler.ScreenSpaceDrawQuad.Centre));
                 InputManager.EndTouch(new Touch(TouchSource.Touch1, handler.ScreenSpaceDrawQuad.Centre));
-
-                Assert.That(skipCount, Is.EqualTo(0));
-                Assert.That(handler.IsActive, Is.True);
             });
+
+            AddAssert("cooldown mouse/touch inputs did not trigger skip", () => skipCount == 0 && handler.IsActive);
 
             AddStep("after 600ms (t=1600), repeat and gameplay keys do not trigger; SkipCutscene triggers once", () =>
             {
@@ -527,8 +758,9 @@ namespace osu.Game.Tests.Skins
                 setClock(3600);
                 InputManager.MoveMouseTo(handler);
                 InputManager.Click(MouseButton.Left);
-                Assert.That(skipCount, Is.EqualTo(3));
             });
+
+            AddAssert("mouse click triggered skip", () => skipCount, () => Is.EqualTo(3));
 
             AddStep("re-activate for touch tap trigger", () =>
             {
@@ -541,8 +773,9 @@ namespace osu.Game.Tests.Skins
                 setClock(4600);
                 InputManager.BeginTouch(new Touch(TouchSource.Touch1, handler.ScreenSpaceDrawQuad.Centre));
                 InputManager.EndTouch(new Touch(TouchSource.Touch1, handler.ScreenSpaceDrawQuad.Centre));
-                Assert.That(skipCount, Is.EqualTo(4));
             });
+
+            AddAssert("touch tap triggered skip", () => skipCount, () => Is.EqualTo(4));
         }
 
         private static Beatmap createBeatmapWithFirstObject(double firstObjectTime)
@@ -575,6 +808,10 @@ namespace osu.Game.Tests.Skins
             Assert.That(actual.DisableFailAnimation, Is.EqualTo(expected.DisableFailAnimation));
             Assert.That(actual.FailDurationMs, Is.EqualTo(expected.FailDurationMs));
             Assert.That(actual.FailAudioMode, Is.EqualTo(expected.FailAudioMode));
+            Assert.That(actual.IntroHoldOnAdjust, Is.EqualTo(expected.IntroHoldOnAdjust));
+            Assert.That(actual.IntroHoldReadyMs, Is.EqualTo(expected.IntroHoldReadyMs));
+            Assert.That(actual.IntroHoldReleaseGraceMs, Is.EqualTo(expected.IntroHoldReleaseGraceMs));
+            Assert.That(actual.IntroHoldMaxMs, Is.EqualTo(expected.IntroHoldMaxMs));
         }
 
         private class CountingNonScriptedSkin : Skin

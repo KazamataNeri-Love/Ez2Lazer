@@ -243,6 +243,11 @@ namespace osu.Game.Screens.Play
         private SkipOverlay skipOutroOverlay;
         private EzScriptedOutroSkipHandler scriptedOutroSkipHandler;
         private EzScriptedSkinGameplayPolicy scriptedSkinGameplayPolicy = EzScriptedSkinGameplayPolicy.Default;
+        private ScriptedSkinWrapper scriptedSkinWrapper;
+        private MasterGameplayClockContainer scriptedIntroHoldClock;
+        private IBindable<bool> scriptedIntroAdjustActive;
+        private IBindable<int> scriptedIntroAdjustPulse;
+        private IBindable<double> scriptedIntroScrollTimeRange;
         private double skipIntroOverlayStartTime;
 
         protected ScoreProcessor ScoreProcessor { get; private set; }
@@ -329,6 +334,7 @@ namespace osu.Game.Screens.Play
                 return;
 
             PrepareReplay();
+            setupScriptedIntroHold();
 
             ScoreProcessor.NewJudgement += _ => ScoreProcessor.PopulateScore(Score.ScoreInfo);
             ScoreProcessor.OnResetFromReplayFrame += () =>
@@ -384,7 +390,8 @@ namespace osu.Game.Screens.Play
             EzOsuGame.Diagnostics.EzTimingTrace.Enabled = ez2Config.Get<bool>(Ez2Setting.EzTimingTraceEnabled);
 
             // [Ez] 进局一次性冻结脚本皮肤游玩时序与失败演出策略；非脚本皮肤零开销回落默认值。
-            scriptedSkinGameplayPolicy = EzScriptedSkinGameplayPolicy.Read(skinManager?.CurrentSkin.Value);
+            scriptedSkinWrapper = skinManager?.CurrentSkin.Value as ScriptedSkinWrapper;
+            scriptedSkinGameplayPolicy = EzScriptedSkinGameplayPolicy.Read(scriptedSkinWrapper);
 
             // [Ez] Course 等派生模式的环境快照：先于处理器与 Drawable 的创建注册进私有依赖容器，
             // 供下游（DrawableManiaRuleset 判定上下文等）优先消费；向处理器的转发在下方各创建点完成。
@@ -589,7 +596,16 @@ namespace osu.Game.Screens.Play
 
             DrawableRuleset.FrameStableClock.IsCatchingUp.BindValueChanged(_ => updateSampleDisabledState());
 
-            DrawableRuleset.HasReplayLoaded.BindValueChanged(_ => updateGameplayState());
+            DrawableRuleset.HasReplayLoaded.BindValueChanged(hasReplay =>
+            {
+                if (hasReplay.NewValue)
+                {
+                    scriptedIntroHoldClock?.ReleaseIntroAdjustmentHold();
+                    unbindScriptedIntroHold();
+                }
+
+                updateGameplayState();
+            });
 
             // bind clock into components that require it
             ((IBindable<bool>)DrawableRuleset.IsPaused).BindTo(GameplayClockContainer.IsPaused);
@@ -1003,6 +1019,9 @@ namespace osu.Game.Screens.Play
         {
             if (isDisposing)
             {
+                unbindScriptedIntroHold();
+                scriptedSkinWrapper = null;
+
                 playfieldAtmosphereSettings?.Dispose();
 
                 LatencyTracker?.Dispose();
@@ -1108,6 +1127,89 @@ namespace osu.Game.Screens.Play
 
         private bool allowScriptedIntroLeadIn() =>
             !(this is MultiplayerPlayer || this is SpectatorPlayer || this is EditorPlayer);
+
+        private bool allowScriptedIntroHold() =>
+            allowScriptedIntroLeadIn()
+            && !(this is ReplayPlayer)
+            && !DrawableRuleset.HasReplayLoaded.Value
+            && !GameplayState.Mods.Any(m => m is ModAutoplay)
+            && !Configuration.AutomaticallySkipIntro;
+
+        private void setupScriptedIntroHold()
+        {
+            if (!scriptedSkinGameplayPolicy.IntroHoldOnAdjust || !allowScriptedIntroHold())
+                return;
+
+            if (!(GameplayClockContainer is MasterGameplayClockContainer masterClock) || masterClock.StartTime >= -10)
+                return;
+
+            double modRate = ModUtils.CalculateRateWithMods(GameplayState.Mods);
+
+            if (!double.IsFinite(modRate) || modRate <= 0)
+                modRate = 1;
+
+            double firstTime = GameplayState.Beatmap.HitObjects[0].StartTime;
+            double readyBufferBeatmapMs = scriptedSkinGameplayPolicy.IntroHoldReadyMs * modRate;
+            double holdGateTime = Math.Min(-10.0, firstTime - readyBufferBeatmapMs);
+
+            masterClock.ConfigureIntroAdjustmentHold(
+                holdGateTime,
+                scriptedSkinGameplayPolicy.IntroHoldReleaseGraceMs,
+                scriptedSkinGameplayPolicy.IntroHoldMaxMs);
+
+            if (!masterClock.IsIntroHoldArmed)
+                return;
+
+            scriptedIntroHoldClock = masterClock;
+            masterClock.IntroHoldGatePassed += unbindScriptedIntroHold;
+
+            if (DrawableRuleset is IDrawableScrollingRuleset scrollingRuleset)
+            {
+                scriptedIntroScrollTimeRange = scrollingRuleset.ScrollingInfo.TimeRange.GetBoundCopy();
+                scriptedIntroScrollTimeRange.BindValueChanged(e =>
+                {
+                    if (!masterClock.IsPaused.Value && Math.Abs(e.NewValue - e.OldValue) > 0.01)
+                        masterClock.PulseIntroAdjustment();
+                });
+            }
+
+            if (scriptedSkinWrapper != null)
+            {
+                if (scriptedSkinWrapper.GetConfig<string, bool>(EzScriptedSkinGameplayPolicy.KEY_INTRO_ADJUST_ACTIVE) is IBindable<bool> activeSource)
+                {
+                    scriptedIntroAdjustActive = activeSource.GetBoundCopy();
+                    scriptedIntroAdjustActive.BindValueChanged(e => masterClock.SetIntroAdjustmentActive(e.NewValue), true);
+                }
+
+                if (scriptedSkinWrapper.GetConfig<string, int>(EzScriptedSkinGameplayPolicy.KEY_INTRO_ADJUST_PULSE) is IBindable<int> pulseSource)
+                {
+                    scriptedIntroAdjustPulse = pulseSource.GetBoundCopy();
+                    scriptedIntroAdjustPulse.BindValueChanged(_ =>
+                    {
+                        if (!masterClock.IsPaused.Value)
+                            masterClock.PulseIntroAdjustment();
+                    });
+                }
+            }
+        }
+
+        private void unbindScriptedIntroHold()
+        {
+            if (scriptedIntroHoldClock != null)
+            {
+                scriptedIntroHoldClock.IntroHoldGatePassed -= unbindScriptedIntroHold;
+                scriptedIntroHoldClock = null;
+            }
+
+            scriptedIntroScrollTimeRange?.UnbindAll();
+            scriptedIntroScrollTimeRange = null;
+
+            scriptedIntroAdjustActive?.UnbindAll();
+            scriptedIntroAdjustActive = null;
+
+            scriptedIntroAdjustPulse?.UnbindAll();
+            scriptedIntroAdjustPulse = null;
+        }
 
         private bool shouldApplyScriptedOutroDelay(out double delayMs)
         {

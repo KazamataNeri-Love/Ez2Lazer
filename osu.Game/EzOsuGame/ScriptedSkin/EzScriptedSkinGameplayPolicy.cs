@@ -43,6 +43,12 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         public const string KEY_DISABLE_FAIL_ANIMATION = @"ez/gameplay/disable_fail_animation";
         public const string KEY_FAIL_DURATION_MS = @"ez/gameplay/fail_duration_ms";
         public const string KEY_FAIL_AUDIO_MODE = @"ez/gameplay/fail_audio_mode";
+        public const string KEY_INTRO_HOLD_ON_ADJUST = @"ez/gameplay/intro_hold_on_adjust";
+        public const string KEY_INTRO_HOLD_READY_MS = @"ez/gameplay/intro_hold_ready_ms";
+        public const string KEY_INTRO_HOLD_RELEASE_GRACE_MS = @"ez/gameplay/intro_hold_release_grace_ms";
+        public const string KEY_INTRO_HOLD_MAX_MS = @"ez/gameplay/intro_hold_max_ms";
+        public const string KEY_INTRO_ADJUST_ACTIVE = @"ez/gameplay/intro_adjust_active";
+        public const string KEY_INTRO_ADJUST_PULSE = @"ez/gameplay/intro_adjust_pulse";
 
         public const double DEFAULT_INTRO_LEAD_IN_MS = 0;
         public const double MAX_INTRO_LEAD_IN_MS = 15000;
@@ -54,6 +60,15 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         public const double DEFAULT_FAIL_DURATION_MS = 2500;
         public const double MAX_FAIL_DURATION_MS = 15000;
 
+        public const double DEFAULT_INTRO_HOLD_READY_MS = 1500;
+        public const double MAX_INTRO_HOLD_READY_MS = 5000;
+
+        public const double DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS = 1000;
+        public const double MAX_INTRO_HOLD_RELEASE_GRACE_MS = 3000;
+
+        public const double DEFAULT_INTRO_HOLD_MAX_MS = 20000;
+        public const double MAX_INTRO_HOLD_MAX_MS = 30000;
+
         /// <summary>
         /// Default upstream-equivalent policy used for non-scripted skins or unspecified keys.
         /// </summary>
@@ -63,7 +78,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             DEFAULT_OUTRO_DELAY_MS,
             false,
             DEFAULT_FAIL_DURATION_MS,
-            EzScriptedFailAudioMode.Default);
+            EzScriptedFailAudioMode.Default,
+            false,
+            DEFAULT_INTRO_HOLD_READY_MS,
+            DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS,
+            DEFAULT_INTRO_HOLD_MAX_MS);
 
         /// <summary>
         /// Minimum real-time intro lead-in duration before the first hit object (ms, clamped to 0..15000).
@@ -96,6 +115,26 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         public EzScriptedFailAudioMode FailAudioMode { get; }
 
         /// <summary>
+        /// Whether negative-time intro playback should freeze in place before t=0 while the player adjusts lane cover or scroll speed.
+        /// </summary>
+        public bool IntroHoldOnAdjust { get; }
+
+        /// <summary>
+        /// Real-time ready buffer reserved before the first hit object after intro adjustment hold releases (ms, clamped to 0..5000).
+        /// </summary>
+        public double IntroHoldReadyMs { get; }
+
+        /// <summary>
+        /// Real-time grace period after the last intro adjustment before resuming playback (ms, clamped to 0..3000).
+        /// </summary>
+        public double IntroHoldReleaseGraceMs { get; }
+
+        /// <summary>
+        /// Maximum real-time duration the intro clock may remain frozen for adjustments (ms, clamped to 0..30000).
+        /// </summary>
+        public double IntroHoldMaxMs { get; }
+
+        /// <summary>
         /// Whether either pass or Full Combo outro delay extends beyond <see cref="Player.RESULTS_DISPLAY_DELAY"/>.
         /// </summary>
         public bool HasCustomOutroDelay => OutroDelayMs > DEFAULT_OUTRO_DELAY_MS || OutroFcDelayMs > DEFAULT_OUTRO_DELAY_MS;
@@ -107,6 +146,31 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             bool disableFailAnimation,
             double failDurationMs,
             EzScriptedFailAudioMode failAudioMode)
+            : this(
+                introLeadInMs,
+                outroDelayMs,
+                outroFcDelayMs,
+                disableFailAnimation,
+                failDurationMs,
+                failAudioMode,
+                false,
+                DEFAULT_INTRO_HOLD_READY_MS,
+                DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS,
+                DEFAULT_INTRO_HOLD_MAX_MS)
+        {
+        }
+
+        public EzScriptedSkinGameplayPolicy(
+            double introLeadInMs,
+            double outroDelayMs,
+            double outroFcDelayMs,
+            bool disableFailAnimation,
+            double failDurationMs,
+            EzScriptedFailAudioMode failAudioMode,
+            bool introHoldOnAdjust,
+            double introHoldReadyMs,
+            double introHoldReleaseGraceMs,
+            double introHoldMaxMs)
         {
             IntroLeadInMs = clampFinite(introLeadInMs, DEFAULT_INTRO_LEAD_IN_MS, 0, MAX_INTRO_LEAD_IN_MS);
             OutroDelayMs = clampFinite(outroDelayMs, DEFAULT_OUTRO_DELAY_MS, MIN_OUTRO_DELAY_MS, MAX_OUTRO_DELAY_MS);
@@ -114,6 +178,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             DisableFailAnimation = disableFailAnimation;
             FailDurationMs = clampFinite(failDurationMs, DEFAULT_FAIL_DURATION_MS, 0, MAX_FAIL_DURATION_MS);
             FailAudioMode = failAudioMode;
+            IntroHoldOnAdjust = introHoldOnAdjust;
+            IntroHoldReadyMs = clampFinite(introHoldReadyMs, DEFAULT_INTRO_HOLD_READY_MS, 0, MAX_INTRO_HOLD_READY_MS);
+            IntroHoldReleaseGraceMs = clampFinite(introHoldReleaseGraceMs, DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS, 0, MAX_INTRO_HOLD_RELEASE_GRACE_MS);
+            IntroHoldMaxMs = clampFinite(introHoldMaxMs, DEFAULT_INTRO_HOLD_MAX_MS, 0, MAX_INTRO_HOLD_MAX_MS);
         }
 
         /// <summary>
@@ -131,6 +199,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             bool disableFailAnimation = wrapper.GetConfig<string, bool>(KEY_DISABLE_FAIL_ANIMATION)?.Value ?? false;
             double failDurationMs = readClampedDouble(wrapper, KEY_FAIL_DURATION_MS, DEFAULT_FAIL_DURATION_MS, 0, MAX_FAIL_DURATION_MS);
             EzScriptedFailAudioMode failAudioMode = ParseFailAudioMode(wrapper.GetConfig<string, string>(KEY_FAIL_AUDIO_MODE)?.Value);
+            bool introHoldOnAdjust = wrapper.GetConfig<string, bool>(KEY_INTRO_HOLD_ON_ADJUST)?.Value ?? false;
+            double introHoldReadyMs = readClampedDouble(wrapper, KEY_INTRO_HOLD_READY_MS, DEFAULT_INTRO_HOLD_READY_MS, 0, MAX_INTRO_HOLD_READY_MS);
+            double introHoldReleaseGraceMs = readClampedDouble(wrapper, KEY_INTRO_HOLD_RELEASE_GRACE_MS, DEFAULT_INTRO_HOLD_RELEASE_GRACE_MS, 0, MAX_INTRO_HOLD_RELEASE_GRACE_MS);
+            double introHoldMaxMs = readClampedDouble(wrapper, KEY_INTRO_HOLD_MAX_MS, DEFAULT_INTRO_HOLD_MAX_MS, 0, MAX_INTRO_HOLD_MAX_MS);
 
             return new EzScriptedSkinGameplayPolicy(
                 introLeadInMs,
@@ -138,7 +210,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                 outroFcDelayMs,
                 disableFailAnimation,
                 failDurationMs,
-                failAudioMode);
+                failAudioMode,
+                introHoldOnAdjust,
+                introHoldReadyMs,
+                introHoldReleaseGraceMs,
+                introHoldMaxMs);
         }
 
         /// <summary>
