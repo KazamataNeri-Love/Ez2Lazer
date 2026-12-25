@@ -467,7 +467,10 @@ namespace osu.Game.Screens.Play
                 double leadInBeatmapMs = scriptedSkinGameplayPolicy.IntroLeadInMs * modRate;
                 double firstObjectTime = playableBeatmap.HitObjects[0].StartTime;
 
-                if (masterClock.ApplyMinimumIntroLeadIn(leadInBeatmapMs, firstObjectTime) is double skipDestination)
+                if (masterClock.ApplyMinimumIntroLeadIn(
+                        leadInBeatmapMs,
+                        firstObjectTime,
+                        anchorBeforeTrackStart: scriptedSkinGameplayPolicy.IntroHoldOnAdjust) is double skipDestination)
                     skipIntroOverlayStartTime = skipDestination + MasterGameplayClockContainer.MINIMUM_SKIP_TIME;
             }
 
@@ -1148,9 +1151,8 @@ namespace osu.Game.Screens.Play
             if (!double.IsFinite(modRate) || modRate <= 0)
                 modRate = 1;
 
-            double firstTime = GameplayState.Beatmap.HitObjects[0].StartTime;
             double readyBufferBeatmapMs = scriptedSkinGameplayPolicy.IntroHoldReadyMs * modRate;
-            double holdGateTime = Math.Min(-10.0, firstTime - readyBufferBeatmapMs);
+            double holdGateTime = Math.Min(-10.0, -readyBufferBeatmapMs);
 
             masterClock.ConfigureIntroAdjustmentHold(
                 holdGateTime,

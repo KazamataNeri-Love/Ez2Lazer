@@ -370,6 +370,85 @@ namespace osu.Game.Tests.Skins
         }
 
         [Test]
+        public void TestIntroHoldAnchoredBeforeTrackStartArmsOnLongIntroAndCompletesBeforeZero()
+        {
+            double wallTimeMs = 1000;
+            double frozenTime = 0;
+            MasterGameplayClockContainer clock = null!;
+
+            AddStep("setup long-intro clock anchored before track start (t=0)", () =>
+            {
+                var beatmap = createBeatmapWithFirstObject(5000);
+                var working = new ClockBackedTestWorkingBeatmap(beatmap, null, null, Audio);
+
+                clock = new MasterGameplayClockContainer(working, 5000)
+                {
+                    ShouldValidatePlaybackRate = true,
+                    IntroHoldWallClockMs = () => wallTimeMs,
+                };
+
+                double? skipDestination = clock.ApplyMinimumIntroLeadIn(4500, firstObjectTime: 5000, anchorBeforeTrackStart: true);
+                Assert.That(clock.StartTime, Is.EqualTo(-4500));
+                Assert.That(skipDestination, Is.EqualTo(-4500));
+
+                clock.ConfigureIntroAdjustmentHold(-1500, releaseGraceMs: 1000, maxHoldMs: 20000);
+                Assert.That(clock.IsIntroHoldArmed, Is.True);
+
+                Child = clock;
+                clock.Reset(startClock: true);
+            });
+
+            AddStep("verify intro skip does not cut anchored lead-in and trigger adjustment during -4500..-1500", () =>
+            {
+                double beforeSkip = clock.CurrentTime;
+                clock.Skip(fullLength: true);
+                Assert.That(clock.CurrentTime, Is.EqualTo(beforeSkip).Within(10));
+                Assert.That(clock.CurrentTime, Is.GreaterThanOrEqualTo(-4500).And.LessThan(-1500));
+
+                clock.SetIntroAdjustmentActive(true);
+            });
+
+            AddUntilStep("clock freezes in place upon reaching -1500 hold gate", () => clock.IsHoldingIntroForAdjustment);
+
+            AddStep("verify frozen state at -1500 does not pause or cross track start", () =>
+            {
+                frozenTime = clock.CurrentTime;
+                Assert.That(clock.IsPaused.Value, Is.False);
+                Assert.That(clock.IsRunning, Is.False);
+                Assert.That(frozenTime, Is.GreaterThanOrEqualTo(-1500));
+                Assert.That(frozenTime, Is.LessThan(0));
+            });
+
+            AddStep("release adjustment and advance 999ms (still within 1000ms grace)", () =>
+            {
+                clock.SetIntroAdjustmentActive(false);
+                wallTimeMs += 999;
+            });
+
+            AddAssert("still holding at -1500 during release grace", () =>
+                clock.IsHoldingIntroForAdjustment
+                && !clock.IsRunning
+                && !clock.IsPaused.Value
+                && Math.Abs(clock.CurrentTime - frozenTime) < 0.001);
+
+            AddStep("advance final 1ms to complete release grace", () => wallTimeMs += 1);
+            AddUntilStep("clock resumes into -1500..0 Get Ready window", () => !clock.IsHoldingIntroForAdjustment && clock.IsRunning);
+
+            AddAssert("resumed inside negative Get Ready buffer without rewind", () =>
+                clock.CurrentTime >= frozenTime
+                && clock.CurrentTime < 0
+                && !clock.IsPaused.Value);
+
+            AddUntilStep("clock smoothly advances through Get Ready buffer to t=0", () => clock.CurrentTime >= 0);
+
+            AddAssert("reached t=0 with valid playback rate and no pause", () =>
+                !clock.IsHoldingIntroForAdjustment
+                && clock.IsRunning
+                && !clock.IsPaused.Value
+                && clock.PlaybackRateValid.Value);
+        }
+
+        [Test]
         public void TestIntroHoldFreezesAtGateAndResumesAfterGraceWithValidPlaybackRate()
         {
             double wallTimeMs = 1000;

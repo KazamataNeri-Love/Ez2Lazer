@@ -263,13 +263,18 @@ namespace osu.Game.Screens.Play
         public void ReleaseIntroAdjustmentHold() => releaseIntroAdjustmentHold(resumeIfUnpaused: true);
 
         /// <summary>
-        /// Ensures gameplay starts at least <paramref name="leadInBeatmapMs"/> beatmap milliseconds before the first hit object
+        /// Ensures gameplay starts with at least <paramref name="leadInBeatmapMs"/> beatmap milliseconds of intro lead-in
+        /// (anchored either before the first hit object or before track time <c>0</c>)
         /// and protects that lead-in window from being skipped past.
         /// </summary>
         /// <param name="leadInBeatmapMs">Minimum lead-in duration in beatmap milliseconds.</param>
         /// <param name="firstObjectTime">Optional first hit object start time; defaults to the beatmap's first hit object.</param>
+        /// <param name="anchorBeforeTrackStart">
+        /// When <see langword="true"/>, anchors the protected lead-in directly before track time <c>0</c> (<c>-leadInBeatmapMs</c>)
+        /// instead of <c>firstObjectTime - leadInBeatmapMs</c>.
+        /// </param>
         /// <returns>The effective intro skip destination, or <see langword="null"/> if no lead-in override was applied.</returns>
-        public double? ApplyMinimumIntroLeadIn(double leadInBeatmapMs, double? firstObjectTime = null)
+        public double? ApplyMinimumIntroLeadIn(double leadInBeatmapMs, double? firstObjectTime = null, bool anchorBeforeTrackStart = false)
         {
             if (!double.IsFinite(leadInBeatmapMs) || leadInBeatmapMs <= 0)
             {
@@ -277,10 +282,19 @@ namespace osu.Game.Screens.Play
                 return null;
             }
 
-            double firstTime = firstObjectTime
-                               ?? (beatmap.HitObjects.Count > 0 ? beatmap.HitObjects[0].StartTime : GameplayStartTime);
+            double protectedIntroStart;
 
-            double protectedIntroStart = firstTime - leadInBeatmapMs;
+            if (anchorBeforeTrackStart)
+            {
+                protectedIntroStart = -leadInBeatmapMs;
+            }
+            else
+            {
+                double firstTime = firstObjectTime
+                                   ?? (beatmap.HitObjects.Count > 0 ? beatmap.HitObjects[0].StartTime : GameplayStartTime);
+                protectedIntroStart = firstTime - leadInBeatmapMs;
+            }
+
             StartTime = Math.Min(StartTime, protectedIntroStart);
 
             double skipDestination = Math.Min(GameplayStartTime - MINIMUM_SKIP_TIME, protectedIntroStart);
