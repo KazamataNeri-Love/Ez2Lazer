@@ -70,7 +70,7 @@ namespace osu.Game.Screens.Play
         // this makes the game stay in portrait mode when restarting gameplay rather than switching back to landscape.
         public override bool RequiresPortraitOrientation => CurrentPlayer?.RequiresPortraitOrientation == true;
 
-        public override float BackgroundParallaxAmount => QuickRestart ? 0 : 1;
+        public override float BackgroundParallaxAmount => QuickRestart || customTransition != null ? 0 : 1;
 
         // Here because IsHovered will not update unless we do so.
         public override bool HandlePositionalInput => true;
@@ -157,6 +157,8 @@ namespace osu.Game.Screens.Play
 
         private ISongSelectPlayerLoaderTransition? customTransition;
         private bool hasNotifiedTransitionPlayerReady;
+        private BackgroundScreen? customTransitionSuppressedBackground;
+        private float savedCustomTransitionBackgroundAlpha = 1f;
 
         /// <summary>
         /// The <see cref="Player"/> instance being loaded by this screen.
@@ -401,6 +403,9 @@ namespace osu.Game.Screens.Play
         {
             base.OnEntering(e);
 
+            if (customTransition != null && !QuickRestart)
+                suppressBackgroundForCustomTransition();
+
             Beatmap.Value.Track.AddAdjustment(AdjustableProperty.Volume, volumeAdjustment);
 
             // Start side content off-screen.
@@ -484,6 +489,7 @@ namespace osu.Game.Screens.Play
 
             if (customTransition != null)
             {
+                restoreBackgroundAfterCustomTransition();
                 customTransition.Overlay.Expire();
                 customTransition = null;
                 hasNotifiedTransitionPlayerReady = false;
@@ -502,6 +508,7 @@ namespace osu.Game.Screens.Play
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
+            restoreBackgroundAfterCustomTransition();
             base.OnSuspending(e);
 
             quickRestartBlackLayer?.FadeOut(500, Easing.OutQuint).Expire();
@@ -520,6 +527,8 @@ namespace osu.Game.Screens.Play
 
         public override bool OnExiting(ScreenExitEvent e)
         {
+            restoreBackgroundAfterCustomTransition();
+
             if (customTransition != null && !playerConsumed)
                 customTransition.OnCancelled();
 
@@ -612,6 +621,10 @@ namespace osu.Game.Screens.Play
 
             MetadataInfo.UserBlocked = !ReadyForGameplay && CurrentPlayer?.LoadState == LoadState.Ready;
             updateLoaderLoadingState();
+
+            // 全屏不透明决定过渡期间跳过底层 Beatmap 背景每帧模糊/变暗重绘，避免核显额外承担 2-pass 高斯模糊开销。
+            if (customTransition != null && !QuickRestart)
+                return;
 
             // We need to perform this check here rather than in OnHover as any number of children of VisualSettings
             // may also be handling the hover events.
@@ -880,8 +893,29 @@ namespace osu.Game.Screens.Play
 
         #region Disposal
 
+        private void suppressBackgroundForCustomTransition()
+        {
+            if (CurrentBackgroundScreen == null || ReferenceEquals(customTransitionSuppressedBackground, CurrentBackgroundScreen))
+                return;
+
+            restoreBackgroundAfterCustomTransition();
+            customTransitionSuppressedBackground = CurrentBackgroundScreen;
+            savedCustomTransitionBackgroundAlpha = CurrentBackgroundScreen.Alpha;
+            CurrentBackgroundScreen.Alpha = 0f;
+        }
+
+        private void restoreBackgroundAfterCustomTransition()
+        {
+            if (customTransitionSuppressedBackground == null)
+                return;
+
+            customTransitionSuppressedBackground.Alpha = savedCustomTransitionBackgroundAlpha;
+            customTransitionSuppressedBackground = null;
+        }
+
         protected override void Dispose(bool isDisposing)
         {
+            restoreBackgroundAfterCustomTransition();
             base.Dispose(isDisposing);
 
             if (isDisposing)
