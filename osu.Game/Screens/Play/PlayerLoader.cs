@@ -157,8 +157,14 @@ namespace osu.Game.Screens.Play
 
         private ISongSelectPlayerLoaderTransition? customTransition;
         private bool hasNotifiedTransitionPlayerReady;
+        private bool customTransitionLoadStarted;
         private BackgroundScreen? customTransitionSuppressedBackground;
         private float savedCustomTransitionBackgroundAlpha = 1f;
+
+        /// <summary>
+        /// 自定义全屏决定演出播放期间暂缓触发后台重度加载，避免视频解码/BMS 音色解码与决定动画及音效争抢 CPU/GPU/BASS。
+        /// </summary>
+        internal bool IsDeferringCustomTransitionLoad => customTransition != null && !QuickRestart && !customTransitionLoadStarted;
 
         /// <summary>
         /// The <see cref="Player"/> instance being loaded by this screen.
@@ -493,6 +499,7 @@ namespace osu.Game.Screens.Play
                 customTransition.Overlay.Expire();
                 customTransition = null;
                 hasNotifiedTransitionPlayerReady = false;
+                customTransitionLoadStarted = false;
                 FooterContent.Value = ScreenFooterContent.Argon(allowBackButton: AllowUserExit);
             }
 
@@ -622,9 +629,19 @@ namespace osu.Game.Screens.Play
             MetadataInfo.UserBlocked = !ReadyForGameplay && CurrentPlayer?.LoadState == LoadState.Ready;
             updateLoaderLoadingState();
 
-            // 全屏不透明决定过渡期间跳过底层 Beatmap 背景每帧模糊/变暗重绘，避免核显额外承担 2-pass 高斯模糊开销。
+            // 全屏不透明决定过渡期间：
+            // 1) 跳过底层 Beatmap 背景每帧高斯模糊；
+            // 2) 等决定演出播完进入全黑保持帧（或玩家主动跳过）后再启动后台 Player 加载，避免 10ms 音频与动画中段被 BMS 音色/H264 解码与 GC 拖卡。
             if (customTransition != null && !QuickRestart)
+            {
+                if (!customTransitionLoadStarted && customTransition.IsReadyToEnterGameplay)
+                {
+                    customTransitionLoadStarted = true;
+                    prepareNewPlayer();
+                }
+
                 return;
+            }
 
             // We need to perform this check here rather than in OnHover as any number of children of VisualSettings
             // may also be handling the hover events.
@@ -708,10 +725,10 @@ namespace osu.Game.Screens.Play
                 content.Alpha = 0;
                 sideContent.Alpha = 0;
                 disclaimers.Alpha = 0;
+                customTransitionLoadStarted = false;
 
-                // 选歌决定演出期间立即后台加载 Player 并平滑淡出试听音轨，避免二段加载页。
+                // 先平滑淡出选歌试听音轨；Player 后台加载推迟到决定演出落入全黑尾帧（或玩家跳过）时再启动，保证演出音画全程零争抢。
                 this.TransformBindableTo(volumeAdjustment, 0, 250, Easing.OutCubic);
-                Schedule(prepareNewPlayer);
                 return;
             }
 
@@ -780,7 +797,9 @@ namespace osu.Game.Screens.Play
             logoTracking?.Dispose();
             logoTracking = null;
 
-            customTransition?.Overlay.FadeOut(CONTENT_OUT_DURATION, Easing.OutQuint);
+            // 正常进入游玩时决定过渡已停在全黑尾帧，绝不淡出以免露底闪亮；仅在取消退回选歌时淡出。
+            if (!playerConsumed)
+                customTransition?.Overlay.FadeOut(CONTENT_OUT_DURATION, Easing.OutQuint);
 
             content.ScaleTo(0.7f, CONTENT_OUT_DURATION * 2, Easing.OutQuint);
             content.FadeOut(CONTENT_OUT_DURATION, Easing.OutQuint)
