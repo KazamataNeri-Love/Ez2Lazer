@@ -1513,6 +1513,9 @@ namespace osu.Game.Screens.Select
             switch (e.Action)
             {
                 case GlobalAction.Select:
+                    if (IsThemeTakeoverActive)
+                        return false;
+
                     // in most circumstances this is handled already by the carousel itself, but there are cases where it will not be.
                     // one of which is filtering out all visible beatmaps and attempting to start gameplay.
                     // in that case, users still expect a `Select` press to advance to gameplay anyway, using the ambient selected beatmap if there is one,
@@ -1890,14 +1893,23 @@ namespace osu.Game.Screens.Select
         public void SelectBeatmapInfo(BeatmapInfo beatmap, GroupDefinition? group = null) =>
             queueBeatmapSelection(new GroupedBeatmap(group ?? carousel?.CurrentGroupedBeatmap?.Group, beatmap));
 
-        public void ActivateItem(CarouselItem item) => carousel?.Activate(item);
+        public void ActivateItem(CarouselItem item)
+        {
+            if (carousel == null)
+                return;
+
+            carousel.Activate(item);
+            ItemsChanged?.Invoke();
+        }
 
         public void StartBeatmap(BeatmapInfo beatmap) => SelectAndRun(beatmap, OnStart);
 
         public bool NextRandom()
         {
             bool ok = carousel?.NextRandom() ?? false;
-            if (!ok)
+            if (ok)
+                ItemsChanged?.Invoke();
+            else
                 errorSample?.Play();
             return ok;
         }
@@ -1905,7 +1917,9 @@ namespace osu.Game.Screens.Select
         public bool PreviousRandom()
         {
             bool ok = carousel?.PreviousRandom() ?? false;
-            if (!ok)
+            if (ok)
+                ItemsChanged?.Invoke();
+            else
                 errorSample?.Play();
             return ok;
         }
@@ -1953,6 +1967,16 @@ namespace osu.Game.Screens.Select
             {
                 if (FilterControl != null)
                     FilterControl.CurrentCollectionFilter = value ?? string.Empty;
+            }
+        }
+
+        public IReadOnlyList<int> KeyModeFilter
+        {
+            get => FilterControl?.CurrentKeyModeFilter ?? Array.Empty<int>();
+            set
+            {
+                if (FilterControl != null)
+                    FilterControl.CurrentKeyModeFilter = value ?? Array.Empty<int>();
             }
         }
 

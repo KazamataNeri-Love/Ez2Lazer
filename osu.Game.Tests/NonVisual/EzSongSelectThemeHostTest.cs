@@ -12,10 +12,14 @@ using osu.Framework.Audio.Sample;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Textures;
+using osu.Framework.Input.Events;
+using osu.Framework.Input.States;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.EzOsuGame.UserInterface;
+using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Online.API;
 using osu.Game.Rulesets.Scoring;
@@ -175,10 +179,41 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(songSelect.InvokeCreateTransition(beatmap), Is.Null);
         }
 
+        [Test]
+        public void TestThemeTakeoverSuppressesGlobalSelectAndSupportsSpDpKeyModes()
+        {
+            var songSelect = new TestTakeoverSongSelect();
+
+            using (songSelect.BeginThemeTakeover())
+            {
+                var selectEvent = new KeyBindingPressEvent<GlobalAction>(new InputState(), GlobalAction.Select);
+                Assert.That(songSelect.OnPressed(selectEvent), Is.False,
+                    "SongSelect must not launch gameplay on GlobalAction.Select while theme takeover is active.");
+                Assert.That(songSelect.StartCount, Is.EqualTo(0));
+            }
+
+            var maniaModes = EzKeyModeSelector.GetModesForRuleset(3);
+            Assert.That(maniaModes, Does.Contain(8));
+            Assert.That(maniaModes, Does.Contain(16));
+
+            var byRuleset = new Dictionary<int, HashSet<string>> { [3] = new HashSet<string> { "8" } };
+            string serializedSp = EzSelectCsModePersistence.Serialize(byRuleset);
+            var parsedSp = EzSelectCsModePersistence.Parse(serializedSp);
+            Assert.That(EzKeyModeSelector.GetSelectedModeValues(3, EzSelectCsModePersistence.GetSelection(parsedSp, 3)), Is.EqualTo(new[] { 8 }));
+
+            byRuleset[3] = new HashSet<string> { "16" };
+            string serializedDp = EzSelectCsModePersistence.Serialize(byRuleset);
+            var parsedDp = EzSelectCsModePersistence.Parse(serializedDp);
+            Assert.That(EzKeyModeSelector.GetSelectedModeValues(3, EzSelectCsModePersistence.GetSelection(parsedDp, 3)), Is.EqualTo(new[] { 16 }));
+        }
+
         private sealed partial class TestTakeoverSongSelect : SongSelect
         {
+            public int StartCount { get; private set; }
+
             protected override void OnStart()
             {
+                StartCount++;
             }
 
             public ISongSelectPlayerLoaderTransition? InvokeCreateTransition(BeatmapInfo beatmap) =>

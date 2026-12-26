@@ -165,6 +165,44 @@ namespace osu.Game.Screens.Select
             set => configCollectionFilter.Value = value ?? string.Empty;
         }
 
+        internal IReadOnlyList<int> CurrentKeyModeFilter
+        {
+            get => csSelector == null || ruleset == null
+                ? Array.Empty<int>()
+                : EzKeyModeSelector.GetSelectedModeValues(ruleset.Value.OnlineID, csSelector.SelectedModeIds);
+            set
+            {
+                if (ezConfig == null || ruleset == null)
+                    return;
+
+                int rulesetId = ruleset.Value.OnlineID;
+                if (rulesetId == 1)
+                    return;
+
+                var validModes = new HashSet<int>(EzKeyModeSelector.GetModesForRuleset(rulesetId));
+                var nextIds = new HashSet<string>();
+
+                if (value != null)
+                {
+                    foreach (int mode in value)
+                    {
+                        if (validModes.Contains(mode))
+                            nextIds.Add(mode.ToString());
+                    }
+                }
+
+                var byRuleset = EzSelectCsModePersistence.Parse(ezConfig.Get<string>(Ez2Setting.EzSelectCsMode));
+
+                if (nextIds.Count == 0)
+                    byRuleset.Remove(rulesetId);
+                else
+                    byRuleset[rulesetId] = nextIds;
+
+                byRuleset.Remove(EzSelectCsModePersistence.legacy_ruleset_key);
+                ezConfig.SetValue(Ez2Setting.EzSelectCsMode, EzSelectCsModePersistence.Serialize(byRuleset));
+            }
+        }
+
         internal IReadOnlyList<string> GetCollectionNames() => realm.Run(r =>
             r.All<BeatmapCollection>()
              .OrderBy(c => c.Name)

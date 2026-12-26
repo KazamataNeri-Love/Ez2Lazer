@@ -153,6 +153,11 @@ namespace osu.Game.EzOsuGame.Screens.Select
         string CollectionFilter { get; set; }
 
         /// <summary>
+        /// 当前规则集下的键数 / CS 过滤集合（空集合表示不限，例如 Mania 模式下 <c>[8]</c> 对应 SP、<c>[16]</c> 对应 DP）。
+        /// </summary>
+        IReadOnlyList<int> KeyModeFilter { get; set; }
+
+        /// <summary>
         /// 获取当前全部本地收藏集名称（按名称排序）。
         /// </summary>
         IReadOnlyList<string> GetCollectionNames();
