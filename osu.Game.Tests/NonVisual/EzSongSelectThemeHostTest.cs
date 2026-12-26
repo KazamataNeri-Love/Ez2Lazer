@@ -257,6 +257,12 @@ namespace osu.Game.Tests.NonVisual
                 "Opaque-black baked x_music_sel sequence must stay removed.");
             Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "music_decide.wav")), Is.True,
                 "Core IIDX 33 decide SFX must be present in select/sound/.");
+            Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "bgm_opening.mp3")), Is.True,
+                "IIDX 33 opening theme BGM (syssd_bgm_opening) must be present in select/sound/.");
+            Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "bgm_select.mp3")), Is.True,
+                "IIDX 33 select BGM must be present in select/sound/.");
+            Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "bgm_result.mp3")), Is.True,
+                "IIDX 33 result BGM must be present in select/sound/.");
         }
 
         private sealed class StubScriptedSkin : IScriptedSkin

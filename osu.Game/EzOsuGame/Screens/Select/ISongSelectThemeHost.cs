@@ -57,6 +57,16 @@ namespace osu.Game.EzOsuGame.Screens.Select
         bool IsThemeTakeoverActive { get; }
 
         /// <summary>
+        /// 选歌屏幕当前是否处于前台活跃状态（非主菜单后台预加载、非退屏/进入游玩挂起态）。
+        /// </summary>
+        bool IsScreenActive { get; }
+
+        /// <summary>
+        /// 当选歌屏幕前台活跃态变化时触发。
+        /// </summary>
+        event Action<bool>? ScreenActiveChanged;
+
+        /// <summary>
         /// 当筛选、排序或分组后的可见列表更新时触发。
         /// </summary>
         event Action? ItemsChanged;
@@ -65,6 +75,11 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// 当本地成绩缓存失效（例如从游玩或结算返回选歌）时触发。
         /// </summary>
         event Action? LocalScoresInvalidated;
+
+        /// <summary>
+        /// 抑制或恢复宿主谱面预览音频（供选歌主题在文件夹浏览态独立播放主题 BGM，不触发全局轨道 Duck）。
+        /// </summary>
+        void SetPreviewAudioSuppressed(bool suppressed);
 
         /// <summary>
         /// 申请接管默认选歌主视觉、底栏与默认卡片输入，同时保活后台筛选引擎。

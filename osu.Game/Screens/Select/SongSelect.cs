@@ -639,7 +639,7 @@ namespace osu.Game.Screens.Select
         /// </summary>
         private void ensurePlayingSelected()
         {
-            if (!ControlGlobalMusic)
+            if (!ControlGlobalMusic || previewAudioSuppressed)
                 return;
 
             ITrack track = music.CurrentTrack;
@@ -699,6 +699,9 @@ namespace osu.Game.Screens.Select
                                 || !lastPreviewBeatmapInfo.AudioEquals(currentBeatmapInfo);
 
             lastPreviewBeatmapInfo = currentBeatmapInfo;
+
+            if (previewAudioSuppressed)
+                return;
 
             // 音频不变时，用当前轨道位置覆盖预览起点，使 EzPreviewTrackManager
             // 重建调度表（不同难度的 HitObject 可能不同）但不 Seek 轨道。
@@ -933,7 +936,7 @@ namespace osu.Game.Screens.Select
 
             detailsArea.Refresh();
 
-            if (ControlGlobalMusic)
+            if (ControlGlobalMusic && !previewAudioSuppressed)
             {
                 // restart playback on returning to song select, regardless.
                 // not sure this should be a permanent thing (we may want to leave a user pause paused even on returning)
@@ -975,6 +978,7 @@ namespace osu.Game.Screens.Select
 
         private void onArrivingAtScreen(bool preserveCurrentTrackPosition = false)
         {
+            isScreenActive = true;
             manageCollectionsDialog?.FilteredBeatmapsProvider = getFilteredBeatmaps;
 
             modSelectOverlay.Beatmap.BindTo(Beatmap);
@@ -1008,6 +1012,8 @@ namespace osu.Game.Screens.Select
             Beatmap.BindValueChanged(updateVariousState, true);
             Ruleset.BindValueChanged(updateBeatmapPreviewSelection);
             Mods.BindValueChanged(updatePreviewSelectionFromModsChange, true);
+
+            ScreenActiveChanged?.Invoke(true);
         }
 
         private void updateVariousState(ValueChangedEvent<WorkingBeatmap> e)
@@ -1098,6 +1104,13 @@ namespace osu.Game.Screens.Select
 
         private void onLeavingScreen()
         {
+            previewAudioSuppressed = false;
+            if (isScreenActive)
+            {
+                isScreenActive = false;
+                ScreenActiveChanged?.Invoke(false);
+            }
+
             EzDisplayTagAltHighlight.Reset();
             modRestoreController.Reset();
 
@@ -1802,9 +1815,36 @@ namespace osu.Game.Screens.Select
 
         public bool IsThemeTakeoverActive => themeTakeoverCount > 0;
 
+        private bool isScreenActive;
+        private bool previewAudioSuppressed;
+
+        public bool IsScreenActive => isScreenActive;
+
+        public event Action<bool>? ScreenActiveChanged;
+
         public event Action? ItemsChanged;
 
         public event Action? LocalScoresInvalidated;
+
+        public void SetPreviewAudioSuppressed(bool suppressed)
+        {
+            if (previewAudioSuppressed == suppressed)
+                return;
+
+            previewAudioSuppressed = suppressed;
+
+            if (suppressed)
+            {
+                ezPreviewManager.StopPreview();
+                if (music.CurrentTrack.IsRunning)
+                    music.CurrentTrack.Stop();
+            }
+            else if (isScreenActive && ControlGlobalMusic)
+            {
+                ensureTrackLooping(Beatmap.Value, TrackChangeDirection.None, preserveCurrentTrackPosition: false);
+                ensurePlayingSelected();
+            }
+        }
 
         public IDisposable BeginThemeTakeover()
         {
