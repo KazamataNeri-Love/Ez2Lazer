@@ -16,6 +16,21 @@ using osu.Game.Screens.Select.Filter;
 namespace osu.Game.EzOsuGame.Screens.Select
 {
     /// <summary>
+    /// 选歌进入前台时的来源场景。
+    /// </summary>
+    public enum EzSongSelectArrivalReason
+    {
+        Other,
+        MainMenu,
+        Results,
+    }
+
+    /// <summary>
+    /// 单次选歌到达快照，序号为零时尚未进入前台。
+    /// </summary>
+    public readonly record struct EzSongSelectArrival(long Sequence, EzSongSelectArrivalReason Reason);
+
+    /// <summary>
     /// 选歌进入 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 时的可选全屏决定切入过渡契约。
     /// </summary>
     public interface ISongSelectPlayerLoaderTransition
@@ -60,6 +75,21 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// 选歌屏幕当前是否处于前台活跃状态（非主菜单后台预加载、非退屏/进入游玩挂起态）。
         /// </summary>
         bool IsScreenActive { get; }
+
+        /// <summary>
+        /// 最近一次进入前台的到达快照，供晚加载的主题读取。
+        /// </summary>
+        EzSongSelectArrival LastArrival { get; }
+
+        /// <summary>
+        /// 首轮筛选结果是否已经发布，结果可以为空。
+        /// </summary>
+        bool CarouselItemsPresented { get; }
+
+        /// <summary>
+        /// 进入或返回选歌前台时发布一次新的到达快照。
+        /// </summary>
+        event Action<EzSongSelectArrival>? Arrived;
 
         /// <summary>
         /// 当选歌屏幕前台活跃态变化时触发。

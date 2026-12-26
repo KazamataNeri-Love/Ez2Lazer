@@ -17,6 +17,7 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.States;
+using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
@@ -30,6 +31,9 @@ using osu.Game.Online.API;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 using osu.Game.Screens.Footer;
+using osu.Game.Screens.Menu;
+using osu.Game.Screens.Play;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Screens.Select;
 using osu.Game.Skinning;
 
@@ -227,6 +231,37 @@ namespace osu.Game.Tests.NonVisual
 
             public ISongSelectPlayerLoaderTransition? InvokeCreateTransition(BeatmapInfo beatmap) =>
                 CreatePlayerLoaderTransition(beatmap);
+        }
+
+        [Test]
+        public void TestThemeArrivalSnapshotTracksForegroundEntries()
+        {
+            var songSelect = new TestTakeoverSongSelect();
+            var arrivals = new List<EzSongSelectArrival>();
+            songSelect.Arrived += arrivals.Add;
+
+            Assert.That(songSelect.LastArrival.Sequence, Is.Zero);
+            Assert.That(songSelect.IsScreenActive, Is.False);
+            using (songSelect.BeginThemeTakeover())
+                Assert.That(arrivals, Is.Empty);
+
+            MethodInfo recordArrival = typeof(SongSelect).GetMethod("recordThemeArrival", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            IScreen[] sources = { new MainMenu(), new SoloResultsScreenV2(new ScoreInfo()), new PlayerLoader(() => null!) };
+
+            foreach (var source in sources)
+                recordArrival.Invoke(songSelect, new object[] { source });
+
+            Assert.That(arrivals.Select(a => a.Sequence), Is.EqualTo(new long[] { 1, 2, 3 }));
+            Assert.That(arrivals.Select(a => a.Reason), Is.EqualTo(new[]
+            {
+                EzSongSelectArrivalReason.MainMenu,
+                EzSongSelectArrivalReason.Results,
+                EzSongSelectArrivalReason.Other,
+            }));
+            Assert.That(songSelect.LastArrival, Is.EqualTo(arrivals[^1]));
+
+            foreach (var source in sources)
+                ((Drawable)source).Dispose();
         }
 
         private sealed class StubPlayerLoaderTransition : ISongSelectPlayerLoaderTransition

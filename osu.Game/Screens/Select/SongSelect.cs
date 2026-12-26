@@ -211,6 +211,9 @@ namespace osu.Game.Screens.Select
         private Bindable<bool> showConvertedBeatmaps = null!;
         private Bindable<KeySoundPreviewMode> keySoundPreview = null!;
         private Bindable<bool> previewFromStart = null!;
+
+        private ScreenStack? arrivalScreenStack;
+        private bool pendingResultsArrival;
         private BeatmapInfo? lastPreviewBeatmapInfo;
         private EzPreviewTrackManager ezPreviewManager = null!;
 
@@ -918,12 +921,13 @@ namespace osu.Game.Screens.Select
 
         public override void OnEntering(ScreenTransitionEvent e)
         {
+            listenForResultsScreenExits();
             onEzSongSelectEntering(e);
             base.OnEntering(e);
             setBackgroundAtmosphereContext(isMainMenu: false);
 
             this.FadeIn();
-            onArrivingAtScreen();
+            onArrivingAtScreen(e.Last);
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
@@ -936,7 +940,7 @@ namespace osu.Game.Screens.Select
                 music.CurrentTrack.Seek(0);
 
             this.FadeIn(fade_duration, Easing.OutQuint);
-            onArrivingAtScreen(preserveCurrentTrackPosition: ControlGlobalMusic && music.IsPlaying);
+            onArrivingAtScreen(e.Last, preserveCurrentTrackPosition: ControlGlobalMusic && music.IsPlaying);
 
             // 保持原样
             ensureGlobalBeatmapValid(refetch: true);
@@ -986,7 +990,7 @@ namespace osu.Game.Screens.Select
             return carousel.GetFilteredBeatmaps();
         }
 
-        private void onArrivingAtScreen(bool preserveCurrentTrackPosition = false)
+        private void onArrivingAtScreen(IScreen? previousScreen, bool preserveCurrentTrackPosition = false)
         {
             isScreenActive = true;
             syncThemeBackgroundSuppression();
@@ -1031,6 +1035,7 @@ namespace osu.Game.Screens.Select
             Ruleset.BindValueChanged(updateBeatmapPreviewSelection);
             Mods.BindValueChanged(updatePreviewSelectionFromModsChange, true);
 
+            recordThemeArrival(previousScreen);
             ScreenActiveChanged?.Invoke(true);
         }
 
@@ -1844,11 +1849,66 @@ namespace osu.Game.Screens.Select
 
         public bool IsScreenActive => isScreenActive;
 
+        public EzSongSelectArrival LastArrival { get; private set; }
+
+        public event Action<EzSongSelectArrival>? Arrived;
+
         public event Action<bool>? ScreenActiveChanged;
 
         public event Action? ItemsChanged;
 
         public event Action? LocalScoresInvalidated;
+
+        private void recordThemeArrival(IScreen? previousScreen)
+        {
+            var reason = pendingResultsArrival
+                ? EzSongSelectArrivalReason.Results
+                : previousScreen switch
+            {
+                MainMenu => EzSongSelectArrivalReason.MainMenu,
+                SoloResultsScreenV2 => EzSongSelectArrivalReason.Results,
+                ResultsScreen => EzSongSelectArrivalReason.Results,
+                _ => EzSongSelectArrivalReason.Other,
+            };
+
+            pendingResultsArrival = false;
+            LastArrival = new EzSongSelectArrival(LastArrival.Sequence + 1, reason);
+            Arrived?.Invoke(LastArrival);
+        }
+
+        private void listenForResultsScreenExits()
+        {
+            if (arrivalScreenStack != null || game is not OsuGame osuGame)
+                return;
+
+            arrivalScreenStack = osuGame.ScreenStack;
+            arrivalScreenStack.ScreenExited += onScreenExited;
+        }
+
+        private void onScreenExited(IScreen previousScreen, IScreen? nextScreen)
+        {
+            if (previousScreen is SoloResultsScreenV2 or ResultsScreen
+                && nextScreen != null
+                && isScreenInSongSelectBranch(nextScreen))
+            {
+                pendingResultsArrival = true;
+                return;
+            }
+
+            if (pendingResultsArrival && !isScreenInSongSelectBranch(nextScreen))
+                pendingResultsArrival = false;
+        }
+
+        private bool isScreenInSongSelectBranch(IScreen? screen)
+        {
+            for (IScreen? current = screen; current != null; current = current.GetParentScreen())
+            {
+                if (ReferenceEquals(current, this))
+                    return true;
+            }
+
+            return false;
+        }
 
         public bool HasSkinSelectBgm => skinBgm?.HasSkinSelectBgm ?? false;
 
@@ -2284,6 +2344,12 @@ namespace osu.Game.Screens.Select
 
         protected override void Dispose(bool isDisposing)
         {
+            if (arrivalScreenStack != null)
+            {
+                arrivalScreenStack.ScreenExited -= onScreenExited;
+                arrivalScreenStack = null;
+            }
+
             skinBgm?.DetachSongSelect(this);
             restoreThemeSuppressedBackground();
             restoreFooterContentIfSaved();

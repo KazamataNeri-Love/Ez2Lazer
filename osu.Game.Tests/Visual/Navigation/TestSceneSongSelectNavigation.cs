@@ -7,10 +7,12 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions;
 using osu.Framework.Extensions.TypeExtensions;
+using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Database;
+using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Online.Leaderboards;
 using osu.Game.Overlays;
@@ -23,6 +25,7 @@ using osu.Game.Screens.Footer;
 using osu.Game.Screens.Menu;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Ranking;
+using osu.Game.Screens.RankingV2;
 using osu.Game.Screens.Select;
 using osu.Game.Tests.Beatmaps.IO;
 using osu.Game.Tests.Resources;
@@ -32,6 +35,57 @@ namespace osu.Game.Tests.Visual.Navigation
 {
     public partial class TestSceneSongSelectNavigation : OsuGameTestScene
     {
+        [Test]
+        public void TestThemeArrivalFromPreloadedMainMenu()
+        {
+            MainMenu mainMenu = null!;
+            SoloSongSelect? songSelect = null;
+            int arrivals = 0;
+
+            AddStep("request song select preload", () =>
+            {
+                mainMenu = (MainMenu)Game.ScreenStack.CurrentScreen;
+                mainMenu.ScheduleSongSelectPreload();
+            });
+            AddUntilStep("consume ready preloaded screen", () => mainMenu.TryConsumePreloadedSongSelect(out songSelect));
+            AddAssert("preload has no arrival", () => songSelect!.LastArrival.Sequence, () => Is.Zero);
+            AddAssert("preload is inactive", () => songSelect!.IsScreenActive, () => Is.False);
+
+            AddStep("enter preloaded song select", () =>
+            {
+                songSelect!.Arrived += _ => arrivals++;
+                Game.ScreenStack.Push(songSelect);
+            });
+            AddUntilStep("song select is active", () => songSelect!.IsScreenActive);
+            AddAssert("main menu arrival recorded", () => songSelect!.LastArrival.Reason, () => Is.EqualTo(EzSongSelectArrivalReason.MainMenu));
+            AddAssert("arrival recorded once", () => arrivals, () => Is.EqualTo(1));
+            AddAssert("first arrival sequence", () => songSelect!.LastArrival.Sequence, () => Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TestThemeArrivalFromResultsV2()
+        {
+            SoloSongSelect songSelect = null!;
+            long previousSequence = 0;
+            int arrivals = 0;
+
+            AddStep("enable results v2", () => Game.LocalConfig.SetValue(OsuSetting.UseResultsV2, true));
+            playToCompletion();
+            AddUntilStep("wait for results v2", () => Game.ScreenStack.CurrentScreen is SoloResultsScreenV2 results && results.IsLoaded);
+            AddStep("observe return to song select", () =>
+            {
+                songSelect = Game.ScreenStack.ChildrenOfType<SoloSongSelect>().Single();
+                previousSequence = songSelect.LastArrival.Sequence;
+                songSelect.Arrived += _ => arrivals++;
+                ((SoloResultsScreenV2)Game.ScreenStack.CurrentScreen).FinishAnimating();
+            });
+            pushEscape();
+            AddUntilStep("returned to song select", () => Game.ScreenStack.CurrentScreen == songSelect && songSelect.IsScreenActive);
+            AddAssert("results arrival recorded", () => songSelect.LastArrival.Reason, () => Is.EqualTo(EzSongSelectArrivalReason.Results));
+            AddAssert("return recorded once", () => arrivals, () => Is.EqualTo(1));
+            AddAssert("return increments sequence", () => songSelect.LastArrival.Sequence, () => Is.EqualTo(previousSequence + 1));
+        }
+
         [Test]
         public void TestRetryFromResults()
         {
