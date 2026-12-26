@@ -150,7 +150,9 @@ namespace osu.Game.Screens.Select
 
         private readonly EzSongSelectLocalScoreCache localScoreCache = new EzSongSelectLocalScoreCache();
         private int themeTakeoverCount;
-        private LeasedBindable<ScreenFooterContent>? themeFooterLease;
+        private bool hasSavedFooterContent;
+        private ScreenFooterContent savedFooterContent = ScreenFooterContent.None;
+        private Func<BeatmapInfo, ISongSelectPlayerLoaderTransition?>? playerLoaderTransitionProvider;
 
         private GridContainer mainGridContainer = null!;
         private float lastLeftColumnMaxSize = float.NaN;
@@ -1830,25 +1832,40 @@ namespace osu.Game.Screens.Select
 
             if (active)
             {
-                if (themeFooterLease == null && !FooterContent.Disabled)
+                if (!hasSavedFooterContent)
                 {
-                    themeFooterLease = FooterContent.BeginLease(true);
-                    themeFooterLease.Value = ScreenFooterContent.None;
+                    savedFooterContent = FooterContent.Value;
+                    hasSavedFooterContent = true;
                 }
+
+                // 绝不调用 FooterContent.BeginLease(true)：OsuScreen.FooterContent 与 ScreenStackFooter 双向绑定，
+                // 置 Disabled=true 会污染 ScreenStackFooter 并在推入 PlayerLoader 或退回主菜单时抛出 InvalidOperationException。
+                if (!FooterContent.Disabled)
+                    FooterContent.Value = ScreenFooterContent.None;
 
                 if (ShowOsuLogo)
                     logo?.FadeTo(0f, 120, Easing.OutQuint);
             }
             else
             {
-                themeFooterLease?.Return();
-                themeFooterLease = null;
+                restoreFooterContentIfSaved();
 
                 if (ShowOsuLogo && this.IsCurrentScreen() && modSelectOverlay?.State.Value != Visibility.Visible)
                     logo?.FadeIn(200, Easing.OutQuint);
             }
 
             updateEzLayoutSuppressed();
+        }
+
+        private void restoreFooterContentIfSaved()
+        {
+            if (!hasSavedFooterContent)
+                return;
+
+            hasSavedFooterContent = false;
+
+            if (!FooterContent.Disabled)
+                FooterContent.Value = savedFooterContent;
         }
 
         private void updateEzLayoutSuppressed()
@@ -1981,6 +1998,27 @@ namespace osu.Game.Screens.Select
             LocalScoresInvalidated?.Invoke();
         }
 
+        public void SetPlayerLoaderTransitionProvider(Func<BeatmapInfo, ISongSelectPlayerLoaderTransition?>? provider)
+        {
+            playerLoaderTransitionProvider = provider;
+        }
+
+        protected ISongSelectPlayerLoaderTransition? CreatePlayerLoaderTransition(BeatmapInfo beatmap)
+        {
+            if (!IsThemeTakeoverActive || playerLoaderTransitionProvider == null)
+                return null;
+
+            try
+            {
+                return playerLoaderTransitionProvider(beatmap);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"[SongSelect] Failed to create player loader transition overlay: {ex.Message}", LoggingTarget.Runtime, LogLevel.Important);
+                return null;
+            }
+        }
+
         private sealed class ThemeTakeoverLease : IDisposable
         {
             private SongSelect? host;
@@ -2011,8 +2049,8 @@ namespace osu.Game.Screens.Select
 
         protected override void Dispose(bool isDisposing)
         {
-            themeFooterLease?.Return();
-            themeFooterLease = null;
+            restoreFooterContentIfSaved();
+            playerLoaderTransitionProvider = null;
             themeTakeoverCount = 0;
 
             if (IsLoaded)

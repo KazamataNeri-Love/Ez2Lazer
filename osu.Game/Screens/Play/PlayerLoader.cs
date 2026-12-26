@@ -25,6 +25,7 @@ using osu.Game.Audio.Effects;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Scoring;
+using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Input;
@@ -58,7 +59,7 @@ namespace osu.Game.Screens.Play
 
         protected const double CONTENT_OUT_DURATION = 300;
 
-        protected virtual double PlayerPushDelay => 1800 + disclaimers.Count * 500;
+        protected virtual double PlayerPushDelay => customTransition != null ? 0 : 1800 + disclaimers.Count * 500;
 
         public override bool HideOverlaysOnEnter => hideOverlays;
 
@@ -138,19 +139,24 @@ namespace osu.Game.Screens.Play
         }
 
         protected virtual bool ReadyForGameplay =>
-            (!WindowShouldBeActiveForGameplayStart || host.IsActive.Value) &&
-            // not ready if the user is hovering one of the panes (logo is excluded), unless they are idle.
-            (IsHovered || osuLogo?.IsHovered == true || idleTracker.IsIdle.Value)
-            // not ready if the user is dragging a slider or otherwise.
-            && (inputManager.DraggedDrawable == null || inputManager.DraggedDrawable is OsuLogo)
-            // not ready if a focused overlay is visible, like settings.
-            && inputManager.FocusedDrawable is not OsuFocusedOverlayContainer
-            // or if a child of a focused overlay is focused, like settings' search textbox.
-            && inputManager.FocusedDrawable?.FindClosestParent<OsuFocusedOverlayContainer>() == null;
+            customTransition != null
+                ? (!WindowShouldBeActiveForGameplayStart || host.IsActive.Value) && customTransition.IsReadyToEnterGameplay
+                : (!WindowShouldBeActiveForGameplayStart || host.IsActive.Value) &&
+                  // not ready if the user is hovering one of the panes (logo is excluded), unless they are idle.
+                  (IsHovered || osuLogo?.IsHovered == true || idleTracker.IsIdle.Value)
+                  // not ready if the user is dragging a slider or otherwise.
+                  && (inputManager.DraggedDrawable == null || inputManager.DraggedDrawable is OsuLogo)
+                  // not ready if a focused overlay is visible, like settings.
+                  && inputManager.FocusedDrawable is not OsuFocusedOverlayContainer
+                  // or if a child of a focused overlay is focused, like settings' search textbox.
+                  && inputManager.FocusedDrawable?.FindClosestParent<OsuFocusedOverlayContainer>() == null;
 
         private bool holdForMenuExitButton => !AllowUserExit;
 
         private readonly Func<Player> createPlayer;
+
+        private ISongSelectPlayerLoaderTransition? customTransition;
+        private bool hasNotifiedTransitionPlayerReady;
 
         /// <summary>
         /// The <see cref="Player"/> instance being loaded by this screen.
@@ -203,11 +209,14 @@ namespace osu.Game.Screens.Play
         [Resolved(canBeNull: true)]
         private IEzScoreRacePlayerStartGate? scoreRacePlayerStartGate { get; set; }
 
-        public PlayerLoader(Func<Player> createPlayer)
+        public PlayerLoader(Func<Player> createPlayer, ISongSelectPlayerLoaderTransition? customTransition = null)
         {
             this.createPlayer = createPlayer;
+            this.customTransition = customTransition;
 
-            FooterContent.Value = ScreenFooterContent.Argon(allowBackButton: AllowUserExit);
+            FooterContent.Value = customTransition != null
+                ? ScreenFooterContent.None
+                : ScreenFooterContent.Argon(allowBackButton: AllowUserExit);
         }
 
         [BackgroundDependencyLoader]
@@ -319,6 +328,15 @@ namespace osu.Game.Screens.Play
                 sampleRestart = new SkinnableSound(new SampleInfo(@"Gameplay/restart", @"pause-retry-click"))
             };
 
+            if (customTransition != null)
+            {
+                content.Alpha = 0;
+                sideContent.Alpha = 0;
+                disclaimers.Alpha = 0;
+                customTransition.Overlay.Depth = -1000;
+                AddInternal(customTransition.Overlay);
+            }
+
             if (Beatmap.Value.Beatmap.EpilepsyWarning)
             {
                 disclaimers.Add(epilepsyWarning = new PlayerLoaderDisclaimer(PlayerLoaderStrings.EpilepsyWarningTitle, PlayerLoaderStrings.EpilepsyWarningContent));
@@ -393,7 +411,9 @@ namespace osu.Game.Screens.Play
 
             const double metadata_delay = 500;
 
-            MetadataInfo.Delay(metadata_delay).FadeIn(500, Easing.OutQuint);
+            if (customTransition == null)
+                MetadataInfo.Delay(metadata_delay).FadeIn(500, Easing.OutQuint);
+
             contentIn(metadata_delay + 250);
 
             // after an initial delay, start the debounced load check.
@@ -462,6 +482,14 @@ namespace osu.Game.Screens.Play
 
             endHighPerformance();
 
+            if (customTransition != null)
+            {
+                customTransition.Overlay.Expire();
+                customTransition = null;
+                hasNotifiedTransitionPlayerReady = false;
+                FooterContent.Value = ScreenFooterContent.Argon(allowBackButton: AllowUserExit);
+            }
+
             // prepare for a retry.
             CurrentPlayer = null;
             playerConsumed = false;
@@ -492,6 +520,9 @@ namespace osu.Game.Screens.Play
 
         public override bool OnExiting(ScreenExitEvent e)
         {
+            if (customTransition != null && !playerConsumed)
+                customTransition.OnCancelled();
+
             cancelLoad();
             ContentOut();
 
@@ -518,6 +549,12 @@ namespace osu.Game.Screens.Play
             base.LogoArriving(logo, resuming);
 
             osuLogo = logo;
+
+            if (customTransition != null)
+            {
+                logo.FadeOut(100, Easing.OutQuint);
+                return;
+            }
 
             const double duration = 300;
 
@@ -630,6 +667,11 @@ namespace osu.Game.Screens.Play
 
         protected virtual void OnPlayerLoaded()
         {
+            if (customTransition != null && !hasNotifiedTransitionPlayerReady)
+            {
+                hasNotifiedTransitionPlayerReady = true;
+                customTransition.OnPlayerReady();
+            }
         }
 
         private void prepareForRestart(bool quickRestartRequested)
@@ -647,6 +689,18 @@ namespace osu.Game.Screens.Play
         private void contentIn(double delayBeforeSideDisplays = 0)
         {
             MetadataInfo.Loading = true;
+
+            if (customTransition != null && !QuickRestart)
+            {
+                content.Alpha = 0;
+                sideContent.Alpha = 0;
+                disclaimers.Alpha = 0;
+
+                // 选歌决定演出期间立即后台加载 Player 并平滑淡出试听音轨，避免二段加载页。
+                this.TransformBindableTo(volumeAdjustment, 0, 250, Easing.OutCubic);
+                Schedule(prepareNewPlayer);
+                return;
+            }
 
             if (QuickRestart)
             {
@@ -712,6 +766,8 @@ namespace osu.Game.Screens.Play
             // Ensure the logo is no longer tracking before we scale the content
             logoTracking?.Dispose();
             logoTracking = null;
+
+            customTransition?.Overlay.FadeOut(CONTENT_OUT_DURATION, Easing.OutQuint);
 
             content.ScaleTo(0.7f, CONTENT_OUT_DURATION * 2, Easing.OutQuint);
             content.FadeOut(CONTENT_OUT_DURATION, Easing.OutQuint)
@@ -804,9 +860,8 @@ namespace osu.Game.Screens.Play
                             this.Exit();
                     });
                 },
-                // When a quick restart is activated, the metadata content will display some time later if it's taking too long.
-                // To avoid it appearing too briefly, if it begins to fade in let's induce a standard delay.
-                QuickRestart && content.Alpha == 0 ? 0 : 500);
+                // When a quick restart or custom song-select decide transition is active, push immediately once ready.
+                customTransition != null || (QuickRestart && content.Alpha == 0) ? 0 : 500);
         }
 
         private void cancelLoad()

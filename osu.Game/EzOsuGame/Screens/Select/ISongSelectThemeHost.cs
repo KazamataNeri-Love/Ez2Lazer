@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics;
 using osu.Game.Beatmaps;
 using osu.Game.Graphics.Carousel;
 using osu.Game.Overlays;
@@ -14,6 +15,32 @@ using osu.Game.Screens.Select.Filter;
 
 namespace osu.Game.EzOsuGame.Screens.Select
 {
+    /// <summary>
+    /// 选歌进入 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 时的可选全屏决定切入过渡契约。
+    /// </summary>
+    public interface ISongSelectPlayerLoaderTransition
+    {
+        /// <summary>
+        /// 挂载于 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 最顶层的全屏过渡 Drawable。
+        /// </summary>
+        Drawable Overlay { get; }
+
+        /// <summary>
+        /// 决定演出是否已播放完成（或被用户快进跳过），允许立即推入已就绪的游玩界面。
+        /// </summary>
+        bool IsReadyToEnterGameplay { get; }
+
+        /// <summary>
+        /// 当后台游玩实例加载完成时通知过渡演出。
+        /// </summary>
+        void OnPlayerReady();
+
+        /// <summary>
+        /// 当用户在过渡期间取消进图并返回选歌时通知过渡演出（用于停止决定音效等）。
+        /// </summary>
+        void OnCancelled();
+    }
+
     /// <summary>
     /// 选歌主题皮肤（含 <c>.csx</c> 脚本皮肤）与 <see cref="SongSelect"/> 宿主之间的受控桥接契约。
     /// </summary>
@@ -184,5 +211,11 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// 强制清空本地成绩缓存，下次读取时重新批查。
         /// </summary>
         void InvalidateLocalScoreCache();
+
+        /// <summary>
+        /// 注册或清除进入游玩时的可选 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 全屏决定演出提供者。
+        /// 仅在主题接管态且非快速重开时生效；退出或释放接管时应传 <see langword="null"/> 清除。
+        /// </summary>
+        void SetPlayerLoaderTransitionProvider(Func<BeatmapInfo, ISongSelectPlayerLoaderTransition?>? provider);
     }
 }

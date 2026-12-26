@@ -20,12 +20,15 @@ using osu.Game.IO;
 using osu.Game.Online.API;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
+using osu.Game.Screens;
+using osu.Game.Screens.Footer;
+using osu.Game.Screens.Select;
 using osu.Game.Skinning;
 
 namespace osu.Game.Tests.NonVisual
 {
     [TestFixture]
-    public class EzSongSelectThemeHostTest
+    public partial class EzSongSelectThemeHostTest
     {
         [Test]
         public void TestComputeExScoreAndDjLevelMatchesIidxFormula()
@@ -104,6 +107,93 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
+        public void TestThemeTakeoverDoesNotDisableFooterContentAcrossScreenTransitions()
+        {
+            var songSelect = new TestTakeoverSongSelect();
+            IBindable<ScreenFooterContent> stackFooter = new Bindable<ScreenFooterContent>(ScreenFooterContent.None);
+
+            // Simulate ScreenStackFooter binding to SongSelect.
+            stackFooter.BindTo(songSelect.FooterContent);
+            Assert.That(songSelect.FooterContent.Value.Mode, Is.EqualTo(ScreenFooterContent.FooterMode.Argon));
+            Assert.That(songSelect.FooterContent.Disabled, Is.False);
+            Assert.That(stackFooter.Disabled, Is.False);
+
+            // Enter takeover: FooterContent must hide without setting Disabled = true.
+            using (songSelect.BeginThemeTakeover())
+            {
+                Assert.That(songSelect.IsThemeTakeoverActive, Is.True);
+                Assert.That(songSelect.FooterContent.Value, Is.EqualTo(ScreenFooterContent.None));
+                Assert.That(songSelect.FooterContent.Disabled, Is.False);
+                Assert.That(stackFooter.Disabled, Is.False);
+
+                // Simulate pushing PlayerLoader (ScreenStackFooter unbinds SongSelect and binds PlayerLoader).
+                var playerLoaderFooter = new Bindable<ScreenFooterContent>(ScreenFooterContent.Argon(allowBackButton: true));
+                Assert.DoesNotThrow(() =>
+                {
+                    stackFooter.UnbindFrom(songSelect.FooterContent);
+                    stackFooter.BindTo(playerLoaderFooter);
+                });
+                Assert.That(stackFooter.Value.Mode, Is.EqualTo(ScreenFooterContent.FooterMode.Argon));
+
+                // Simulate returning to SongSelect, then exiting back to MainMenu.
+                var mainMenuFooter = new Bindable<ScreenFooterContent>(ScreenFooterContent.Legacy(showBackButton: false));
+                Assert.DoesNotThrow(() =>
+                {
+                    stackFooter.UnbindFrom(playerLoaderFooter);
+                    stackFooter.BindTo(songSelect.FooterContent);
+                    stackFooter.UnbindFrom(songSelect.FooterContent);
+                    stackFooter.BindTo(mainMenuFooter);
+                });
+                Assert.That(stackFooter.Value.Mode, Is.EqualTo(ScreenFooterContent.FooterMode.Legacy));
+
+                // Rebind to SongSelect before releasing takeover.
+                stackFooter.UnbindFrom(mainMenuFooter);
+                stackFooter.BindTo(songSelect.FooterContent);
+            }
+
+            // Releasing takeover must restore the original Argon footer.
+            Assert.That(songSelect.IsThemeTakeoverActive, Is.False);
+            Assert.That(songSelect.FooterContent.Value.Mode, Is.EqualTo(ScreenFooterContent.FooterMode.Argon));
+            Assert.That(songSelect.FooterContent.Disabled, Is.False);
+        }
+
+        [Test]
+        public void TestPlayerLoaderTransitionProviderOnlyActiveDuringTakeover()
+        {
+            var songSelect = new TestTakeoverSongSelect();
+            var stubTransition = new StubPlayerLoaderTransition();
+            var beatmap = new BeatmapInfo { ID = Guid.NewGuid() };
+
+            songSelect.SetPlayerLoaderTransitionProvider(_ => stubTransition);
+            Assert.That(songSelect.InvokeCreateTransition(beatmap), Is.Null, "Transition provider must not fire when theme takeover is inactive.");
+
+            using (songSelect.BeginThemeTakeover())
+            {
+                Assert.That(songSelect.InvokeCreateTransition(beatmap), Is.SameAs(stubTransition));
+            }
+
+            Assert.That(songSelect.InvokeCreateTransition(beatmap), Is.Null);
+        }
+
+        private sealed partial class TestTakeoverSongSelect : SongSelect
+        {
+            protected override void OnStart()
+            {
+            }
+
+            public ISongSelectPlayerLoaderTransition? InvokeCreateTransition(BeatmapInfo beatmap) =>
+                CreatePlayerLoaderTransition(beatmap);
+        }
+
+        private sealed class StubPlayerLoaderTransition : ISongSelectPlayerLoaderTransition
+        {
+            public Drawable Overlay { get; } = new osu.Framework.Graphics.Containers.Container();
+            public bool IsReadyToEnterGameplay => true;
+            public void OnPlayerReady() { }
+            public void OnCancelled() { }
+        }
+
+        [Test]
         public async Task TestBeatmaniaIidxSongSelectScriptsCompileAndInstantiateCleanly()
         {
             const string skin_dir = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
@@ -125,6 +215,13 @@ namespace osu.Game.Tests.NonVisual
             Drawable instance = await runner.LoadScriptAsync<Drawable>(songSelectScript, stubSkin).ConfigureAwait(false);
             Assert.That(instance, Is.Not.Null);
             Assert.That(instance.GetType().Name, Is.EqualTo("SongSelectBeatmaniaIidx"));
+
+            string animBinPath = Path.Combine(skin_dir, "select", "select_anim.bin");
+            Assert.That(File.Exists(animBinPath), Is.True, "select/select_anim.bin must be present for zero-black-box AFP playback.");
+            Assert.That(Directory.Exists(Path.Combine(skin_dir, "select", "anim", "x_music_sel")), Is.False,
+                "Opaque-black baked x_music_sel sequence must stay removed.");
+            Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "music_decide.wav")), Is.True,
+                "Core IIDX 33 decide SFX must be present in select/sound/.");
         }
 
         private sealed class StubScriptedSkin : IScriptedSkin
