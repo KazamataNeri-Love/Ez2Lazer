@@ -18,8 +18,8 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input;
 using osu.Framework.Input.Events;
 using osu.Framework.Localisation;
-using osu.Framework.Threading;
 using osu.Framework.Testing;
+using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Collections;
 using osu.Game.Configuration;
@@ -122,6 +122,56 @@ namespace osu.Game.Screens.Select
             get => searchTextBox.StatusText;
             set => searchTextBox.StatusText = value;
         }
+
+        internal string CurrentSearchText => searchTextBox?.Current.Value ?? string.Empty;
+
+        internal SortMode CurrentSortMode
+        {
+            get => sortDropdown?.Current.Value ?? SortMode.Title;
+            set
+            {
+                if (sortDropdown != null && sortDropdown.Items.Contains(value))
+                    sortDropdown.Current.Value = value;
+            }
+        }
+
+        internal SortDirection CurrentSortDirection
+        {
+            get => sortDirection?.Value ?? SortDirection.Ascending;
+            set
+            {
+                if (sortDirection != null)
+                    sortDirection.Value = value;
+            }
+        }
+
+        internal GroupMode CurrentGroupMode
+        {
+            get => groupDropdown?.Current.Value?.Value ?? GroupMode.None;
+            set
+            {
+                if (groupDropdown == null)
+                    return;
+
+                var target = groupDropdown.Items.FirstOrDefault(i => i.Value == value);
+                if (target != null)
+                    groupDropdown.Current.Value = target;
+            }
+        }
+
+        internal string CurrentCollectionFilter
+        {
+            get => configCollectionFilter.Value ?? string.Empty;
+            set => configCollectionFilter.Value = value ?? string.Empty;
+        }
+
+        internal IReadOnlyList<string> GetCollectionNames() => realm.Run(r =>
+            r.All<BeatmapCollection>()
+             .OrderBy(c => c.Name)
+             .AsEnumerable()
+             .Select(c => c.Name)
+             .Where(n => !string.IsNullOrWhiteSpace(n))
+             .ToArray());
 
         public event Action<FilterCriteria>? CriteriaChanged;
 
