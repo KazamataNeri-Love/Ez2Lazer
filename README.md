@@ -415,6 +415,7 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - **独占视觉租约**：通过 `ISongSelectThemeHost.BeginThemeTakeover()` 隐藏默认斜切主界面与底栏并屏蔽默认卡片输入抢占，同时保活后台 `BeatmapCarousel` / `FilterControl` 筛选与防抖试听；离开、切换皮肤或打开皮肤编辑器时自动完整还原
 - **本地成绩与 Lamp 缓存**：`EzSongSelectLocalScoreCache` 按规则集与用户单次批查并缓存每张谱面的最佳 Clear Lamp、EX Score、DJ Level、Miss Count 与 Total DJ Point，从游玩/结算返回时自动失效刷新
 - **SK-la 兼容策略**：`Beatmania IIDX` 脚本皮肤主入口通过运行时探针检测宿主能力，在 Edge 上动态加载独立脚本 `SongSelectBeatmaniaIidx.csx` 呈现 1:1 IIDX 33rd Sparkle Shower 选歌界面，在原生 `SK-la/Ez2Lazer` 环境下零报错自动回退默认选歌
+- **IIDX 列表等级字形** 支持五种难度颜色的 1–15 级原生数字，13–15 复用现有列表字形组合，普通行与选中行采用相同的 48×30 布局
 
 **涉及文件：**
 - `osu.Game/EzOsuGame/Screens/Select/ISongSelectThemeHost.cs`

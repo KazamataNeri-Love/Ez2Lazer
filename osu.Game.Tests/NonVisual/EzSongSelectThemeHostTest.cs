@@ -5,20 +5,25 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using NUnit.Framework;
 using osu.Framework.Audio.Sample;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Rendering.Dummy;
+using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.States;
+using osu.Framework.Testing;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.EzOsuGame.UserInterface;
+using osu.Game.Graphics.Carousel;
 using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Online.API;
@@ -284,15 +289,95 @@ namespace osu.Game.Tests.NonVisual
 
         private sealed class StubScriptedSkin : IScriptedSkin
         {
+            public Dictionary<string, Texture> Textures { get; } = new Dictionary<string, Texture>();
+
             public void Initialize(ISkinSource baseSkin, IStorageResourceProvider resources) { }
             public Drawable? GetDrawableComponent(ISkinComponentLookup lookup) => null;
-            public Texture? GetTexture(string componentName, WrapMode wrapModeS = default, WrapMode wrapModeT = default) => null;
+            public Texture? GetTexture(string componentName, WrapMode wrapModeS = default, WrapMode wrapModeT = default) => Textures.GetValueOrDefault(componentName);
             public ISample? GetSample(ISampleInfo sampleInfo) => null;
             public IBindable<TValue>? GetConfig<TLookup, TValue>(TLookup lookup) where TLookup : notnull where TValue : notnull => null;
             public string Name => "Stub";
             public string Author => "Test";
             public Version Version => new Version(1, 0, 0);
             public void Dispose() { }
+        }
+
+        [Test]
+        public async Task TestBeatmaniaIidxSongListLevelsThrough15UseNativeDigits()
+        {
+            const string skin_directory = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
+            string scriptPath = Path.Combine(skin_directory, "SongSelectBeatmaniaIidx.csx");
+
+            if (!File.Exists(scriptPath))
+                Assert.Ignore("Local Beatmania IIDX scripted skin directory is not present on this machine.");
+
+            var renderer = new DummyRenderer();
+            using var texture = renderer.CreateTexture(48, 30);
+            var skin = new StubScriptedSkin();
+            var difficulties = new[]
+            {
+                (Prefix: "g", Name: "BEGINNER"),
+                (Prefix: "b", Name: "NORMAL"),
+                (Prefix: "y", Name: "HYPER"),
+                (Prefix: "a", Name: "ANOTHER"),
+                (Prefix: "m", Name: "LEGGENDARIA"),
+            };
+
+            foreach (var difficulty in difficulties)
+            {
+                for (int level = 1; level <= 12; level++)
+                {
+                    string relativePath = $"select/mselect/list_{difficulty.Prefix}{level}.png";
+                    Assert.That(File.Exists(Path.Combine(skin_directory, relativePath)), Is.True, relativePath);
+                    skin.Textures[relativePath] = texture;
+                }
+            }
+
+            using Drawable theme = await new SandboxedScriptRunner().LoadScriptAsync<Drawable>(scriptPath, skin).ConfigureAwait(false);
+
+            foreach (string rowName in new[] { "Iidx33SongRow", "Iidx33FocusedRowOverlay" })
+            {
+                Type rowType = theme.GetType().GetNestedType(rowName, BindingFlags.NonPublic)!;
+                using var row = (Drawable)Activator.CreateInstance(rowType, theme)!;
+                var number = (Drawable)rowType.GetField("levelSprite", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(row)!;
+                var fallback = (SpriteText)rowType.GetField("levelFallbackText", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(row)!;
+                MethodInfo bind = rowType.GetMethod("BindItem")!;
+
+                foreach (var difficulty in difficulties)
+                {
+                    foreach (int level in Enumerable.Range(1, 15).Concat(new[] { 99, 13, 12 }))
+                    {
+                        var beatmap = new BeatmapInfo { DifficultyName = $"{difficulty.Name} [{level}]" };
+                        var item = new CarouselItem(new GroupedBeatmap(null, beatmap));
+                        object?[] arguments = rowName == "Iidx33SongRow" ? new object?[] { item, 0, false } : new object?[] { item, beatmap };
+                        bind.Invoke(row, arguments);
+
+                        string context = $"{rowName} {difficulty.Prefix}{level}";
+                        Assert.That(fallback.Alpha, Is.EqualTo(level <= 15 ? 0f : 1f), context);
+
+                        if (level > 15)
+                            continue;
+
+                        Assert.That(number.Alpha, Is.EqualTo(1f), context);
+                        if (level >= 13)
+                        {
+                            var digits = number.ChildrenOfType<Sprite>().Where(s => s.Alpha > 0 && s.Texture != null).ToArray();
+                            Assert.That(digits, Has.Length.EqualTo(2), context);
+                            Assert.That(digits.All(d => d.Width > 0 && d.X >= 0 && d.X + d.Width <= number.Width), Is.True, context);
+                            Assert.That(digits.All(d => d.Height == 30 && d.Texture!.Height == 30), Is.True, context);
+                        }
+
+                        if (rowName == "Iidx33SongRow")
+                        {
+                            MethodInfo hide = rowType.GetMethod("SetHideTextForCursorOverlay")!;
+                            hide.Invoke(row, new object[] { true });
+                            Assert.That(number.Alpha, Is.Zero, context);
+                            hide.Invoke(row, new object[] { false });
+                            Assert.That(number.Alpha, Is.EqualTo(1f), context);
+                        }
+                    }
+                }
+            }
         }
 
         private static void assertScriptCompilesWithZeroErrors(string path)
