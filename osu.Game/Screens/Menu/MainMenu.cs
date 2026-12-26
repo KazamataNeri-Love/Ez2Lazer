@@ -5,21 +5,17 @@
 
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using JetBrains.Annotations;
 using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Audio.Sample;
-using osu.Framework.Audio.Track;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
-using osu.Framework.Graphics.Audio;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
-using osu.Framework.IO.Stores;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
@@ -27,6 +23,7 @@ using osu.Framework.Threading;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.EzOsuGame.Screens.Visualizer;
@@ -50,7 +47,6 @@ using osu.Game.Screens.OnlinePlay.Multiplayer;
 using osu.Game.Screens.OnlinePlay.Playlists;
 using osu.Game.Screens.Select;
 using osu.Game.Seasonal;
-using osu.Game.Skinning;
 using osuTK;
 using osuTK.Graphics;
 
@@ -124,14 +120,7 @@ namespace osu.Game.Screens.Menu
         private SkinEditorOverlay skinEditor { get; set; }
 
         [Resolved(canBeNull: true)]
-        private SkinManager skinManager { get; set; }
-
-        private AudioManager audioManager;
-        private bool isMenuScreenActive;
-        private IBindable<string> skinMenuBgmPathBindable;
-        private DrawableTrack skinMenuBgmTrack;
-        private ITrackStore skinMenuBgmStore;
-        private string activeSkinMenuBgmPath;
+        private EzSkinBgmController skinBgm { get; set; }
 
         [CanBeNull]
         private IDisposable logoProxy;
@@ -139,7 +128,6 @@ namespace osu.Game.Screens.Menu
         [BackgroundDependencyLoader(true)]
         private void load(BeatmapListingOverlay beatmapListing, SettingsOverlay settings, OsuConfigManager config, SessionStatics statics, AudioManager audio, Ez2ConfigManager ezConfig)
         {
-            audioManager = audio;
             holdDelay = config.GetBindable<double>(OsuSetting.UIHoldActivationDelay);
             loginDisplayed = statics.GetBindable<bool>(Static.LoginOverlayDisplayed);
             showMobileDisclaimer = config.GetBindable<bool>(OsuSetting.ShowMobileDisclaimer);
@@ -270,12 +258,6 @@ namespace osu.Game.Screens.Menu
         {
             base.LoadComplete();
             GetContainingInputManager();
-
-            if (skinManager != null)
-            {
-                skinManager.SourceChanged += onSkinSourceChanged;
-                rebindSkinMenuBgm();
-            }
         }
 
         public void ReturnToOsuLogo() => Buttons.State = ButtonSystemState.Initial;
@@ -286,8 +268,7 @@ namespace osu.Game.Screens.Menu
 
             base.OnEntering(e);
             setBackgroundAtmosphereContext(isMainMenu: true);
-            isMenuScreenActive = true;
-            syncSkinMenuBgmPlayback();
+            skinBgm?.SetScreenContext(EzSkinBgmScreenContext.MainMenu);
 
             NotifyMainMenuEnteredForStartup();
             startupWorkCoordinator?.OnMainMenuEntered(this);
@@ -299,7 +280,7 @@ namespace osu.Game.Screens.Menu
             Scheduler.Add(() =>
                 EzStartupTrace.Log($"MainMenu.OnEntering frameCost={(Clock.CurrentTime - enterBegin):0}ms"));
 
-            if (skinMenuBgmTrack == null && e.Last is IntroScreen && musicController.TrackLoaded)
+            if (skinBgm?.IsActive != true && e.Last is IntroScreen && musicController.TrackLoaded)
             {
                 var track = musicController.CurrentTrack;
 
@@ -420,8 +401,6 @@ namespace osu.Game.Screens.Menu
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
-            isMenuScreenActive = false;
-            stopSkinMenuBgm(restoreDefaultMusic: false);
             setBackgroundAtmosphereContext(isMainMenu: false);
             base.OnSuspending(e);
 
@@ -441,8 +420,7 @@ namespace osu.Game.Screens.Menu
         {
             base.OnResuming(e);
             setBackgroundAtmosphereContext(isMainMenu: true);
-            isMenuScreenActive = true;
-            syncSkinMenuBgmPlayback();
+            skinBgm?.SetScreenContext(EzSkinBgmScreenContext.MainMenu);
 
             // Ensures any playing `ButtonSystem` samples are stopped when returning to MainMenu (as to not overlap with the 'back' sample)
             Buttons.StopSamplePlayback();
@@ -450,7 +428,7 @@ namespace osu.Game.Screens.Menu
 
             ApplyToBackground(b => (b as BackgroundScreenDefault)?.Next());
 
-            if (skinMenuBgmTrack == null)
+            if (skinBgm?.IsActive != true)
                 musicController.EnsurePlayingSomething();
 
             // Cycle tip on resuming
@@ -536,8 +514,7 @@ namespace osu.Game.Screens.Menu
 
             Buttons.State = ButtonSystemState.Exit;
             OverlayActivationMode.Value = OverlayActivation.Disabled;
-            isMenuScreenActive = false;
-            stopSkinMenuBgm(restoreDefaultMusic: false);
+            skinBgm?.SetScreenContext(EzSkinBgmScreenContext.None);
 
             songTicker.Hide();
 
@@ -597,121 +574,6 @@ namespace osu.Game.Screens.Menu
         {
             if (CurrentBackgroundScreen is BackgroundScreenDefault background)
                 background.SetMainMenuContext(isMainMenu);
-        }
-
-        private void onSkinSourceChanged() => Schedule(rebindSkinMenuBgm);
-
-        private void rebindSkinMenuBgm()
-        {
-            skinMenuBgmPathBindable?.UnbindAll();
-            skinMenuBgmPathBindable = skinManager?.CurrentSkin.Value?.GetConfig<string, string>("ez/skin/menu_bgm_path");
-
-            if (skinMenuBgmPathBindable != null)
-                skinMenuBgmPathBindable.BindValueChanged(_ => Schedule(syncSkinMenuBgmPlayback), true);
-            else
-                syncSkinMenuBgmPlayback();
-        }
-
-        private void syncSkinMenuBgmPlayback()
-        {
-            string desiredPath = isMenuScreenActive ? skinMenuBgmPathBindable?.Value?.Trim() : null;
-
-            if (string.IsNullOrEmpty(desiredPath) || !File.Exists(desiredPath))
-            {
-                stopSkinMenuBgm(restoreDefaultMusic: isMenuScreenActive);
-                return;
-            }
-
-            if (musicController?.CurrentTrack?.IsRunning == true)
-                musicController.CurrentTrack.Stop();
-
-            if (skinMenuBgmTrack != null && string.Equals(activeSkinMenuBgmPath, desiredPath, StringComparison.OrdinalIgnoreCase))
-            {
-                if (!skinMenuBgmTrack.IsRunning)
-                    skinMenuBgmTrack.Start();
-                return;
-            }
-
-            stopSkinMenuBgm(restoreDefaultMusic: false);
-
-            if (audioManager == null)
-                return;
-
-            try
-            {
-                string dir = Path.GetDirectoryName(desiredPath);
-                string file = Path.GetFileName(desiredPath);
-
-                if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(file))
-                    return;
-
-                var resourceStore = new StorageBackedResourceStore(new NativeStorage(dir));
-                var trackStore = audioManager.GetTrackStore(resourceStore);
-                var track = trackStore.Get(file);
-
-                if (track != null && track.Length == 0)
-                    track.Seek(0);
-
-                if (track == null || track.Length <= 0)
-                {
-                    track?.Dispose();
-                    trackStore.Dispose();
-                    return;
-                }
-
-                track.Looping = true;
-                skinMenuBgmStore = trackStore;
-                skinMenuBgmTrack = new DrawableTrack(track);
-                activeSkinMenuBgmPath = desiredPath;
-
-                AddInternal(skinMenuBgmTrack);
-                skinMenuBgmTrack.Start();
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"[MainMenu] Failed to load skin menu BGM ({desiredPath}): {ex.Message}", LoggingTarget.Runtime, LogLevel.Important);
-                stopSkinMenuBgm(restoreDefaultMusic: isMenuScreenActive);
-            }
-        }
-
-        private void stopSkinMenuBgm(bool restoreDefaultMusic)
-        {
-            bool hadTrack = skinMenuBgmTrack != null;
-
-            if (skinMenuBgmTrack != null)
-            {
-                skinMenuBgmTrack.Stop();
-                RemoveInternal(skinMenuBgmTrack, true);
-                skinMenuBgmTrack = null;
-            }
-
-            skinMenuBgmStore?.Dispose();
-            skinMenuBgmStore = null;
-            activeSkinMenuBgmPath = null;
-
-            if (hadTrack && restoreDefaultMusic)
-                musicController?.EnsurePlayingSomething();
-        }
-
-        protected override void Dispose(bool isDisposing)
-        {
-            if (skinManager != null)
-                skinManager.SourceChanged -= onSkinSourceChanged;
-
-            skinMenuBgmPathBindable?.UnbindAll();
-            skinMenuBgmPathBindable = null;
-
-            if (skinMenuBgmTrack != null)
-            {
-                skinMenuBgmTrack.Stop();
-                skinMenuBgmTrack = null;
-            }
-
-            skinMenuBgmStore?.Dispose();
-            skinMenuBgmStore = null;
-            activeSkinMenuBgmPath = null;
-
-            base.Dispose(isDisposing);
         }
 
         private void loadQuickPlay() => this.Push(new OnlinePlay.Matchmaking.Intro.ScreenIntro(MatchmakingPoolType.QuickPlay));

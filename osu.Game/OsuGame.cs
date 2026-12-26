@@ -2035,6 +2035,8 @@ namespace osu.Game
                     break;
             }
 
+            EzSkinBgm?.NotifyScreenChanged(newScreen);
+
             if (current != null)
             {
                 OverlayActivationMode.UnbindFrom(current.OverlayActivationMode);

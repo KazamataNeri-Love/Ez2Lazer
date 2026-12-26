@@ -24,7 +24,6 @@ using osu.Game.IO;
 using osu.Game.Online.API;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
-using osu.Game.Screens;
 using osu.Game.Screens.Footer;
 using osu.Game.Screens.Select;
 using osu.Game.Skinning;
@@ -186,11 +185,16 @@ namespace osu.Game.Tests.NonVisual
 
             using (songSelect.BeginThemeTakeover())
             {
+                Assert.That(songSelect.BackgroundParallaxAmount, Is.EqualTo(0f),
+                    "Theme takeover must zero background parallax so hidden parallax container does not invalidate transforms.");
                 var selectEvent = new KeyBindingPressEvent<GlobalAction>(new InputState(), GlobalAction.Select);
                 Assert.That(songSelect.OnPressed(selectEvent), Is.False,
                     "SongSelect must not launch gameplay on GlobalAction.Select while theme takeover is active.");
                 Assert.That(songSelect.StartCount, Is.EqualTo(0));
             }
+
+            Assert.That(songSelect.BackgroundParallaxAmount, Is.EqualTo(1f),
+                "Releasing theme takeover must restore default background parallax.");
 
             var maniaModes = EzKeyModeSelector.GetModesForRuleset(3);
             Assert.That(maniaModes, Does.Contain(8));
@@ -241,6 +245,8 @@ namespace osu.Game.Tests.NonVisual
             string mainSource = File.ReadAllText(mainScript);
             Assert.That(mainSource, Does.Not.Contain("using osu.Game.EzOsuGame.Screens.Select;"),
                 "BeatmaniaIidxSkin.csx must not statically reference Edge-only SongSelect types so SK-la Ez2Lazer loads cleanly.");
+            Assert.That(mainSource, Does.Not.Contain("using osu.Game.EzOsuGame.Audio;"),
+                "BeatmaniaIidxSkin.csx must not statically reference Edge-only EzSkinBgmController types so SK-la Ez2Lazer loads cleanly.");
 
             assertScriptCompilesWithZeroErrors(mainScript);
             assertScriptCompilesWithZeroErrors(songSelectScript);
@@ -253,6 +259,15 @@ namespace osu.Game.Tests.NonVisual
 
             string animBinPath = Path.Combine(skin_dir, "select", "select_anim.bin");
             Assert.That(File.Exists(animBinPath), Is.True, "select/select_anim.bin must be present for zero-black-box AFP playback.");
+            byte[] animBytes = File.ReadAllBytes(animBinPath);
+            string animAscii = System.Text.Encoding.ASCII.GetString(animBytes);
+            Assert.That(animAscii, Does.Contain("x_ef_music_change"));
+            Assert.That(animAscii, Does.Contain("music_decide_flash"));
+            Assert.That(animAscii, Does.Contain("x_txt_e"));
+            Assert.That(animAscii, Does.Contain("diff_h_on"));
+            Assert.That(animAscii, Does.Contain("diff_h_off"));
+            Assert.That(animAscii, Does.Contain("x_sort_window_clause"));
+            Assert.That(animAscii, Does.Contain("category_sel_frame_decide"));
             Assert.That(Directory.Exists(Path.Combine(skin_dir, "select", "anim", "x_music_sel")), Is.False,
                 "Opaque-black baked x_music_sel sequence must stay removed.");
             Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "music_decide.wav")), Is.True,
@@ -263,6 +278,8 @@ namespace osu.Game.Tests.NonVisual
                 "IIDX 33 select BGM must be present in select/sound/.");
             Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "bgm_result.mp3")), Is.True,
                 "IIDX 33 result BGM must be present in select/sound/.");
+            Assert.That(File.Exists(Path.Combine(skin_dir, "select", "sound", "previews", "preview_manifest.csv")), Is.True,
+                "IIDX 33 10s song preview manifest must be present in select/sound/previews/.");
         }
 
         private sealed class StubScriptedSkin : IScriptedSkin

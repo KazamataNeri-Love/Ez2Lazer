@@ -82,6 +82,26 @@ namespace osu.Game.EzOsuGame.Screens.Select
         void SetPreviewAudioSuppressed(bool suppressed);
 
         /// <summary>
+        /// 当前皮肤是否已由宿主 <see cref="osu.Game.EzOsuGame.Audio.EzSkinBgmController"/> 接管选歌系统 BGM。
+        /// </summary>
+        bool HasSkinSelectBgm { get; }
+
+        /// <summary>
+        /// 请求触发一次选歌曲目试听（优先播放外部试听片段，未提供时使用定时宿主谱面预览，结束后自动淡回系统 BGM）。
+        /// </summary>
+        void RequestThemeSongPreview(string songKey, string? externalPreviewPath = null, double fallbackDurationSec = 10.0);
+
+        /// <summary>
+        /// 取消当前正在播放的选歌试听并淡入恢复系统 BGM。
+        /// </summary>
+        void CancelThemeSongPreview(bool clearCompletedState = false);
+
+        /// <summary>
+        /// 标记无有效试听片段的曲目保持系统 BGM（同曲切难度不重试听）。
+        /// </summary>
+        void SuppressThemeSongPreviewForMissingTrack(string songKey);
+
+        /// <summary>
         /// 申请接管默认选歌主视觉、底栏与默认卡片输入，同时保活后台筛选引擎。
         /// 释放返回的句柄后自动还原默认选歌界面。
         /// </summary>

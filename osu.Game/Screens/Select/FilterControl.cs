@@ -116,6 +116,13 @@ namespace osu.Game.Screens.Select
 
         private IBindable<APIUser> localUser = null!;
         private readonly IBindableList<int> localUserFavouriteBeatmapSets = new BindableList<int>();
+        private Container? wedgeBackgroundContainer;
+
+        internal void SetThemeTakeoverVisualHidden(bool hidden)
+        {
+            if (wedgeBackgroundContainer != null)
+                wedgeBackgroundContainer.Alpha = hidden ? 0f : 1f;
+        }
 
         public LocalisableString StatusText
         {
@@ -231,7 +238,7 @@ namespace osu.Game.Screens.Select
 
             InternalChildren = new Drawable[]
             {
-                new Container
+                wedgeBackgroundContainer = new Container
                 {
                     RelativeSizeAxes = Axes.Both,
                     CornerRadius = CORNER_RADIUS,
