@@ -408,6 +408,20 @@ BMS 的 BGM / 自动轨事件没有携带它们的 hit object，皮肤管线管�
 - `osu.Game/EzOsuGame/Courses/Screens/`（`CourseSelectScreen` / `CourseBuilderScreen` / `CourseStageScreen` / `CourseTrackResultsScreen` / `CourseResultsScreen` / `CourseHistoryScreen` / `CourseScorePanelContainer`）
 - `osu.Game/OsuGame.cs`、`osu.Game/Screens/Play/Player.cs`、`osu.Game/Screens/Play/ReplayPlayerLoader.cs`、`osu.Game/Screens/Play/ReplayPlayer.cs`、`osu.Game/Screens/Play/HUD/HealthDisplay.cs`
 
+### 选歌主题宿主扩展（`ISongSelectThemeHost`）
+
+面向脚本皮肤与自定义选歌主题提供最小宿主桥接契约，允许在不破坏原生筛选/排序/分组引擎与顶栏模式切换的前提下完整接管选歌主视觉：
+
+- **独占视觉租约**：通过 `ISongSelectThemeHost.BeginThemeTakeover()` 隐藏默认斜切主界面与底栏并屏蔽默认卡片输入抢占，同时保活后台 `BeatmapCarousel` / `FilterControl` 筛选与防抖试听；离开、切换皮肤或打开皮肤编辑器时自动完整还原
+- **本地成绩与 Lamp 缓存**：`EzSongSelectLocalScoreCache` 按规则集与用户单次批查并缓存每张谱面的最佳 Clear Lamp、EX Score、DJ Level、Miss Count 与 Total DJ Point，从游玩/结算返回时自动失效刷新
+- **SK-la 兼容策略**：`Beatmania IIDX` 脚本皮肤主入口通过运行时探针检测宿主能力，在 Edge 上动态加载独立脚本 `SongSelectBeatmaniaIidx.csx` 呈现 1:1 IIDX 33rd Sparkle Shower 选歌界面，在原生 `SK-la/Ez2Lazer` 环境下零报错自动回退默认选歌
+
+**涉及文件：**
+- `osu.Game/EzOsuGame/Screens/Select/ISongSelectThemeHost.cs`
+- `osu.Game/EzOsuGame/Screens/Select/EzSongSelectLocalScoreCache.cs`
+- `osu.Game/Screens/Select/SongSelect.cs`、`osu.Game/Screens/Select/FilterControl.cs`
+- `osu.Game.Tests/NonVisual/EzSongSelectThemeHostTest.cs`
+
 ---
 
 ## 八、已移除

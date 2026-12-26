@@ -3,12 +3,24 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using NUnit.Framework;
+using osu.Framework.Audio.Sample;
+using osu.Framework.Bindables;
+using osu.Framework.Graphics;
+using osu.Framework.Graphics.Textures;
+using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.EzOsuGame.Screens.Select;
+using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.IO;
 using osu.Game.Online.API;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
+using osu.Game.Skinning;
 
 namespace osu.Game.Tests.NonVisual
 {
@@ -89,6 +101,56 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(summary.FullComboCharts, Is.EqualTo(1));
             Assert.That(summary.AaaCharts, Is.EqualTo(2));
             Assert.That(summary.TotalDjPoint, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public async Task TestBeatmaniaIidxSongSelectScriptsCompileAndInstantiateCleanly()
+        {
+            const string skin_dir = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
+            string mainScript = Path.Combine(skin_dir, "BeatmaniaIidxSkin.csx");
+            string songSelectScript = Path.Combine(skin_dir, "SongSelectBeatmaniaIidx.csx");
+
+            if (!File.Exists(mainScript) || !File.Exists(songSelectScript))
+                Assert.Ignore("Local Beatmania IIDX scripted skin directory is not present on this machine.");
+
+            string mainSource = File.ReadAllText(mainScript);
+            Assert.That(mainSource, Does.Not.Contain("using osu.Game.EzOsuGame.Screens.Select;"),
+                "BeatmaniaIidxSkin.csx must not statically reference Edge-only SongSelect types so SK-la Ez2Lazer loads cleanly.");
+
+            assertScriptCompilesWithZeroErrors(mainScript);
+            assertScriptCompilesWithZeroErrors(songSelectScript);
+
+            var runner = new SandboxedScriptRunner();
+            var stubSkin = new StubScriptedSkin();
+            Drawable instance = await runner.LoadScriptAsync<Drawable>(songSelectScript, stubSkin).ConfigureAwait(false);
+            Assert.That(instance, Is.Not.Null);
+            Assert.That(instance.GetType().Name, Is.EqualTo("SongSelectBeatmaniaIidx"));
+        }
+
+        private sealed class StubScriptedSkin : IScriptedSkin
+        {
+            public void Initialize(ISkinSource baseSkin, IStorageResourceProvider resources) { }
+            public Drawable? GetDrawableComponent(ISkinComponentLookup lookup) => null;
+            public Texture? GetTexture(string componentName, WrapMode wrapModeS = default, WrapMode wrapModeT = default) => null;
+            public ISample? GetSample(ISampleInfo sampleInfo) => null;
+            public IBindable<TValue>? GetConfig<TLookup, TValue>(TLookup lookup) where TLookup : notnull where TValue : notnull => null;
+            public string Name => "Stub";
+            public string Author => "Test";
+            public Version Version => new Version(1, 0, 0);
+            public void Dispose() { }
+        }
+
+        private static void assertScriptCompilesWithZeroErrors(string path)
+        {
+            string source = File.ReadAllText(path);
+            var script = ScriptedSkinCompilation.CreateScript(source);
+            var compilation = ScriptedSkinCompilation.ApplyCompilationDefaults(script.GetCompilation());
+            var errors = compilation.GetDiagnostics()
+                                    .Where(d => d.Severity == DiagnosticSeverity.Error)
+                                    .Select(d => $"{Path.GetFileName(path)}({d.Location.GetLineSpan().StartLinePosition.Line + 1}): {d.Id}: {d.GetMessage()}")
+                                    .ToArray();
+
+            Assert.That(errors, Is.Empty, string.Join(Environment.NewLine, errors));
         }
 
         private static ScoreInfo createScore(
