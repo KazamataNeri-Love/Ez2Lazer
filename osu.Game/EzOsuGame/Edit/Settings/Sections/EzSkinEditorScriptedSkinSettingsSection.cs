@@ -49,7 +49,6 @@ namespace osu.Game.EzOsuGame.Edit.Settings.Sections
             activeWrapper = wrapper;
             Clear();
             Alpha = 1;
-
             var editor = new ScriptedSkinConfigEditor();
             Child = editor;
             editor.SetSkin(wrapper.GetScriptedSkin(), wrapper.ScriptPath, () => Schedule(() => skins.CurrentSkin.TriggerChange()));

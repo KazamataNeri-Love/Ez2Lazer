@@ -19,6 +19,8 @@ namespace osu.Game.Screens.Ranking.Statistics
     /// </summary>
     internal partial class StatisticItemContainer : CompositeDrawable
     {
+        public bool FullWidth { get; }
+
         private EzResultsCardBackground? cardBackground;
         private int displayIndex;
 
@@ -46,6 +48,7 @@ namespace osu.Game.Screens.Ranking.Statistics
         /// <param name="item">The <see cref="StatisticItem"/> to display.</param>
         public StatisticItemContainer(StatisticItem item, string? rulesetShortName = null)
         {
+            FullWidth = item.FullWidth;
             RelativeSizeAxes = Axes.X;
             AutoSizeAxes = Axes.Y;
 

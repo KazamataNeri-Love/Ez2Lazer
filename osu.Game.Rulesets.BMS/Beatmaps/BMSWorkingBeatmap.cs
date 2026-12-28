@@ -2,16 +2,20 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using osu.Framework.Audio;
+using osu.Framework.Audio.Sample;
 using osu.Framework.Audio.Track;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.IO.Stores;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
+using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.IO;
 using osu.Game.Rulesets.BMS.Audio;
+using osu.Game.Rulesets.BMS.Objects;
 using osu.Game.Rulesets.Objects;
+using osu.Game.Rulesets.Objects.Legacy;
 using osu.Game.Skinning;
 using osu.Game.Storyboards;
 using FileInfo = System.IO.FileInfo;
@@ -22,7 +26,7 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
     /// A WorkingBeatmap that loads directly from BMS files on disk,
     /// without importing into the osu! database.
     /// </summary>
-    public class BMSWorkingBeatmap : WorkingBeatmap
+    public class BMSWorkingBeatmap : WorkingBeatmap, IPreviewAudioEventProvider
     {
         private readonly string bmsFilePath;
         private readonly AudioManager audioManager;
@@ -42,22 +46,89 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
         /// </summary>
         public string FolderPath { get; }
 
+        /// <summary>
+        /// The single selected asset source for this chart. A null provider means the chart is loaded from its local folder.
+        /// </summary>
+        public IBmsChartResourceProvider? ResourceProvider { get; }
+
         public BmsKeysoundManager? KeysoundManager { get; private set; }
 
         /// <summary>
         /// Prepares external folder samples before preview or gameplay (no IO after this).
         /// </summary>
+        /// <remarks>
+        /// The background BGM timeline is installed even when keysound preloading is disabled: it is
+        /// plain chart metadata, and without it <see cref="UI.BmsPlayer"/>-driven BGM stays silent while
+        /// note keysounds still resolve lazily through the skin.
+        /// </remarks>
         public void PrepareAudio(bool preloadKeysounds = true)
         {
-            KeysoundManager ??= new BmsKeysoundManager(audioManager, FolderPath);
-
-            if (!preloadKeysounds || KeysoundManager.IsPrepared)
-                return;
+            KeysoundManager ??= new BmsKeysoundManager(audioManager, FolderPath, ResourceProvider);
 
             if (Beatmap is BMSBeatmap bmsBeatmap)
-                KeysoundManager.Prepare(bmsBeatmap.HitObjects, bmsBeatmap.BackgroundSoundEvents);
+            {
+                if (preloadKeysounds)
+                    KeysoundManager.Prepare(bmsBeatmap.HitObjects, bmsBeatmap.BackgroundSoundEvents);
+                else
+                    KeysoundManager.EnsureBackgroundSoundEvents(bmsBeatmap.BackgroundSoundEvents);
+            }
 
             BmsRuntimeAudioContext.RegisterKeysoundManager(KeysoundManager);
+        }
+
+        public IEnumerable<PreviewAudioEvent> GetPreviewAudioEvents(IBeatmap beatmap)
+        {
+            PrepareAudio(preloadKeysounds: false);
+
+            var events = new List<PreviewAudioEvent>();
+
+            foreach (HitObject hitObject in beatmap.HitObjects)
+                addHitObjectPreviewEvents(hitObject, events);
+
+            if (Beatmap is BMSBeatmap bmsBeatmap)
+            {
+                foreach (BmsBackgroundSoundEvent backgroundSound in bmsBeatmap.BackgroundSoundEvents)
+                {
+                    if (!string.IsNullOrEmpty(backgroundSound.Filename))
+                    {
+                        var sampleInfo = new ConvertHitObjectParser.FileHitSampleInfo(backgroundSound.Filename, 100);
+                        events.Add(new PreviewAudioEvent(backgroundSound.Time, sampleInfo, PreviewAudioVolume.Unadjusted, 1));
+                    }
+                }
+            }
+
+            return events;
+        }
+
+        public bool TryResolvePreviewSample(ISampleInfo sampleInfo, out ISample? sample)
+        {
+            if (sampleInfo is ConvertHitObjectParser.FileHitSampleInfo fileSample)
+            {
+                PrepareAudio(preloadKeysounds: false);
+                sample = KeysoundManager?.GetPreparedSample(fileSample.Filename);
+                return true;
+            }
+
+            sample = null;
+            return false;
+        }
+
+        private static void addHitObjectPreviewEvents(HitObject hitObject, ICollection<PreviewAudioEvent> events)
+        {
+            IEnumerable<HitSampleInfo> samples = hitObject.Samples;
+
+            if (hitObject is IBmsKeysoundProvider keysoundProvider && keysoundProvider.KeysoundSamples.Count > 0)
+                samples = keysoundProvider.KeysoundSamples;
+            else if (hitObject.AuxiliarySamples.Count > 0)
+                samples = hitObject.AuxiliarySamples;
+
+            ISampleInfo[] sampleInfos = samples.OfType<ConvertHitObjectParser.FileHitSampleInfo>().Cast<ISampleInfo>().ToArray();
+
+            if (sampleInfos.Length > 0)
+                events.Add(new PreviewAudioEvent(hitObject.StartTime, sampleInfos, PreviewAudioVolume.Unadjusted, 1));
+
+            foreach (HitObject nestedHitObject in hitObject.NestedHitObjects)
+                addHitObjectPreviewEvents(nestedHitObject, events);
         }
 
         /// <summary>
@@ -78,14 +149,39 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
             IRenderer? renderer = null,
             BMSChartCache? chartCache = null,
             BeatmapInfo? beatmapInfoOverride = null)
+            : this(bmsFilePath, audioManager, renderer, chartCache, beatmapInfoOverride, null, null)
+        {
+        }
+
+        public BMSWorkingBeatmap(
+            string bmsFilePath,
+            AudioManager audioManager,
+            IRenderer? renderer,
+            BMSChartCache? chartCache,
+            BeatmapInfo? beatmapInfoOverride,
+            IBmsChartResourceProvider? resourceProvider,
+            string? chartDescription)
             : base(beatmapInfoOverride ?? createBeatmapInfo(bmsFilePath, chartCache), audioManager)
         {
             this.bmsFilePath = bmsFilePath;
             FolderPath = Path.GetDirectoryName(bmsFilePath) ?? string.Empty;
             this.audioManager = audioManager;
             this.chartCache = chartCache;
+            ResourceProvider = resourceProvider;
 
-            if (renderer != null && Directory.Exists(FolderPath))
+            if (chartDescription != null)
+            {
+                BeatmapInfo.Metadata.Title = chartDescription;
+                BeatmapInfo.Metadata.Artist = "Backbeat";
+                BeatmapInfo.DifficultyName = Path.GetFileNameWithoutExtension(bmsFilePath);
+            }
+
+            if (renderer != null && resourceProvider != null)
+            {
+                var loader = new TextureLoaderStore(new BmsProviderResourceStore(resourceProvider));
+                localBackgroundStore = new LargeTextureStore(renderer, loader);
+            }
+            else if (renderer != null && Directory.Exists(FolderPath))
             {
                 // Build a per-chart store rather than calling textures.AddTextureSource on the shared
                 // global TextureStore. The global cache keys by filename only, so multiple BMS folders
@@ -135,9 +231,9 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
                 BPM = chartCache?.Bpm ?? 0,
                 Length = chartCache?.Duration ?? 0,
                 MD5Hash = chartCache?.Md5Hash ?? string.Empty,
-                Hash = chartCache?.Md5Hash ?? string.Empty,
+                Hash = File.Exists(bmsFilePath) ? BmsContentHash.ComputeFile(bmsFilePath).PreferredScoreHash : chartCache?.Md5Hash ?? string.Empty,
                 TotalObjectCount = chartCache?.TotalNotes ?? -1,
-                EndTimeObjectCount = chartCache?.TotalNotes ?? -1,
+                EndTimeObjectCount = chartCache?.EndTimeObjectCount ?? -1,
                 BeatmapSet = new BeatmapSetInfo
                 {
                     OnlineID = -1,
@@ -220,6 +316,71 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
             return null;
         }
 
+        /// <summary>
+        /// Resolves the song-select background for a chart: declared <c>#STAGEFILE</c> / <c>#BACKBMP</c>, then folder fallbacks.
+        /// </summary>
+        public static string? ResolveChartBackgroundFile(string chartPath)
+        {
+            string folderPath = Path.GetDirectoryName(chartPath) ?? string.Empty;
+            return ResolveBackgroundFile(folderPath, readDeclaredBackgroundFile(chartPath));
+        }
+
+        private static string? readDeclaredBackgroundFile(string chartPath)
+        {
+            if (string.IsNullOrWhiteSpace(chartPath) || !File.Exists(chartPath))
+                return null;
+
+            try
+            {
+                string? stageFile = null;
+                string? backBmp = null;
+
+                foreach (string rawLine in BmsChartTextEncoding.SplitLines(BmsChartTextEncoding.DecodeFile(chartPath)))
+                {
+                    string line = rawLine.Trim();
+
+                    if (tryReadHeaderValue(line, "STAGEFILE", out string stageValue))
+                        stageFile = stageValue.Replace('\\', '/');
+                    else if (tryReadHeaderValue(line, "BACKBMP", out string backValue))
+                        backBmp = backValue.Replace('\\', '/');
+                }
+
+                if (!string.IsNullOrEmpty(stageFile))
+                    return stageFile;
+
+                return string.IsNullOrEmpty(backBmp) ? null : backBmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool tryReadHeaderValue(string line, string command, out string value)
+        {
+            value = string.Empty;
+
+            if (line.Length <= command.Length + 2 || line[0] != '#')
+                return false;
+
+            if (string.Compare(line, 1, command, 0, command.Length, StringComparison.OrdinalIgnoreCase) != 0)
+                return false;
+
+            value = line.Substring(command.Length + 2).Trim();
+            return value.Length > 0;
+        }
+
+        private string? resolveBackgroundFile(string? declaredFile)
+        {
+            if (ResourceProvider == null)
+                return ResolveBackgroundFile(FolderPath, declaredFile);
+
+            if (!string.IsNullOrWhiteSpace(declaredFile))
+                return declaredFile.Trim().Replace('\\', '/');
+
+            return null;
+        }
+
         protected override IBeatmap GetBeatmap()
         {
             if (cachedBeatmap != null)
@@ -227,9 +388,9 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
 
             try
             {
-                using var stream = File.OpenRead(bmsFilePath);
+                using Stream stream = ResourceProvider?.OpenChartStream() ?? File.OpenRead(bmsFilePath);
                 using var reader = new LineBufferedReader(stream);
-                var decoder = new BMSBeatmapDecoder();
+                var decoder = new BMSBeatmapDecoder().ConfigureForPath(bmsFilePath);
                 var result = decoder.Decode(reader);
 
                 if (result is BMSBeatmap bmsBeatmap)
@@ -263,20 +424,32 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
 
         public override Texture? GetBackground()
         {
+            string? backgroundFile = BeatmapInfo.Metadata.BackgroundFile;
+
+            if (ResourceProvider != null)
+            {
+                if (string.IsNullOrEmpty(backgroundFile))
+                {
+                    _ = GetBeatmap();
+                    backgroundFile = BeatmapInfo.Metadata.BackgroundFile;
+                }
+
+                if (string.IsNullOrWhiteSpace(backgroundFile))
+                    return null;
+
+                return localBackgroundStore?.Get(backgroundFile.Trim().Replace('\\', '/'));
+            }
+
             if (localBackgroundStore == null)
                 return null;
 
-            // GetBackground() may run before GetBeatmap() has populated Metadata.BackgroundFile from the parsed
-            // chart, so eagerly trigger one chart parse to learn the actual filename.
-            string? backgroundFile = BeatmapInfo.Metadata.BackgroundFile;
-
-            if (string.IsNullOrEmpty(backgroundFile))
+            // GetBackground may run before chart metadata has been parsed.
             {
                 _ = GetBeatmap();
                 backgroundFile = BeatmapInfo.Metadata.BackgroundFile;
             }
 
-            backgroundFile = ResolveBackgroundFile(FolderPath, backgroundFile);
+            backgroundFile = resolveBackgroundFile(backgroundFile);
 
             if (string.IsNullOrEmpty(backgroundFile))
                 return null;
@@ -322,18 +495,16 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
 
         protected override ISkin GetSkin()
         {
-            KeysoundManager ??= new BmsKeysoundManager(audioManager, FolderPath);
-            return new BMSSkin(KeysoundManager);
+            KeysoundManager ??= new BmsKeysoundManager(audioManager, FolderPath, ResourceProvider);
+            return new BMSExternalSampleSkin(new BMSSkin(KeysoundManager), KeysoundManager);
         }
 
         public override Stream? GetStream(string storagePath)
         {
-            // Try to load from the BMS folder
-            string fullPath = Path.Combine(FolderPath, storagePath);
-            if (File.Exists(fullPath))
-                return File.OpenRead(fullPath);
+            if (ResourceProvider != null)
+                return ResourceProvider.OpenStream(storagePath);
 
-            return null;
+            return new BmsFolderChartResourceProvider(bmsFilePath).OpenStream(storagePath);
         }
 
         internal static string? ResolveAudioPath(string folderPath, string? relativePath)

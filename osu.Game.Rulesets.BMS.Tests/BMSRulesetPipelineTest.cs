@@ -3,7 +3,9 @@
 
 using System.Linq;
 using NUnit.Framework;
+using osu.Game.Rulesets.BMS.Mods;
 using osu.Game.Rulesets.BMS.Scoring;
+using osu.Game.Rulesets.BMS.Scoring.Lamp;
 
 namespace osu.Game.Rulesets.BMS.Tests
 {
@@ -17,6 +19,8 @@ namespace osu.Game.Rulesets.BMS.Tests
 
             Assert.That(ruleset.CreateScoreProcessor(), Is.TypeOf<BMSScoreProcessor>());
             Assert.That(ruleset.CreateHealthProcessor(0), Is.TypeOf<BMSNoFailHealthProcessor>());
+            Assert.That(new BMSNoFailHealthProcessor(0).GaugeType, Is.EqualTo(BmsGaugeType.Normal));
+            Assert.That(((BMSNoFailHealthProcessor)new BMSModEasy().CreateHealthProcessor(0)).GaugeType, Is.EqualTo(BmsGaugeType.Easy));
         }
 
         [Test]
@@ -27,7 +31,7 @@ namespace osu.Game.Rulesets.BMS.Tests
             var bindings = ruleset.GetDefaultKeyBindings(12).ToList();
 
             Assert.That(bindings.Count, Is.EqualTo(12));
-            Assert.That(bindings.Any(b => b.Action.ToString() == "Key12"), Is.True);
+            Assert.That(bindings.Any(b => b.Action.ToString() == nameof(BMSAction.Key12)), Is.True);
         }
     }
 }

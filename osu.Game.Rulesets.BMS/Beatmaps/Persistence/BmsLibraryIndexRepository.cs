@@ -9,7 +9,7 @@ namespace osu.Game.Rulesets.BMS.Beatmaps.Persistence
 {
     public sealed class BmsLibraryIndexRepository
     {
-        private const int schema_version = 3;
+        private const int schema_version = 4;
 
         /// <summary>
         /// Identifies the chart parsing/metadata extraction logic. Bump it whenever a change alters what a scan
@@ -17,7 +17,7 @@ namespace osu.Game.Rulesets.BMS.Beatmaps.Persistence
         /// are re-parsed on the next scan instead of being skipped as "unchanged", which is the only way already
         /// imported metadata can be corrected.
         /// </summary>
-        public const int CHART_PARSE_VERSION = 4;
+        public const int CHART_PARSE_VERSION = 5;
 
         private const string table_meta = "meta";
         private const string table_roots = "roots";
@@ -37,6 +37,8 @@ namespace osu.Game.Rulesets.BMS.Beatmaps.Persistence
         public long ScanRevision => readLongMeta("scan_revision");
 
         public int RealmFileMappingVersion => (int)readLongMeta(BmsRealmSyncConstants.REALM_FILE_MAPPING_META_KEY);
+
+        public bool RealmChartBackgroundReady => readLongMeta(BmsRealmSyncConstants.REALM_CHART_BACKGROUND_META_KEY) == 1;
 
         public int ChartCount => readCount(table_charts);
 
@@ -75,6 +77,17 @@ namespace osu.Game.Rulesets.BMS.Beatmaps.Persistence
 
                 using var connection = openConnection();
                 writeMeta(connection, BmsRealmSyncConstants.REALM_FILE_MAPPING_META_KEY, version.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        public void WriteRealmChartBackgroundReady()
+        {
+            lock (writeLock)
+            {
+                ensureInitialized();
+
+                using var connection = openConnection();
+                writeMeta(connection, BmsRealmSyncConstants.REALM_CHART_BACKGROUND_META_KEY, "1");
             }
         }
 
@@ -600,22 +613,22 @@ ORDER BY changes.revision;";
                 using var connection = openConnection();
                 using var transaction = connection.BeginTransaction();
 
-                using (var pending = connection.CreateCommand())
-                {
-                    pending.Transaction = transaction;
-                    pending.CommandText = $"SELECT 1 FROM {table_sync_changes} WHERE revision > $cursor LIMIT 1;";
-                    pending.Parameters.AddWithValue("$cursor", readLongMeta(connection, transaction, "sync_cursor"));
-
-                    if (pending.ExecuteScalar() != null)
-                        return;
-                }
-
+                long syncCursor = readLongMeta(connection, transaction, "sync_cursor");
                 var charts = new List<(string ChartPath, Guid BeatmapId, Guid SetId)>();
 
                 using (var select = connection.CreateCommand())
                 {
                     select.Transaction = transaction;
-                    select.CommandText = $"SELECT chart_path, beatmap_id, set_id FROM {table_charts};";
+                    select.CommandText = $@"
+SELECT chart_path, beatmap_id, set_id
+FROM {table_charts}
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM {table_sync_changes} pending
+    WHERE pending.beatmap_id = {table_charts}.beatmap_id
+      AND pending.revision > $cursor
+);";
+                    select.Parameters.AddWithValue("$cursor", syncCursor);
 
                     using var reader = select.ExecuteReader();
 
@@ -817,7 +830,7 @@ INSERT INTO {table_charts} (
     chart_path, folder_path, file_name, file_size, last_modified_ticks,
     beatmap_id, set_id, path_key, content_md5, content_sha256, seen_generation, sync_revision, sync_state, parse_version,
     title, sub_title, artist, sub_artist, genre,
-    play_level, rank, ln_type, key_count, total_notes,
+    play_level, rank, ln_type, key_count, total_notes, end_time_object_count,
     bpm, min_bpm, max_bpm, duration, total_gauge,
     preview_time, audio_file, preview_file,
     has_scratch, has_ln, has_stop, has_scroll, has_bga,
@@ -826,7 +839,7 @@ INSERT INTO {table_charts} (
     $chartPath, $folder, $fileName, $size, $modified,
     $beatmapId, $setId, $pathKey, $contentMd5, $contentSha256, $seenGeneration, 0, 0, $parseVersion,
     $title, $subTitle, $artist, $subArtist, $genre,
-    $playLevel, $rank, $lnType, $keyCount, $totalNotes,
+    $playLevel, $rank, $lnType, $keyCount, $totalNotes, $endTimeObjectCount,
     $bpm, $minBpm, $maxBpm, $duration, $totalGauge,
     $previewTime, $audio, $preview,
     $scratch, $ln, $stop, $scroll, $bga,
@@ -854,6 +867,7 @@ ON CONFLICT(chart_path) DO UPDATE SET
     ln_type = excluded.ln_type,
     key_count = excluded.key_count,
     total_notes = excluded.total_notes,
+    end_time_object_count = excluded.end_time_object_count,
     bpm = excluded.bpm,
     min_bpm = excluded.min_bpm,
     max_bpm = excluded.max_bpm,
@@ -892,6 +906,7 @@ ON CONFLICT(chart_path) DO UPDATE SET
                 cmd.Parameters.AddWithValue("$lnType", chart.LnType);
                 cmd.Parameters.AddWithValue("$keyCount", chart.KeyCount);
                 cmd.Parameters.AddWithValue("$totalNotes", chart.TotalNotes);
+                cmd.Parameters.AddWithValue("$endTimeObjectCount", chart.EndTimeObjectCount);
                 cmd.Parameters.AddWithValue("$bpm", chart.Bpm);
                 cmd.Parameters.AddWithValue("$minBpm", chart.MinBpm);
                 cmd.Parameters.AddWithValue("$maxBpm", chart.MaxBpm);
@@ -1084,7 +1099,8 @@ ON CONFLICT(chart_path) DO UPDATE SET
 
             if (!string.IsNullOrWhiteSpace(query.SearchText))
             {
-                where.Add("(title LIKE $search ESCAPE '\\' OR sub_title LIKE $search ESCAPE '\\' OR artist LIKE $search ESCAPE '\\' OR sub_artist LIKE $search ESCAPE '\\' OR genre LIKE $search ESCAPE '\\' OR file_name LIKE $search ESCAPE '\\')");
+                where.Add(
+                    "(title LIKE $search ESCAPE '\\' OR sub_title LIKE $search ESCAPE '\\' OR artist LIKE $search ESCAPE '\\' OR sub_artist LIKE $search ESCAPE '\\' OR genre LIKE $search ESCAPE '\\' OR file_name LIKE $search ESCAPE '\\')");
                 command.Parameters.AddWithValue("$search", $"%{escapeLike(query.SearchText)}%");
             }
 
@@ -1128,6 +1144,7 @@ ON CONFLICT(chart_path) DO UPDATE SET
                 LnType = reader.GetInt32(reader.GetOrdinal("ln_type")),
                 KeyCount = reader.GetInt32(reader.GetOrdinal("key_count")),
                 TotalNotes = reader.GetInt32(reader.GetOrdinal("total_notes")),
+                EndTimeObjectCount = reader.GetInt32(reader.GetOrdinal("end_time_object_count")),
                 Bpm = reader.GetDouble(reader.GetOrdinal("bpm")),
                 MinBpm = reader.GetDouble(reader.GetOrdinal("min_bpm")),
                 MaxBpm = reader.GetDouble(reader.GetOrdinal("max_bpm")),
@@ -1247,9 +1264,19 @@ CREATE TABLE IF NOT EXISTS {table_songs} (
                     migrateVersion1To2(connection);
                     writeMeta(connection, "schema_version", "2");
                     migrateVersion2To3(connection);
+                    writeMeta(connection, "schema_version", "3");
+                    migrateVersion3To4(connection);
+                    writeMeta(connection, "schema_version", "4");
                 }
                 else if (existingVersion == 2)
+                {
                     migrateVersion2To3(connection);
+                    writeMeta(connection, "schema_version", "3");
+                    migrateVersion3To4(connection);
+                    writeMeta(connection, "schema_version", "4");
+                }
+                else if (existingVersion == 3)
+                    migrateVersion3To4(connection);
                 else
                     createVersion3Schema(connection);
 
@@ -1287,6 +1314,7 @@ CREATE TABLE IF NOT EXISTS {table_charts} (
     ln_type INTEGER NOT NULL,
     key_count INTEGER NOT NULL,
     total_notes INTEGER NOT NULL,
+    end_time_object_count INTEGER NOT NULL DEFAULT 0,
     bpm REAL NOT NULL,
     min_bpm REAL NOT NULL,
     max_bpm REAL NOT NULL,
@@ -1342,6 +1370,13 @@ CREATE INDEX IF NOT EXISTS idx_charts_content_sha256 ON {table_charts}(content_s
                 index.ExecuteNonQuery();
             }
 
+            transaction.Commit();
+        }
+
+        private static void migrateVersion3To4(SqliteConnection connection)
+        {
+            using var transaction = connection.BeginTransaction();
+            tryAddColumn(connection, transaction, table_charts, "end_time_object_count", "INTEGER NOT NULL DEFAULT 0");
             transaction.Commit();
         }
 
@@ -1741,7 +1776,7 @@ INSERT INTO {table_charts} (
     chart_path, folder_path, file_name, file_size, last_modified_ticks,
     beatmap_id, set_id, path_key, content_md5, content_sha256, seen_generation, sync_revision, sync_state, parse_version,
     title, sub_title, artist, sub_artist, genre,
-    play_level, rank, ln_type, key_count, total_notes,
+    play_level, rank, ln_type, key_count, total_notes, end_time_object_count,
     bpm, min_bpm, max_bpm, duration, total_gauge,
     preview_time, audio_file, preview_file,
     has_scratch, has_ln, has_stop, has_scroll, has_bga,
@@ -1750,7 +1785,7 @@ INSERT INTO {table_charts} (
     $chartPath, $folder, $fileName, $size, $modified,
     $beatmapId, $setId, $pathKey, $contentMd5, $contentSha256, $generation, 0, 0, $parseVersion,
     $title, $subTitle, $artist, $subArtist, $genre,
-    $playLevel, $rank, $lnType, $keyCount, $totalNotes,
+    $playLevel, $rank, $lnType, $keyCount, $totalNotes, $endTimeObjectCount,
     $bpm, $minBpm, $maxBpm, $duration, $totalGauge,
     $previewTime, $audio, $preview,
     $scratch, $ln, $stop, $scroll, $bga,
@@ -1778,6 +1813,7 @@ ON CONFLICT(chart_path) DO UPDATE SET
     ln_type = excluded.ln_type,
     key_count = excluded.key_count,
     total_notes = excluded.total_notes,
+    end_time_object_count = excluded.end_time_object_count,
     bpm = excluded.bpm,
     min_bpm = excluded.min_bpm,
     max_bpm = excluded.max_bpm,
@@ -1795,7 +1831,7 @@ ON CONFLICT(chart_path) DO UPDATE SET
                     "$chartPath", "$folder", "$fileName", "$size", "$modified",
                     "$beatmapId", "$setId", "$pathKey", "$contentMd5", "$contentSha256", "$generation", "$parseVersion",
                     "$title", "$subTitle", "$artist", "$subArtist", "$genre",
-                    "$playLevel", "$rank", "$lnType", "$keyCount", "$totalNotes",
+                    "$playLevel", "$rank", "$lnType", "$keyCount", "$totalNotes", "$endTimeObjectCount",
                     "$bpm", "$minBpm", "$maxBpm", "$duration", "$totalGauge",
                     "$previewTime", "$audio", "$preview",
                     "$scratch", "$ln", "$stop", "$scroll", "$bga", "$keysounds");
@@ -1929,6 +1965,7 @@ WHERE beatmap_id = $beatmapId;", "$revision", "$syncState", "$beatmapId");
                 set(upsertChart, "$lnType", chart.LnType);
                 set(upsertChart, "$keyCount", chart.KeyCount);
                 set(upsertChart, "$totalNotes", chart.TotalNotes);
+                set(upsertChart, "$endTimeObjectCount", chart.EndTimeObjectCount);
                 set(upsertChart, "$bpm", chart.Bpm);
                 set(upsertChart, "$minBpm", chart.MinBpm);
                 set(upsertChart, "$maxBpm", chart.MaxBpm);

@@ -44,6 +44,7 @@ namespace osu.Game.Rulesets.BMS.Objects
                 StartTime = StartTime,
                 Column = Column,
                 Samples = Samples,
+                Lr2JudgePercent = Lr2JudgePercent,
             });
 
             AddNested(Body = new BMSHoldNoteBody
@@ -57,6 +58,7 @@ namespace osu.Game.Rulesets.BMS.Objects
             {
                 StartTime = EndTime,
                 Column = Column,
+                Lr2JudgePercent = Lr2JudgePercent,
             });
         }
 
@@ -66,10 +68,12 @@ namespace osu.Game.Rulesets.BMS.Objects
     }
 
     /// <summary>
-    /// The head of a BMS hold note.
+    /// The head of a BMS hold note. Under LR2 LNTYPE_LONGNOTE semantics, the head captures the initial
+    /// press timing without emitting a separate score judgement; the single judgement is emitted at the tail.
     /// </summary>
     public class BMSHoldNoteHead : BMSNote
     {
+        public override Judgement CreateJudgement() => new IgnoreJudgement();
     }
 
     /// <summary>
@@ -98,3 +102,4 @@ namespace osu.Game.Rulesets.BMS.Objects
         public override Judgement CreateJudgement() => new Judgement();
     }
 }
+

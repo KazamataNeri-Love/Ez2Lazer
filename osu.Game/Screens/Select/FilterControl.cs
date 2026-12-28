@@ -99,6 +99,26 @@ namespace osu.Game.Screens.Select
         /// </summary>
         public Action<FilterCriteria>? ApplyRequiredCriteria { get; set; }
 
+        private FilterControlKeyModeOverride? keyModeFilterOverride;
+
+        /// <summary>
+        /// Optional replacement for the CS / keys chips in this filter control.
+        /// </summary>
+        public FilterControlKeyModeOverride? KeyModeFilterOverride
+        {
+            get => keyModeFilterOverride;
+            set
+            {
+                keyModeFilterOverride = value;
+
+                if (csSelector != null)
+                    csSelector.ApplyOverride(value);
+
+                if (IsLoaded)
+                    updateCriteria();
+            }
+        }
+
         [Resolved]
         private ISongSelect? songSelect { get; set; }
 
@@ -475,22 +495,30 @@ namespace osu.Game.Screens.Select
             configSkillGroupAxis = ezConfig.GetBindable<string>(Ez2Setting.SongSelectSkillGroupAxis);
             sortDirection.ValueChanged += onSortDirectionChanged;
 
+            sortDropdown.SyncRuleset();
+            groupDropdown.SyncRuleset();
+
             ruleset.BindValueChanged(_ =>
             {
                 // 切模式会顺带刷新技能轴和分组。那些控件自己也会请求筛选，这里收成一次。
-                criteriaUpdateSuppression++;
-
-                try
+                Schedule(() =>
                 {
-                    refreshSkillAxisDropdowns();
-                    updateEzControlVisibility();
-                }
-                finally
-                {
-                    criteriaUpdateSuppression--;
-                }
+                    criteriaUpdateSuppression++;
 
-                updateCriteria();
+                    try
+                    {
+                        sortDropdown.RefreshAvailableItems();
+                        groupDropdown.RefreshAvailableItems();
+                        refreshSkillAxisDropdowns();
+                        updateEzControlVisibility();
+                    }
+                    finally
+                    {
+                        criteriaUpdateSuppression--;
+                    }
+
+                    updateCriteria();
+                });
             });
             RightRadarMode.BindValueChanged(_ =>
             {
@@ -578,6 +606,7 @@ namespace osu.Game.Screens.Select
             localUserFavouriteBeatmapSets.BindCollectionChanged((_, _) => updateCriteria());
             ScopedBeatmapSet.BindValueChanged(_ => updateCriteria(clearScopedSet: false));
 
+            csSelector.ApplyOverride(keyModeFilterOverride);
             csSelector.Current.BindValueChanged(_ => updateCriteria());
             ezAnalysisFilterButton.Active.BindValueChanged(_ => updateCriteria());
             storyboardVideoFilterButton.Active.BindValueChanged(_ => updateCriteria());
@@ -617,6 +646,13 @@ namespace osu.Game.Screens.Select
 
         private void updateEzControlVisibility()
         {
+            if (keyModeFilterOverride != null)
+            {
+                csSelector.Show();
+                updateSkillAxisDropdownVisibility();
+                return;
+            }
+
             int id = ruleset.Value.OnlineID;
 
             if (id == 3)
@@ -1337,8 +1373,23 @@ namespace osu.Game.Screens.Select
                 this.rightRadarMode = rightRadarMode;
             }
 
+            private RulesetInfo? lastRuleset;
+
             public void NotifyRightRadarModeChanged()
             {
+                updateAvailableItems();
+                updateCurrentFromConfig();
+            }
+
+            public void SyncRuleset()
+            {
+                if (!ReferenceEquals(lastRuleset, ruleset.Value))
+                    RefreshAvailableItems();
+            }
+
+            public void RefreshAvailableItems()
+            {
+                lastRuleset = ruleset.Value;
                 updateAvailableItems();
                 updateCurrentFromConfig();
             }
@@ -1351,11 +1402,7 @@ namespace osu.Game.Screens.Select
 
             protected override void LoadAsyncComplete()
             {
-                ruleset.BindValueChanged(_ =>
-                {
-                    updateAvailableItems();
-                    updateCurrentFromConfig();
-                }, true);
+                RefreshAvailableItems();
                 configSortMode.BindValueChanged(_ => updateCurrentFromConfig());
                 Current.BindValueChanged(currentChanged);
 
@@ -1442,10 +1489,22 @@ namespace osu.Game.Screens.Select
                 this.rightRadarMode = rightRadarMode;
             }
 
+            private RulesetInfo? lastRuleset;
+
             public void NotifyRightRadarModeChanged()
             {
-                updateAvailableItems();
-                updateCurrentFromConfig();
+                Schedule(updateAvailableItemsAndCurrent);
+            }
+
+            public void SyncRuleset()
+            {
+                if (!ReferenceEquals(lastRuleset, ruleset.Value))
+                    updateAvailableItemsAndCurrent();
+            }
+
+            public void RefreshAvailableItems()
+            {
+                updateAvailableItemsAndCurrent();
             }
 
             [BackgroundDependencyLoader]
@@ -1458,17 +1517,29 @@ namespace osu.Game.Screens.Select
             {
                 // Bindings set up intentionally in `LoadAsyncComplete()` rather than `LoadComplete()` as normal
                 // to avoid double-filter on entering song select with the "variant" group mode engaged.
-                ruleset.BindValueChanged(_ =>
-                {
-                    updateAvailableItems();
-                    updateCurrentFromConfig();
-                }, true);
+                updateAvailableItemsAndCurrent();
                 configGroupMode.BindValueChanged(_ => updateCurrentFromConfig());
                 Current.BindValueChanged(currentChanged);
 
                 // Ordering important - base call must run *after* the above bindings
                 // because the bindings set up `Items`, and the base call is responsible for calling `GenerateItemText()`.
                 base.LoadAsyncComplete();
+            }
+
+            private void updateAvailableItemsAndCurrent()
+            {
+                updatingAvailableItems = true;
+
+                try
+                {
+                    lastRuleset = ruleset.Value;
+                    updateAvailableItems();
+                    updateCurrentFromConfig();
+                }
+                finally
+                {
+                    updatingAvailableItems = false;
+                }
             }
 
             private void updateAvailableItems()
@@ -1504,8 +1575,11 @@ namespace osu.Game.Screens.Select
                     }
                 }
 
+                Menu.Clear();
                 Items = items.ToArray();
             }
+
+            private bool updatingAvailableItems;
 
             private bool synchronisingBindables;
 
@@ -1523,7 +1597,7 @@ namespace osu.Game.Screens.Select
 
             private void currentChanged(ValueChangedEvent<GroupModeDropdownItem> current)
             {
-                if (synchronisingBindables)
+                if (synchronisingBindables || updatingAvailableItems || current.NewValue == null)
                     return;
 
                 // Only rulesets that actually have variants expose and support the "variant" grouping mode.
@@ -1531,10 +1605,10 @@ namespace osu.Game.Screens.Select
                 // However, for better user experience, don't write the new value out to config in this scenario
                 // so that the variant grouping is re-engaged on switching to a ruleset that has variant support
                 // (this also persists across game restarts).
-                if (current.OldValue.Value == GroupMode.Variant && Items.All(i => i.Value != GroupMode.Variant))
+                if (current.OldValue?.Value == GroupMode.Variant && Items.All(i => i.Value != GroupMode.Variant))
                     return;
 
-                if (current.OldValue.Value == GroupMode.SkillAxis && Items.All(i => i.Value != GroupMode.SkillAxis))
+                if (current.OldValue?.Value == GroupMode.SkillAxis && Items.All(i => i.Value != GroupMode.SkillAxis))
                     return;
 
                 synchronisingBindables = true;

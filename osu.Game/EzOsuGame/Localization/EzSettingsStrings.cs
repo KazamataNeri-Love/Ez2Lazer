@@ -47,6 +47,22 @@ namespace osu.Game.EzOsuGame.Localization
             "对游玩区域进行 2 倍超采样，包括轨道背景、边框和判定效果，不影响 HUD 与菜单。开启后会增加显卡负载。",
             "Supersamples the playfield at 2x, including lane backgrounds, borders, and judgement effects. HUD and menus are unchanged. Increases GPU load.");
 
+        public static readonly EzLocalizationManager.EzLocalisableString TEXTURE_RESAMPLING =
+            new EzLocalizationManager.EzLocalisableString("纹理重采样", "Texture resampling");
+
+        public static readonly EzLocalizationManager.EzLocalisableString TEXTURE_RESAMPLING_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
+            "Bicubic 与 Lanczos2 可改善低分辨率视频和图片放大时的观感，并略微增加 GPU 开销。默认 Linear。",
+            "Bicubic and Lanczos2 improve the look of magnified low-resolution videos and images, at a small extra GPU cost. Default is Linear.");
+
+        public static readonly EzLocalizationManager.EzLocalisableString TEXTURE_RESAMPLING_LINEAR =
+            new EzLocalizationManager.EzLocalisableString("Linear（默认）", "Linear (default)");
+
+        public static readonly EzLocalizationManager.EzLocalisableString TEXTURE_RESAMPLING_BICUBIC =
+            new EzLocalizationManager.EzLocalisableString("Bicubic", "Bicubic");
+
+        public static readonly EzLocalizationManager.EzLocalisableString TEXTURE_RESAMPLING_LANCZOS2 =
+            new EzLocalizationManager.EzLocalisableString("Lanczos2", "Lanczos2");
+
         public static readonly EzLocalizationManager.EzLocalisableString RESULTS_SCREEN_SOURCE_TOOLTIP = new EzLocalizationManager.EzLocalisableString(
             "开启，使用上游的新版界面；"
             + "\n关闭，使用 Ez2Lazer 的界面，支持自定义布局。",
@@ -187,6 +203,9 @@ namespace osu.Game.EzOsuGame.Localization
             "开启后，选歌界面沿用主页背景，不再单独铺当前谱面的背景。主页来源是图片、视频或 Pixiv 时，选歌看到的是同一套。",
             "When enabled, song select keeps the main menu background instead of loading the current beatmap background. Picture, video and Pixiv sources match the menu.");
 
+        public static readonly EzLocalizationManager.EzLocalisableString SONG_SELECT_USE_EZ_PANEL_COLOURS =
+            new EzLocalizationManager.EzLocalisableString("使用Ez2Lazer风格配色", "Use Ez2Lazer-style colours");
+
         public static readonly EzLocalizationManager.EzLocalisableString BACKGROUND_ATMOSPHERE_EFFECT =
             new EzLocalizationManager.EzLocalisableString("背景氛围效果", "Background atmosphere effect");
 
@@ -237,6 +256,9 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_EFFECT_RAIN_ON_WATER =
             new EzLocalizationManager.EzLocalisableString("水面涟漪", "Rain on water");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_EFFECT_BLACK_HOLE =
+            new EzLocalizationManager.EzLocalisableString("黑洞", "Black hole");
 
         public static readonly EzLocalizationManager.EzLocalisableString PLAYFIELD_ATMOSPHERE_EFFECT =
             new EzLocalizationManager.EzLocalisableString("Playfield 氛围效果", "Playfield atmosphere effect");
@@ -340,6 +362,27 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_RAIN_ON_WATER_REFRACTION =
             new EzLocalizationManager.EzLocalisableString("水面折射强度", "Water refraction strength");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_RADIUS =
+            new EzLocalizationManager.EzLocalisableString("黑洞视界半径", "Black hole event horizon radius");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_DISK_WIDTH =
+            new EzLocalizationManager.EzLocalisableString("吸积盘宽度", "Accretion disc width");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_DISK_BRIGHTNESS =
+            new EzLocalizationManager.EzLocalisableString("吸积盘亮度", "Accretion disc brightness");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_LENSING_STRENGTH =
+            new EzLocalizationManager.EzLocalisableString("引力透镜强度", "Gravitational lensing strength");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_CENTRE_X =
+            new EzLocalizationManager.EzLocalisableString("黑洞中心横坐标", "Black hole centre X");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_CENTRE_Y =
+            new EzLocalizationManager.EzLocalisableString("黑洞中心纵坐标", "Black hole centre Y");
+
+        public static readonly EzLocalizationManager.EzLocalisableString ATMOSPHERE_BLACK_HOLE_ACCRETION_DISK =
+            new EzLocalizationManager.EzLocalisableString("显示吸积盘", "Show accretion disc");
 
         public static readonly EzLocalizationManager.EzLocalisableString HIDE_MAIN_MENU_ONLINE_BANNER =
             new EzLocalizationManager.EzLocalisableString("屏蔽主界面底部新闻广告", "Hide main menu bottom news banner");

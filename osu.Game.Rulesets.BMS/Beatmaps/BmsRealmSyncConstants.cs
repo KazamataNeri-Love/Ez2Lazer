@@ -11,15 +11,17 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
     {
         /// <summary>
         /// v1: chart files use paths relative to <see cref="osu.Game.Beatmaps.BeatmapSetInfo.ExternalContentRoot"/> (not bare file names).
-        /// v2: the declared stage image is registered alongside the charts, so background-change comparisons can
-        /// distinguish charts instead of always reporting "equal" for unregistered files.
-        /// v3: <c>Metadata.AudioFile</c> carries the chart's background music, so the standard song select has a
-        /// track to preview.
-        /// v4: the audio file is registered alongside the stage image, so switching charts switches the preview track
-        /// (<see cref="osu.Game.Beatmaps.BeatmapInfo.AudioEquals"/>).
+        /// v1: chart files use paths relative to <see cref="osu.Game.Beatmaps.BeatmapSetInfo.ExternalContentRoot"/> (not bare file names).
+        /// v2: chart background images are also registered in Realm <c>Files</c> so official background hash comparison works.
+        /// v3-v4: reserved by prior Edge file-mapping revisions (audio metadata/registration); kept at 4 so existing Edge libraries do not regress.
         /// </summary>
         public const int FILE_MAPPING_SCHEMA_VERSION = 4;
 
         public const string REALM_FILE_MAPPING_META_KEY = "realm_file_mapping_version";
+
+        /// <summary>
+        /// Set after Realm rows receive per-chart <c>BackgroundFile</c> values resolved from the BMS chart headers.
+        /// </summary>
+        public const string REALM_CHART_BACKGROUND_META_KEY = "realm_chart_background_ready";
     }
 }

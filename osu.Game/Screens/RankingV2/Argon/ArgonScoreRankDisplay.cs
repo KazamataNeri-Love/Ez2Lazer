@@ -9,23 +9,27 @@ using osu.Framework.Audio;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Animations;
 using osu.Framework.Graphics.Colour;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Effects;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Threading;
 using osu.Framework.Utils;
 using osu.Game.Audio;
 using osu.Game.Configuration;
+using osu.Game.EzOsuGame;
+using osu.Game.EzOsuGame.Scoring;
 using osu.Game.Graphics;
+using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Localisation.SkinComponents;
 using osu.Game.Online.Leaderboards;
 using osu.Game.Overlays;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
-using osu.Game.Screens.Footer;
 using osu.Game.Screens.RankingV2.Legacy;
 using osu.Game.Skinning;
 using osuTK;
@@ -48,8 +52,7 @@ namespace osu.Game.Screens.RankingV2.Argon
         /// </summary>
         public const double ACCURACY_TRANSFORM_DELAY = 50;
 
-        public bool CanBeScaled(Axes axes) => false;
-        public bool CanBeMoved => false;
+        public bool CanBeScaled(Axes axes) => axes == Axes.Both;
 
         public bool CanBePlaced(IEnumerable<ISerialisableDrawable> otherComponents)
             => !otherComponents.OfType<ArgonScoreRankDisplay>().Any()
@@ -59,6 +62,14 @@ namespace osu.Game.Screens.RankingV2.Argon
         private GradedCirclesV2 gradedCircles = null!;
         private Sprite rankSprite = null!;
         private Sprite rankSpriteAdditive = null!;
+        private Container rankSpriteContainer = null!;
+        private Container rankSpriteAdditiveContainer = null!;
+        private Container rankSpriteArt = null!;
+        private Container rankSpriteAdditiveArt = null!;
+        private OsuSpriteText rankText = null!;
+        private ScoreRank animationRank;
+        private ScoreRankScheme? activeRankScheme;
+        private string? displayedGradeKey;
 
         private Drawable glowLayer = null!;
 
@@ -71,12 +82,8 @@ namespace osu.Game.Screens.RankingV2.Argon
         private PoolableSkinnableSample badgeMaxSound = null!;
         private PoolableSkinnableSample swooshUpSound = null!;
 
+        private SkinnableApplauseSample applauseSample = null!;
         private ScheduledDelegate? scheduledApplause;
-        private PausableSkinnableSound applauseDSound = null!;
-        private PausableSkinnableSound applauseCSound = null!;
-        private PausableSkinnableSound applauseBSound = null!;
-        private PausableSkinnableSound applauseASound = null!;
-        private PausableSkinnableSound applauseSSound = null!;
 
         private Container content = null!;
 
@@ -86,15 +93,15 @@ namespace osu.Game.Screens.RankingV2.Argon
         [Resolved]
         private SkinManager skinManager { get; set; } = null!;
 
+        [Resolved(CanBeNull = true)]
+        private EzResourceStore? ezResourceStore { get; set; }
+
         [BackgroundDependencyLoader]
         private void load(OverlayColourProvider colourProvider)
         {
+            // this size spec can remain here, because this component is only permitted to scale by both axes
+            // which changes `Scale` not `Size`
             Size = new Vector2(540);
-
-            Anchor = Anchor.CentreRight;
-            Origin = Anchor.CentreRight;
-
-            Y = -ScreenFooter.HEIGHT / 2f;
 
             InternalChildren =
             [
@@ -148,23 +155,55 @@ namespace osu.Game.Screens.RankingV2.Argon
                                 {
                                     RelativeSizeAxes = Axes.Both,
                                 },
-                                rankSprite = new Sprite
+                                rankSpriteContainer = new Container
                                 {
                                     RelativeSizeAxes = Axes.Both,
                                     Size = new Vector2(0.66f),
                                     Anchor = Anchor.Centre,
                                     Origin = Anchor.Centre,
-                                    FillMode = FillMode.Fit,
+                                    Children = new Drawable[]
+                                    {
+                                        rankSprite = new Sprite
+                                        {
+                                            RelativeSizeAxes = Axes.Both,
+                                            FillMode = FillMode.Fit,
+                                        },
+                                        rankText = new OsuSpriteText
+                                        {
+                                            Anchor = Anchor.Centre,
+                                            Origin = Anchor.Centre,
+                                            Font = OsuFont.GetFont(size: 96, weight: FontWeight.Bold),
+                                            Alpha = 0,
+                                        },
+                                        rankSpriteArt = new Container
+                                        {
+                                            RelativeSizeAxes = Axes.Both,
+                                            Alpha = 0,
+                                        },
+                                    },
                                 },
-                                rankSpriteAdditive = new Sprite
+                                rankSpriteAdditiveContainer = new Container
                                 {
                                     RelativeSizeAxes = Axes.Both,
                                     Size = new Vector2(0.66f),
                                     Anchor = Anchor.Centre,
                                     Origin = Anchor.Centre,
-                                    FillMode = FillMode.Fit,
-                                    Alpha = 0,
                                     Blending = BlendingParameters.Additive,
+                                    Alpha = 0,
+                                    Children = new Drawable[]
+                                    {
+                                        rankSpriteAdditive = new Sprite
+                                        {
+                                            RelativeSizeAxes = Axes.Both,
+                                            FillMode = FillMode.Fit,
+                                            Alpha = 0,
+                                        },
+                                        rankSpriteAdditiveArt = new Container
+                                        {
+                                            RelativeSizeAxes = Axes.Both,
+                                            Alpha = 0,
+                                        },
+                                    },
                                 },
                             ]
                         },
@@ -183,11 +222,7 @@ namespace osu.Game.Screens.RankingV2.Argon
                         swooshUpSound = new PoolableSkinnableSample(new SampleInfo(@"Results/swoosh-up")),
                     ],
                 },
-                applauseDSound = new PausableSkinnableSound(new SampleInfo(@"Results/applause-d")),
-                applauseCSound = new PausableSkinnableSound(new SampleInfo(@"Results/applause-c")),
-                applauseBSound = new PausableSkinnableSound(new SampleInfo(@"Results/applause-b")),
-                applauseASound = new PausableSkinnableSound(new SampleInfo(@"Results/applause-a")),
-                applauseSSound = new PausableSkinnableSound(new SampleInfo(@"Results/applause-s")),
+                applauseSample = new SkinnableApplauseSample(),
             ];
         }
 
@@ -202,29 +237,108 @@ namespace osu.Game.Screens.RankingV2.Argon
         {
             var scoreProcessor = score.Value.Ruleset.CreateInstance().CreateScoreProcessor();
 
+            animationRank = score.Value.Rank;
+            ScoreRankScheme? rankScheme = null;
+            int judgeMode = ScoreRankSchemeResolver.GetJudgeMode(score.Value);
+
+            if (ScoreRankSchemeResolver.TryResolve(score.Value, out ScoreRankScheme resolvedScheme))
+            {
+                rankScheme = resolvedScheme;
+                int gradeIndex = rankScheme.IndexForAccuracy(score.Value.Accuracy);
+                animationRank = ScoreRankSchemeResolver.GetDisplayRank(gradeIndex, rankScheme.Grades.Count, score.Value.Accuracy >= 1);
+                displayedGradeKey = rankScheme.Grades[gradeIndex].Key;
+            }
+            else
+                displayedGradeKey = null;
+
+            activeRankScheme = rankScheme;
+
             gradedCirclesContainer.Child = gradedCircles = new GradedCirclesV2(scoreProcessor)
             {
                 RelativeSizeAxes = Axes.Both,
                 Progress = getTargetAccuracy(scoreProcessor, animated: false),
             };
 
-            glowLayer.Colour = ColourInfo.GradientHorizontal(
-                OsuColour.ForRankClassic(score.Value.Rank).Opacity(0.0f),
-                OsuColour.ForRankClassic(score.Value.Rank).Opacity(0.4f)
-            );
+            Colour4 rankColour = OsuColour.ForRankClassic(animationRank);
+            string displayedRankKey;
 
-            rankSprite.Texture = rankSpriteAdditive.Texture = skinManager.DefaultClassicSkin.GetTexture(DrawableRank.GetLegacyRankTextureName(score.Value.Rank));
+            if (rankScheme != null)
+            {
+                int gradeIndex = rankScheme.IndexForAccuracy(score.Value.Accuracy);
+                ScoreRankGrade grade = rankScheme.Grades[gradeIndex];
+                displayedRankKey = grade.Key;
+            }
+            else
+                displayedRankKey = score.Value.Rank.ToString();
+
+            string rankResourceDirectory = rankScheme == null
+                ? ScoreRankSchemeResolver.DefaultResourceDirectory(displayedRankKey)
+                : ScoreRankSchemeResolver.ResourceDirectory(judgeMode, displayedRankKey);
+            Drawable? rankAnimation = ezResourceStore?.GetRankAnimation(rankResourceDirectory);
+            Drawable? additiveAnimation = ezResourceStore?.GetRankAnimation(rankResourceDirectory);
+
+            rankSpriteArt.Clear();
+            rankSpriteAdditiveArt.Clear();
+
+            Drawable? rankDrawable = prepareRankDrawable(rankAnimation);
+            Drawable? additiveDrawable = prepareRankDrawable(additiveAnimation);
+
+            if (rankDrawable != null)
+                rankSpriteArt.Child = rankDrawable;
+
+            if (additiveDrawable != null)
+                rankSpriteAdditiveArt.Child = additiveDrawable;
+
+            rankSpriteArt.Alpha = rankAnimation == null ? 0 : 1;
+            rankSpriteAdditiveArt.Alpha = additiveAnimation == null ? 0 : 1;
+
+            if (rankScheme != null)
+            {
+                rankSprite.Texture = null;
+                rankSpriteAdditive.Texture = null;
+                rankText.Text = displayedRankKey;
+                rankText.Font = OsuFont.GetFont(size: Math.Max(36, 112f / displayedRankKey.Length), weight: FontWeight.Bold);
+                rankText.Alpha = rankAnimation == null ? 1 : 0;
+            }
+            else
+            {
+                Texture? defaultRankTexture = skinManager.DefaultClassicSkin.GetTexture(DrawableRank.GetLegacyRankTextureName(score.Value.Rank));
+                rankSprite.Texture = rankAnimation == null ? defaultRankTexture : null;
+                rankSpriteAdditive.Texture = additiveAnimation == null ? defaultRankTexture : null;
+                rankText.Alpha = 0;
+            }
+
+            glowLayer.Colour = ColourInfo.GradientHorizontal(rankColour.Opacity(0.0f), rankColour.Opacity(0.4f));
+        }
+
+        private static Drawable? prepareRankDrawable(Drawable? drawable)
+        {
+            if (drawable == null)
+                return null;
+
+            drawable.Anchor = Anchor.Centre;
+            drawable.Origin = Anchor.Centre;
+            drawable.RelativeSizeAxes = Axes.Both;
+            drawable.Size = Vector2.One;
+
+            if (drawable is CustomisableSizeCompositeDrawable customisable)
+                customisable.FillMode = FillMode.Fit;
+
+            return drawable;
         }
 
         private double getTargetAccuracy(ScoreProcessor scoreProcessor, bool animated)
         {
+            if (displayedGradeKey != null)
+                return score.Value.Accuracy >= 1 ? 1 : Math.Min(score.Value.Accuracy, 1 - VIRTUAL_SS_PERCENTAGE);
+
             double accuracyS = scoreProcessor.AccuracyCutoffFromRank(ScoreRank.S);
-            bool isFailedSDueToMisses = score.Value.Accuracy >= accuracyS && score.Value.Rank == ScoreRank.A;
+            bool isFailedSDueToMisses = score.Value.Accuracy >= accuracyS && animationRank == ScoreRank.A;
 
             if (isFailedSDueToMisses && !animated)
                 return accuracyS;
 
-            return score.Value.Rank == ScoreRank.X || score.Value.Rank == ScoreRank.XH ? 1 : Math.Min(score.Value.Accuracy, 1 - VIRTUAL_SS_PERCENTAGE);
+            return animationRank == ScoreRank.X || animationRank == ScoreRank.XH ? 1 : Math.Min(score.Value.Accuracy, 1 - VIRTUAL_SS_PERCENTAGE);
         }
 
         protected override void Update()
@@ -246,7 +360,7 @@ namespace osu.Game.Screens.RankingV2.Argon
 
         #region IAnimatableSkinnable
 
-        [SettingSource(typeof(SkinnableComponentStrings), nameof(SkinnableComponentStrings.AnimationSequence))]
+        [SettingSource(typeof(SkinnableComponentStrings), nameof(SkinnableComponentStrings.ScreenAnimationGroup), nameof(SkinnableComponentStrings.ScreenAnimationGroupDescription))]
         public BindableInt GroupNumber { get; } = new BindableInt(2)
         {
             MinValue = 0,
@@ -279,9 +393,9 @@ namespace osu.Game.Screens.RankingV2.Argon
 
             gradedCircles.Progress = 0;
             glowLayer.FadeOut();
-            rankSprite.FadeOut();
-            rankSpriteAdditive.FadeOut()
-                              .ScaleTo(Vector2.One);
+            rankSpriteContainer.FadeOut();
+            rankSpriteAdditiveContainer.FadeOut()
+                                       .ScaleTo(Vector2.One);
             sampleContainer.TransformBindableTo(tickPlaybackRate, score_tick_debounce_rate_start);
             scoreTickSound.FrequencyTo(1);
 
@@ -320,11 +434,36 @@ namespace osu.Game.Screens.RankingV2.Argon
                 });
             }
 
-            if (score.Value.Rank != ScoreRank.F)
+            if (displayedGradeKey != null && activeRankScheme is { } rankScheme)
             {
                 int index = 0;
 
-                foreach (var scoreRank in Enum.GetValues<ScoreRank>().Where(r => r <= score.Value.Rank && r != ScoreRank.F && r != ScoreRank.XH && r != ScoreRank.SH))
+                foreach (int gradeIndex in ScoreRankSchemeResolver.GetReachedGradeIndices(rankScheme, score.Value.Accuracy))
+                {
+                    ScoreRankGrade grade = rankScheme.Grades[gradeIndex];
+                    bool isMaximumGrade = gradeIndex == 0;
+                    double cutoff = Math.Min(1 - VIRTUAL_SS_PERCENTAGE, grade.MinimumAccuracy);
+
+                    using (BeginAbsoluteSequence(
+                               startTime + ACCURACY_TRANSFORM_DELAY
+                                         + inverseEasing(accuracy_transform_easing, cutoff / initialAccuracy)
+                                         * accuracy_transform_duration))
+                    {
+                        Schedule(() =>
+                        {
+                            var dink = isMaximumGrade ? badgeMaxSound : badgeTickSound;
+
+                            dink.FrequencyTo(1 + index++ * 0.05);
+                            dink.Play();
+                        });
+                    }
+                }
+            }
+            else if (animationRank != ScoreRank.F)
+            {
+                int index = 0;
+
+                foreach (var scoreRank in Enum.GetValues<ScoreRank>().Where(r => r <= animationRank && r != ScoreRank.F && r != ScoreRank.XH && r != ScoreRank.SH))
                 {
                     using (BeginAbsoluteSequence(
                                startTime + ACCURACY_TRANSFORM_DELAY
@@ -344,9 +483,9 @@ namespace osu.Game.Screens.RankingV2.Argon
 
             using (BeginAbsoluteSequence(startTime + ArgonTotalScorePanel.TotalScoreCounter.ROLLING_DURATION - 500))
             {
-                if (score.Value.Rank >= ScoreRank.S)
+                if (animationRank >= ScoreRank.S)
                 {
-                    rankSprite
+                    rankSpriteContainer
                         .ScaleTo(0.9f)
                         .ScaleTo(1.1f, 1400, Easing.OutElasticHalf)
                         .FadeIn(200);
@@ -356,20 +495,20 @@ namespace osu.Game.Screens.RankingV2.Argon
                         glowLayer
                             .FadeIn()
                             .FlashColour(ColourInfo.GradientHorizontal(
-                                OsuColour.ForRankClassic(score.Value.Rank).Opacity(0.0f),
-                                OsuColour.ForRankClassic(score.Value.Rank)
+                                OsuColour.ForRankClassic(animationRank).Opacity(0.0f),
+                                OsuColour.ForRankClassic(animationRank)
                             ), 3000, Easing.OutSine);
 
-                        rankSpriteAdditive
+                        rankSpriteAdditiveContainer
                             .FadeOutFromOne(2500, Easing.OutPow10)
                             .ScaleTo(new Vector2(1.8f), 2500, Easing.OutQuint);
 
                         playAccuracyAdjustAnimation();
                     }
                 }
-                else if (score.Value.Rank > ScoreRank.C)
+                else if (animationRank > ScoreRank.C)
                 {
-                    rankSprite
+                    rankSpriteContainer
                         .ScaleTo(0.9f)
                         .ScaleTo(1f, 800, Easing.OutElasticHalf)
                         .FadeIn(200);
@@ -379,11 +518,11 @@ namespace osu.Game.Screens.RankingV2.Argon
                         glowLayer
                             .FadeIn()
                             .FlashColour(ColourInfo.GradientHorizontal(
-                                OsuColour.ForRankClassic(score.Value.Rank).Opacity(0.0f),
-                                OsuColour.ForRankClassic(score.Value.Rank).Opacity(0.7f)
+                                OsuColour.ForRankClassic(animationRank).Opacity(0.0f),
+                                OsuColour.ForRankClassic(animationRank).Opacity(0.7f)
                             ), 1000, Easing.OutSine);
 
-                        rankSpriteAdditive
+                        rankSpriteAdditiveContainer
                             .FadeOutFromOne(1500, Easing.OutQuint)
                             .ScaleTo(new Vector2(1.2f), 1500, Easing.OutQuint);
 
@@ -392,29 +531,18 @@ namespace osu.Game.Screens.RankingV2.Argon
                 }
                 else
                 {
-                    rankSprite.FadeIn(300, Easing.OutQuint);
+                    rankSpriteContainer.FadeIn(300, Easing.OutQuint);
                     glowLayer.FadeIn(500, Easing.OutQuint);
 
                     playAccuracyAdjustAnimation();
                 }
 
                 // Sound effects
-                var (rankImpactSound, applauseSound) = score.Value.Rank switch
-                {
-                    ScoreRank.D => (rankImpactFailSound, applauseDSound),
-                    ScoreRank.C => (rankImpactFailSound, applauseCSound),
-                    ScoreRank.B => (rankImpactPassSound, applauseBSound),
-                    ScoreRank.A => (rankImpactPassSound, applauseASound),
-                    ScoreRank.S => (rankImpactPassSound, applauseSSound),
-                    ScoreRank.SH => (rankImpactPassSound, applauseSSound),
-                    ScoreRank.X => (rankImpactPassSSSound, applauseSSound),
-                    ScoreRank.XH => (rankImpactPassSSSound, applauseSSound),
-                    _ => (null, null),
-                };
+                PoolableSkinnableSample? rankImpactSound = null;
 
                 Schedule(() =>
                 {
-                    switch (score.Value.Rank)
+                    switch (animationRank)
                     {
                         case ScoreRank.D:
                         case ScoreRank.C:
@@ -440,15 +568,15 @@ namespace osu.Game.Screens.RankingV2.Argon
 
                 const double applause_pre_delay = 545f;
                 using (BeginDelayedSequence(applause_pre_delay))
-                    scheduledApplause = Schedule(() => applauseSound?.Play());
+                    scheduledApplause = Schedule(() => applauseSample.Play(animationRank));
 
                 void playAccuracyAdjustAnimation()
                 {
                     if (initialAccuracy != finalAccuracy)
                     {
                         const double flash_duration = 2000;
-                        rankSprite.FlashColour(Colour4.Red, flash_duration, Easing.Out);
-                        rankSpriteAdditive.FlashColour(Colour4.Red, flash_duration, Easing.Out);
+                        rankSpriteContainer.FlashColour(Colour4.Red, flash_duration, Easing.Out);
+                        rankSpriteAdditiveContainer.FlashColour(Colour4.Red, flash_duration, Easing.Out);
                         glowLayer.FlashColour(ColourInfo.GradientHorizontal(Colour4.Red.Opacity(0), Colour4.Red), flash_duration, Easing.Out);
 
                         gradedCircles.TransformTo(nameof(GradedCirclesV2.Progress), finalAccuracy, 500, Easing.OutQuint);
@@ -482,8 +610,8 @@ namespace osu.Game.Screens.RankingV2.Argon
         {
             gradedCircles.FinishTransforms();
             glowLayer.FinishTransforms();
-            rankSprite.FinishTransforms();
-            rankSpriteAdditive.FinishTransforms();
+            rankSpriteContainer.FinishTransforms();
+            rankSpriteAdditiveContainer.FinishTransforms();
 
             if (scheduledApplause?.State == ScheduledDelegate.RunState.Waiting)
                 scheduledApplause.RunTask();

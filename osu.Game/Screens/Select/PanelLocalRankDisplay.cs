@@ -141,7 +141,7 @@ namespace osu.Game.Screens.Select
         {
             scoreSubscription?.Dispose();
             localScores.Clear();
-            setRank(null);
+            setRank(null, null);
 
             if (beatmap == null)
                 return;
@@ -166,8 +166,12 @@ namespace osu.Game.Screens.Select
                 if (!ruleset.Value.Equals(score.Ruleset))
                     continue;
 
+                // Grade with the ruleset's custom rank scheme (BMS) the same way the results screen does.
+                (string rankText, ScoreRank rankColour) = SongSelectScoreRank.ForScore(score);
+
                 localScores.Add(new LocalScoreEntry(
-                    score.Rank,
+                    rankColour,
+                    rankText == DrawableRank.GetRankLetter(rankColour) ? null : rankText,
                     score.TotalScore,
                     score.Accuracy,
                     score.MaxCombo,
@@ -187,7 +191,7 @@ namespace osu.Game.Screens.Select
 
             if (beatmap == null)
             {
-                setRank(null);
+                setRank(null, null);
                 return;
             }
 
@@ -209,7 +213,8 @@ namespace osu.Game.Screens.Select
             LeaderboardSortMode effectiveSorting = detailTab.Value == BeatmapDetailTab.Local
                 ? sorting.Value
                 : LeaderboardSortMode.Score;
-            setRank(orderByCriteria(matchingScores, effectiveSorting).Select(score => (ScoreRank?)score.Rank).FirstOrDefault());
+            LocalScoreEntry? best = orderByCriteria(matchingScores, effectiveSorting).Select(score => (LocalScoreEntry?)score).FirstOrDefault();
+            setRank(best?.Rank, best?.RankText);
         }
 
         // Keep these keys aligned with ScoreInfoExtensions.OrderByCriteria.
@@ -243,9 +248,9 @@ namespace osu.Game.Screens.Select
                 updateRank();
         }
 
-        private void setRank(ScoreRank? rank)
+        private void setRank(ScoreRank? rank, string? rankText)
         {
-            updateable.Rank = rank;
+            updateable.SetRank(rank, rankText);
             updateable.Alpha = rank != null ? 1 : 0;
             currentRank.Value = rank;
         }
@@ -269,6 +274,6 @@ namespace osu.Game.Screens.Select
             base.Dispose(isDisposing);
         }
 
-        private readonly record struct LocalScoreEntry(ScoreRank Rank, long TotalScore, double Accuracy, int MaxCombo, int Misses, long DateTicks, Mod[] Mods, int JudgeMode);
+        private readonly record struct LocalScoreEntry(ScoreRank Rank, string? RankText, long TotalScore, double Accuracy, int MaxCombo, int Misses, long DateTicks, Mod[] Mods, int JudgeMode);
     }
 }

@@ -1,28 +1,39 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Runtime.CompilerServices;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Input;
 using osu.Framework.Input.Bindings;
 using osu.Game.Beatmaps;
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Rulesets.BMS.Configuration;
+using osu.Game.EzOsuGame.Scoring;
 using osu.Game.Input.Handlers;
 using osu.Game.Replays;
+using osu.Game.Rulesets.BMS.Beatmaps;
 using osu.Game.Rulesets.BMS.Objects;
+using osu.Game.Rulesets.BMS.Scoring;
+using osu.Game.Scoring;
 using osu.Game.Rulesets.BMS.Objects.Drawables;
 using osu.Game.Rulesets.BMS.Replays;
 using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Mania.Configuration;
+using osu.Game.Rulesets.Mania.EzMania.ReplayJudge;
+using osu.Game.Rulesets.Mania.EzMania.ReplayJudge.Mappings;
 using osu.Game.Rulesets.Mania.UI;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects.Drawables;
+using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI;
 using osu.Game.Rulesets.UI.Scrolling;
+using osu.Game.Utils;
 
 namespace osu.Game.Rulesets.BMS.UI
 {
     [Cached]
-    public partial class DrawableBMSRuleset : DrawableScrollingRuleset<BMSHitObject>
+    public partial class DrawableBMSRuleset : DrawableScrollingRuleset<BMSHitObject>, IManiaGameplayModeSnapshot
     {
         private const double default_time_range = 1500;
 
@@ -37,6 +48,63 @@ namespace osu.Game.Rulesets.BMS.UI
         private readonly BindableDouble maniaBaseSpeed = new BindableDouble();
         private readonly BindableDouble maniaTimePerSpeed = new BindableDouble();
         private readonly Bindable<ManiaScrollingDirection> maniaDirection = new Bindable<ManiaScrollingDirection>();
+        private readonly ConditionalWeakTable<DrawableBMSNote, BmsJudgeModeJudgement.BmsRouteState> bmsRouteStates = new ConditionalWeakTable<DrawableBMSNote, BmsJudgeModeJudgement.BmsRouteState>();
+        private GameplayEnvironment gameplayEnvironment = null!;
+
+        [Resolved(canBeNull: true)]
+        private ScoreProcessor? scoreProcessor { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private HealthProcessor? healthProcessor { get; set; }
+
+        internal ManiaJudgementRound JudgementRound { get; private set; } = null!;
+
+        internal BmsPlayMode ActiveBmsMode { get; private set; } = BmsPlayMode.LR2;
+
+        int IManiaGameplayModeSnapshot.JudgeMode => StoredModeValue(ActiveBmsMode);
+
+        int IManiaGameplayModeSnapshot.HealthMode => StoredModeValue(ActiveBmsMode);
+
+        internal static BmsPlayMode ResolveBmsMode(ScoreInfo? replayScore)
+        {
+            // Playback follows the current BMS mode, including results reruns that change it.
+            // The mode used for a finished play is stored on the score for display.
+            _ = replayScore;
+            var configured = BmsPlayModeState.Current;
+            return Enum.IsDefined(configured) ? configured : BmsPlayMode.LR2;
+        }
+
+        internal static EzEnumJudgeMode JudgeModeFor(BmsPlayMode mode)
+            => mode == BmsPlayMode.IIDX ? EzEnumJudgeMode.IIDX_HD : EzEnumJudgeMode.LR2_HD;
+
+        /// <summary>
+        /// Scores store the matching mania-family judge code so an unset score (0) is not mistaken for LR2.
+        /// </summary>
+        internal static int StoredModeValue(BmsPlayMode mode)
+            => (int)JudgeModeFor(mode);
+
+        internal static bool TryReadStoredMode(int stored, out BmsPlayMode mode)
+        {
+            if (stored == (int)EzEnumJudgeMode.IIDX_HD)
+            {
+                mode = BmsPlayMode.IIDX;
+                return true;
+            }
+
+            if (stored == (int)EzEnumJudgeMode.LR2_HD)
+            {
+                mode = BmsPlayMode.LR2;
+                return true;
+            }
+
+            mode = BmsPlayMode.LR2;
+            return false;
+        }
+
+        internal bool EmptyPoorEnabled => JudgementRound.EmptyPoorEnabled;
+
+        [Resolved]
+        private Ez2ConfigManager ezConfig { get; set; } = null!;
 
         protected override bool RelativeScaleBeatLengths => true;
 
@@ -59,6 +127,16 @@ namespace osu.Game.Rulesets.BMS.UI
         [BackgroundDependencyLoader]
         private void load(IRulesetConfigCache rulesetConfigCache)
         {
+            gameplayEnvironment = ezConfig.ResolveEnvironment(ReplayRunPurpose.ForLive, ReplayScore?.ScoreInfo, ignoreOffset: ReplayScore != null, ruleset: new ManiaRuleset().RulesetInfo);
+
+            // One BMS mode selects both judgement routing and the gauge. It does not follow mania judge or health mode.
+            ActiveBmsMode = ResolveBmsMode(ReplayScore?.ScoreInfo);
+            gameplayEnvironment = gameplayEnvironment with { JudgeMode = JudgeModeFor(ActiveBmsMode) };
+            JudgementRound = ManiaJudgementRound.Create(gameplayEnvironment, Beatmap);
+            if (healthProcessor is BMSNoFailHealthProcessor bmsHealth)
+                bmsHealth.ApplyBmsMode(ActiveBmsMode);
+            ManiaWindowBaker.AlignForLive(Beatmap, gameplayEnvironment);
+
             var maniaConfig = rulesetConfigCache.GetConfigFor(new ManiaRuleset()) as ManiaRulesetConfigManager;
 
             if (maniaConfig == null)
@@ -80,6 +158,179 @@ namespace osu.Game.Rulesets.BMS.UI
             });
 
             TimeRange.Value = DrawableManiaRuleset.ComputeScrollTime(maniaScrollSpeed.Value, maniaBaseSpeed.Value, maniaTimePerSpeed.Value);
+        }
+
+        internal ManiaJudgementResolution EvaluateNote(DrawableBMSNote drawable, double timeOffset, bool userTriggered)
+        {
+            var state = bmsRouteStates.GetValue(drawable, _ => new BmsJudgeModeJudgement.BmsRouteState());
+
+            if (userTriggered && JudgementRound.IsO2Jam)
+                JudgementRound.NotifyO2InputAt(drawable.Time.Current);
+
+            return ManiaJudgementFacade.EvaluateNote(JudgementRound, new ManiaJudgementNoteRequest
+            {
+                HitWindows = drawable.HitObject.HitWindows!,
+                TimeOffset = timeOffset,
+                UserTriggered = userTriggered,
+                IsLnHead = drawable.HitObject is BMSHoldNoteHead,
+                EventTime = drawable.Time.Current,
+                FrameStableId = (long)(drawable.Time.Current * 1000),
+                PressBpm = JudgementRound.IsO2Jam ? JudgementRound.O2PressBpm : null,
+                BmsState = state,
+                CheckBmsCanRouteOnPress = userTriggered,
+            });
+        }
+
+        internal ManiaJudgementResolution EvaluateHoldTail(
+            DrawableBMSNote drawable,
+            double timeOffset,
+            bool userTriggered,
+            bool headHit,
+            bool wasHolding,
+            bool holdBroken)
+        {
+            var state = bmsRouteStates.GetValue(drawable, _ => new BmsJudgeModeJudgement.BmsRouteState());
+
+            if (userTriggered && JudgementRound.IsO2Jam)
+                JudgementRound.NotifyO2InputAt(drawable.Time.Current);
+
+            return ManiaJudgementFacade.EvaluateHoldTail(JudgementRound, new ManiaJudgementTailRequest
+            {
+                HitWindows = drawable.HitObject.HitWindows!,
+                TimeOffset = timeOffset,
+                RawOffset = timeOffset,
+                UserTriggered = userTriggered,
+                HeadHit = headHit,
+                HoldBroken = holdBroken,
+                WasHolding = wasHolding,
+                HasHoldBreak = holdBroken,
+                EventTime = drawable.Time.Current,
+                FrameStableId = (long)(drawable.Time.Current * 1000),
+                PressBpm = JudgementRound.IsO2Jam ? JudgementRound.O2PressBpm : null,
+                BmsState = state,
+            });
+        }
+
+        internal bool TryRoutePostBadKPoor(IReadOnlyList<DrawableBMSNote> laneTargets, double inputTime)
+        {
+            var targets = laneTargets.Select(note => new ManiaJudgementLaneTarget(
+                note.HitObject,
+                note.Judged,
+                bmsRouteStates.GetValue(note, _ => new BmsJudgeModeJudgement.BmsRouteState()))).ToArray();
+
+            if (!JudgementRound.PoorEnabled)
+                return false;
+
+            return routePostBadKPoor(laneTargets, inputTime);
+        }
+
+
+        /// <summary>
+        /// Post-BAD empty POOR routing using each note's BMS windows, so the route follows the chart rank and BMS mode
+        /// instead of the fixed mania judge-mode table.
+        /// </summary>
+        private bool routePostBadKPoor(IReadOnlyList<DrawableBMSNote> laneTargets, double inputTime)
+        {
+            DrawableBMSNote? postBadCandidate = null;
+            double postBadDistance = double.PositiveInfinity;
+
+            foreach (var note in laneTargets)
+            {
+                var state = bmsRouteStates.GetValue(note, _ => new BmsJudgeModeJudgement.BmsRouteState());
+
+                if (!note.Judged || !state.CanRouteToKPoor || !isWithinMissWindow(note, inputTime))
+                    continue;
+
+                double distance = distanceToNonBadWindow(note, inputTime);
+
+                if (postBadCandidate == null || distance < postBadDistance || (distance == postBadDistance && note.HitObject.StartTime < postBadCandidate.HitObject.StartTime))
+                {
+                    postBadCandidate = note;
+                    postBadDistance = distance;
+                }
+            }
+
+            if (postBadCandidate == null)
+                return false;
+
+            double unjudgedDistance = double.PositiveInfinity;
+
+            foreach (var note in laneTargets)
+            {
+                if (!note.Judged)
+                    unjudgedDistance = Math.Min(unjudgedDistance, distanceToNonBadWindow(note, inputTime));
+            }
+
+            var route = bmsRouteStates.GetValue(postBadCandidate, _ => new BmsJudgeModeJudgement.BmsRouteState());
+
+            if (postBadDistance > unjudgedDistance || route.HasLateKPoor)
+                return false;
+
+            route.HasLateKPoor = true;
+            route.CanRouteToKPoor = false;
+
+            double offset = inputTime - postBadCandidate.HitObject.StartTime + gameplayEnvironment.OffsetPlusMania;
+            ApplyPoorHitResult(inputTime, offset);
+            return true;
+        }
+
+        private static bool isWithinMissWindow(DrawableBMSNote note, double inputTime)
+        {
+            if (note.HitObject.HitWindows is not BmsLr2HitWindows windows)
+                return false;
+
+            double early = windows.WindowFor(HitResult.Miss, true);
+            double late = windows.WindowFor(HitResult.Miss, false);
+            double badLate = windows.WindowFor(HitResult.Meh, false);
+            double kPoorEarly = windows.WindowFor(HitResult.Poor, true);
+            double kPoorLate = windows.WindowFor(HitResult.Poor, false);
+            early = Math.Max(early, kPoorEarly);
+            late = Math.Max(late, Math.Max(kPoorLate, badLate + kPoorEarly));
+            return inputTime >= note.HitObject.StartTime - early && inputTime <= note.HitObject.StartTime + late;
+        }
+
+        private static double distanceToNonBadWindow(DrawableBMSNote note, double inputTime)
+        {
+            if (note.HitObject.HitWindows is not BmsLr2HitWindows windows)
+                return double.PositiveInfinity;
+
+            double early = windows.WindowFor(HitResult.Good, true);
+            double late = windows.WindowFor(HitResult.Good, false);
+            double start = note.HitObject.StartTime - early;
+            double end = note.HitObject.StartTime + late;
+
+            if (inputTime < start)
+                return start - inputTime;
+
+            if (inputTime > end)
+                return inputTime - end;
+
+            return 0;
+        }
+
+        internal void ApplyEmptyPoor(double time)
+            => ApplyPoorHitResult(time, 0);
+
+        internal void ApplyPoorHitResult(double time, double timeOffset)
+        {
+            if (!JudgementRound.EmptyPoorEnabled)
+                return;
+
+            BmsEmptyPoorResult.Apply(scoreProcessor, healthProcessor, time, timeOffset, ModUtils.CalculateRateWithMods(Mods));
+        }
+
+        private IReadOnlyList<BmsStopEvent>? stopEvents => (Beatmap as BmsNativeBeatmap)?.StopEvents;
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+            BmsStopScrollInstaller.Ensure(ScrollingInfo, ControlPoints, stopEvents);
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+            BmsStopScrollInstaller.Ensure(ScrollingInfo, ControlPoints, stopEvents);
         }
 
         protected override Playfield CreatePlayfield() => new BMSPlayfield(layout);

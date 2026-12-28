@@ -18,6 +18,7 @@ using osu.Framework.Testing;
 using osu.Framework.Utils;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.EzOsuGame.HUD.Results;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
@@ -34,6 +35,7 @@ using osu.Game.Skinning;
 using osu.Game.Utils;
 using osuTK;
 using osuTK.Graphics;
+using SkinEditorComponent = osu.Game.Overlays.SkinEditor.SkinEditor;
 
 namespace osu.Game.Screens.RankingV2.Argon
 {
@@ -56,15 +58,32 @@ namespace osu.Game.Screens.RankingV2.Argon
         [Resolved]
         private IBindable<PerformanceBreakdown?>? performance { get; set; }
 
+        [Resolved(CanBeNull = true)]
+        private EzResultsEnvironmentAnalysis? environmentAnalysis { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private EzResultsV2PreviewState? previewState { get; set; }
+
+        [Resolved(CanBeNull = true)]
+        private SkinEditorComponent? skinEditor { get; set; }
+
         [Resolved]
         private OsuColour colours { get; set; } = null!;
+
+        private EzResultsDisplayScoreBinder? displayScoreBinder;
+
+        public ArgonScoreStatisticsGrid()
+        {
+            AutoSizeAxes = Axes.Y;
+
+            // default size specifications must reside in constructor specifically so that users can customise them
+            // putting them in BDL will lead to user values getting overridden by defaults
+            Width = 610;
+        }
 
         [BackgroundDependencyLoader]
         private void load()
         {
-            AutoSizeAxes = Axes.Y;
-            Width = 600;
-
             InternalChild = new FillFlowContainer
             {
                 RelativeSizeAxes = Axes.X,
@@ -130,9 +149,22 @@ namespace osu.Game.Screens.RankingV2.Argon
         {
             base.LoadComplete();
 
+            displayScoreBinder = new EzResultsDisplayScoreBinder(environmentAnalysis, previewState, () => Schedule(updateScore));
+
             score.BindValueChanged(_ => updateScore(), true);
-            performance?.BindValueChanged(_ => setPerformanceValue(score.Value, performance.Value), true);
+            performance?.BindValueChanged(_ => setPerformanceValue(displayedScore(), performance.Value), true);
         }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            if (isDisposing)
+                displayScoreBinder?.Dispose();
+
+            base.Dispose(isDisposing);
+        }
+
+        private IScoreInfo displayedScore()
+            => EzResultsDisplayScore.Resolve(score.Value, environmentAnalysis, previewState, skinEditor);
 
         protected override void Update()
         {
@@ -143,7 +175,7 @@ namespace osu.Game.Screens.RankingV2.Argon
 
         private void updateScore()
         {
-            var newScore = score.Value;
+            var newScore = displayedScore();
 
             var ruleset = newScore.Ruleset.CreateInstance();
             var mods = newScore.Mods.ToMods(ruleset);
@@ -151,7 +183,8 @@ namespace osu.Game.Screens.RankingV2.Argon
             accuracyCell.Value = newScore.Accuracy.FormatAccuracy();
             accuracyCell.AccentColour = newScore.Accuracy == 1 ? ArgonTotalScorePanel.PERFECT_GRADIENT : null;
 
-            comboCell.Value = LocalisableString.Interpolate($"{newScore.MaxCombo}x");
+            comboCell.Value = newScore.MaxCombo.ToLocalisableString(@"N0");
+            comboCell.MaxValue = LocalisableString.Interpolate($@"{newScore.GetMaximumAchievableCombo():N0}x");
             comboCell.AccentColour = newScore.IsPerfect() ? ArgonTotalScorePanel.PERFECT_GRADIENT : null;
 
             setPerformanceValue(newScore, performance?.Value);
@@ -166,8 +199,9 @@ namespace osu.Game.Screens.RankingV2.Argon
                 {
                     Caption = s.DisplayName,
                     Value = s.Count.ToLocalisableString(@"N0"),
-                    BaseFontSize = 32,
-                    AccentColour = colours.ForHitResult(s.Result),
+                    ValueFontSize = 32,
+                    MaxValueFontSize = 20,
+                    AccentColour = s.Result == HitResult.Miss ? colours.Red1 : colours.ForHitResult(s.Result),
                 }).ToArray<Drawable>(),
             };
             basicStatsSecondRow.Content = new[]
@@ -176,7 +210,8 @@ namespace osu.Game.Screens.RankingV2.Argon
                 {
                     Caption = s.DisplayName,
                     Value = s.Count.ToLocalisableString(@"N0"),
-                    BaseFontSize = 32,
+                    ValueFontSize = 32,
+                    MaxValueFontSize = 20,
                     AccentColour = colours.ForHitResult(s.Result),
                 }).ToArray<Drawable>(),
             };
@@ -187,7 +222,8 @@ namespace osu.Game.Screens.RankingV2.Argon
                     Caption = s.DisplayName,
                     Value = s.Count.ToLocalisableString(@"N0"),
                     MaxValue = s.MaxCount?.ToLocalisableString(@"N0"),
-                    BaseFontSize = 28,
+                    ValueFontSize = 28,
+                    MaxValueFontSize = 16,
                 }).ToArray<Drawable>(),
             };
 
@@ -200,10 +236,23 @@ namespace osu.Game.Screens.RankingV2.Argon
             var ruleset = score.Ruleset.CreateInstance();
             var mods = score.Mods.Select(m => m.ToMod(ruleset)).ToArray();
             double? pp = performanceBreakdown?.Performance.Total ?? score.PP;
+            bool perfect = false;
 
             if (pp.HasValue)
             {
-                ppCell.Value = LocalisableString.Interpolate($@"{(int)Math.Round(pp.Value, MidpointRounding.AwayFromZero):N0}pp");
+                if (performanceBreakdown?.PerfectPerformance.Total is double maxPP)
+                {
+                    ppCell.Value = ((int)Math.Round(pp.Value, MidpointRounding.AwayFromZero)).ToLocalisableString(@"N0");
+                    ppCell.MaxValue = LocalisableString.Interpolate($@"{(int)Math.Round(maxPP, MidpointRounding.AwayFromZero):N0}pp");
+
+                    if (Precision.AlmostEquals(pp.Value, maxPP))
+                        perfect = true;
+                }
+                else
+                {
+                    ppCell.Value = LocalisableString.Interpolate($@"{(int)Math.Round(pp.Value, MidpointRounding.AwayFromZero):N0}pp");
+                    ppCell.MaxValue = null;
+                }
 
                 if (score.Beatmap?.Status.GrantsPerformancePoints() != true)
                 {
@@ -229,8 +278,11 @@ namespace osu.Game.Screens.RankingV2.Argon
             else
             {
                 ppCell.Value = "-";
+                ppCell.MaxValue = null;
                 ppCell.Alpha = 0.5f;
             }
+
+            ppCell.AccentColour = perfect ? ArgonTotalScorePanel.PERFECT_GRADIENT : null;
         }
 
         private static bool hasUnrankedMods(IEnumerable<Mod> modsToCheck, bool isLegacyScore)
@@ -249,7 +301,7 @@ namespace osu.Game.Screens.RankingV2.Argon
 
         #region IAnimatableSkinnable
 
-        [SettingSource(typeof(SkinnableComponentStrings), nameof(SkinnableComponentStrings.AnimationSequence))]
+        [SettingSource(typeof(SkinnableComponentStrings), nameof(SkinnableComponentStrings.ScreenAnimationGroup), nameof(SkinnableComponentStrings.ScreenAnimationGroupDescription))]
         public BindableInt GroupNumber { get; } = new BindableInt(2)
         {
             MinValue = 0,
@@ -267,7 +319,7 @@ namespace osu.Game.Screens.RankingV2.Argon
             foreach (var cell in this.ChildrenOfType<StatisticsCell>())
                 lastTransformStartTime = cell.StartAnimating(lastTransformStartTime) - cell_fade_in_overlap;
 
-            if (score.Value.Mods.Any())
+            if (displayedScore().Mods.Any())
                 lastTransformStartTime = modCell.StartAnimating(lastTransformStartTime);
 
             return lastTransformStartTime;
@@ -315,7 +367,8 @@ namespace osu.Game.Screens.RankingV2.Argon
                 }
             }
 
-            public float BaseFontSize { get; init; } = 36;
+            public float ValueFontSize { get; init; } = 36;
+            public float MaxValueFontSize { get; init; } = 20;
 
             private ColourInfo? accentColour { get; set; }
 
@@ -350,7 +403,7 @@ namespace osu.Game.Screens.RankingV2.Argon
                 RelativeSizeAxes = Axes.X;
                 // constant height ensures correctness of transition playback
                 // (no jumps from sudden autosize adjustments once components become present)
-                Height = BaseFontSize + (BaseFontSize - 12) + 2 * padding;
+                Height = ValueFontSize + (ValueFontSize - 12) + 2 * padding;
                 Shear = -OsuGame.SHEAR;
                 Padding = new MarginPadding { Right = padding, };
                 Margin = new MarginPadding { Bottom = padding, };
@@ -394,7 +447,8 @@ namespace osu.Game.Screens.RankingV2.Argon
                                 captionText = new OsuSpriteText
                                 {
                                     Text = Caption.ToUpper(),
-                                    Font = OsuFont.Default.With(size: BaseFontSize - 12, weight: FontWeight.Bold),
+                                    Blending = BlendingParameters.Additive,
+                                    Font = OsuFont.Default.With(size: ValueFontSize - 12, weight: FontWeight.Bold),
                                 },
                                 new FillFlowContainer
                                 {
@@ -408,13 +462,15 @@ namespace osu.Game.Screens.RankingV2.Argon
                                         {
                                             Anchor = Anchor.BottomLeft,
                                             Origin = Anchor.BottomLeft,
-                                            Font = OsuFont.Default.With(size: BaseFontSize),
+                                            Blending = BlendingParameters.Additive,
+                                            Font = OsuFont.Default.With(size: ValueFontSize),
                                         },
                                         maxValueText = new OsuSpriteText
                                         {
                                             Anchor = Anchor.BottomLeft,
                                             Origin = Anchor.BottomLeft,
-                                            Font = OsuFont.Default.With(size: BaseFontSize - 10),
+                                            Font = OsuFont.Default.With(size: MaxValueFontSize),
+                                            Blending = BlendingParameters.Additive,
                                             Margin = new MarginPadding { Bottom = 2 },
                                         },
                                     ],
@@ -442,7 +498,7 @@ namespace osu.Game.Screens.RankingV2.Argon
                 {
                     hoverLayer.Colour = AccentColour.Value.MultiplyAlpha(0.2f);
 
-                    backgroundBox.Colour = Interpolation.ValueAt(0.05, (ColourInfo)colourProvider.Background5, AccentColour.Value, 0, 1);
+                    backgroundBox.Colour = Interpolation.ValueAt(0.01, (ColourInfo)colourProvider.Background5, AccentColour.Value, 0, 1);
                     border.BorderThickness = 2;
                     border.BorderColour = AccentColour.Value;
                     captionText.Colour = valueText.Colour = maxValueText.Colour = ColourInfo.GradientVertical(AccentColour.Value.TopLeft, AccentColour.Value.BottomRight);

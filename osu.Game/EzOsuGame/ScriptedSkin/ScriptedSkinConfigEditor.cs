@@ -130,7 +130,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         }
 
         /// <summary>
-        /// 应用待处理的更改到脚本皮肤，并通知脚本与编辑器实时刷新预览。
+        /// 应用待处理的更改到脚本皮肤，并通知实现 <see cref="IScriptedSkinConfigAware"/> 的脚本及编辑器实时刷新预览。
         /// </summary>
         private void applyPendingChanges()
         {

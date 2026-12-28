@@ -10,6 +10,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
+using osu.Framework.Threading;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets;
@@ -107,10 +108,17 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         private Container blueprintHost = null!;
         private EzLayoutLayer? layoutLayer;
+        private EzLayoutContainer? hiddenCustomSongSelectContainer;
         private OsuScreen? liveScreen;
         private EzEditorSceneType scene = EzEditorSceneType.GameplayHud;
         private EzHUDLayer layer = EzHUDLayer.EzHud;
         private Guid dirtySkinId;
+        private SkinnableContainer? awaitingLoadTarget;
+        private readonly List<EzLayoutContainer> discardReloadWaitTargets = new List<EzLayoutContainer>();
+        private bool suppressEzLayoutPersist;
+        private int discardReloadWaitCount;
+        private int discardReloadGeneration;
+        private ScheduledDelegate? discardReloadClearDelegate;
 
         /// <summary>
         /// Pending skin HUD layout writes not yet flushed to disk.
@@ -164,7 +172,10 @@ namespace osu.Game.EzOsuGame.Edit.Components
         public void Apply(EzEditorSceneType scene, OsuScreen? screen, EzLayoutLayer? ezLayout, EzHUDLayer activeLayer)
         {
             if (!ReferenceEquals(liveScreen, screen))
+            {
                 resetSkinLayerTargetAlphas(liveScreen);
+                restoreCustomSongSelectContainerAlpha();
+            }
 
             if (!ReferenceEquals(layoutLayer, ezLayout))
             {
@@ -184,6 +195,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             liveScreen = screen;
             layer = EzSkinEditorLayerOptions.Normalize(scene, activeLayer);
 
+            resetDiscardPersistSuppression();
             applyVisibility();
         }
 
@@ -194,7 +206,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
             applyHudLayerVisibility();
         }
 
-        public void DetachLiveTargets() => Apply(scene, null, null, layer);
+        public void DetachLiveTargets()
+        {
+            resetDiscardPersistSuppression();
+            clearAwaitingLoadTarget();
+            Apply(scene, null, null, layer);
+        }
 
         private void onLayoutTargetsChanged()
         {
@@ -202,6 +219,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 return;
 
             // 容器往往在第一次套用显隐之后才出现。下拉值没有再变，必须在这里按当前开关重刷。
+            resetDiscardPersistSuppression();
             Scheduler.AddOnce(refreshAfterLayoutTargetsChanged);
         }
 
@@ -217,6 +235,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 return;
 
             CurrentRuleset = newRuleset;
+            resetDiscardPersistSuppression();
             refreshBlueprints();
         }
 
@@ -237,10 +256,17 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 return;
             }
 
-            foreach (var target in EnumerateTargets())
-                blueprintHost.Add(scene == EzEditorSceneType.SongSelectCard
-                    ? new SongSelectCardBlueprintContainer(target, selectedComponents, PersistLayoutToCurrentSkin)
-                    : new EzSkinEditorHudBlueprintContainer(target, selectedComponents, PersistLayoutToCurrentSkin));
+            foreach (var target in enumerateBlueprintTargets())
+            {
+                GlobalSkinnableContainerLookup? lookup = (target as SkinnableContainer)?.Lookup ?? ActiveTarget?.Lookup;
+
+                if (lookup != null)
+                {
+                    blueprintHost.Add(scene == EzEditorSceneType.SongSelectCard
+                        ? new SongSelectCardBlueprintContainer(target, lookup, selectedComponents, PersistLayoutToCurrentSkin)
+                        : new EzSkinEditorHudBlueprintContainer(target, lookup, selectedComponents, PersistLayoutToCurrentSkin));
+                }
+            }
 
             rebuildChangeHandler();
             ActiveTargetChanged?.Invoke();
@@ -252,25 +278,56 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// </summary>
         private void rebuildChangeHandler()
         {
-            if (ChangeHandler != null)
-            {
-                ChangeHandler.OnStateChange -= persistActiveTarget;
-                ChangeHandler.Dispose();
-                ChangeHandler = null;
-            }
+            disposeChangeHandler();
+            clearAwaitingLoadTarget();
 
             SkinnableContainer? target = ActiveTarget;
 
             if (target == null)
                 return;
 
-            var handler = new SkinEditorChangeHandler(target);
+            if (!target.ComponentsLoaded)
+            {
+                awaitingLoadTarget = target;
+                awaitingLoadTarget.OnComponentsLoaded += onAwaitingTargetLoaded;
+                return;
+            }
+
+            var handler = SkinEditorChangeHandler.ForContainer(target);
             // Official editor only marks layoutDirty when CanUndo becomes true. Capture the live
             // container into the session cache (no disk) so scene switches can reload the same edits.
             handler.OnStateChange += persistActiveTarget;
             handler.CanUndo.BindValueChanged(v => raiseStateChange());
             handler.CanRedo.BindValueChanged(_ => raiseStateChange());
             ChangeHandler = handler;
+        }
+
+        private void disposeChangeHandler()
+        {
+            if (ChangeHandler == null)
+                return;
+
+            ChangeHandler.OnStateChange -= persistActiveTarget;
+            ChangeHandler.Dispose();
+            ChangeHandler = null;
+        }
+
+        private void onAwaitingTargetLoaded(Drawable drawable)
+        {
+            if (!ReferenceEquals(drawable, awaitingLoadTarget))
+                return;
+
+            clearAwaitingLoadTarget();
+            refreshBlueprints();
+        }
+
+        private void clearAwaitingLoadTarget()
+        {
+            if (awaitingLoadTarget == null)
+                return;
+
+            awaitingLoadTarget.OnComponentsLoaded -= onAwaitingTargetLoaded;
+            awaitingLoadTarget = null;
         }
 
         /// <summary>
@@ -339,26 +396,112 @@ namespace osu.Game.EzOsuGame.Edit.Components
         public void DiscardPendingLayouts()
         {
             DiscardPendingSkinLayoutSave();
+            disposeChangeHandler();
+            clearAwaitingLoadTarget();
+            clearDiscardReloadWait();
+            suppressEzLayoutPersist = true;
             layoutLayer?.DiscardPendingLayouts();
 
-            if (layoutLayer != null)
-            {
-                foreach (var container in layoutLayer.LayoutContainers.ToArray())
-                    container.LoadFromStore();
-            }
+            EzLayoutContainer[] containers = layoutLayer?.LayoutContainers.ToArray() ?? Array.Empty<EzLayoutContainer>();
+
+            if (CustomSongSelectContainer is { } customContainer)
+                containers = containers.Append(customContainer).ToArray();
+
+            foreach (var container in containers)
+                container.LoadFromStore();
 
             if (scene == EzEditorSceneType.SongSelectCard && liveScreen is { IsLoaded: true })
             {
-                var containers = liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray();
+                var cardContainers = liveScreen.ChildrenOfType<EzLayoutContainer>().ToArray();
 
-                foreach (var container in containers)
+                foreach (var container in cardContainers)
                     container.Store.DiscardPending(container.LayoutFile);
 
-                foreach (var container in containers.Where(c => c.ComponentsLoaded))
+                foreach (var container in cardContainers.Where(c => c.ComponentsLoaded))
                     container.LoadFromStore();
             }
 
             refreshBlueprints();
+            waitForDiscardReloads(containers);
+        }
+
+        private void waitForDiscardReloads(EzLayoutContainer[] containers)
+        {
+            discardReloadWaitCount = 0;
+
+            foreach (var container in containers)
+            {
+                if (container.ComponentsLoaded)
+                    continue;
+
+                discardReloadWaitCount++;
+                discardReloadWaitTargets.Add(container);
+                container.OnComponentsLoaded += onDiscardReloadCompleted;
+            }
+
+            if (discardReloadWaitCount == 0)
+                finishDiscardReload();
+        }
+
+        private void onDiscardReloadCompleted(Drawable drawable)
+        {
+            if (drawable is SkinnableContainer container)
+            {
+                container.OnComponentsLoaded -= onDiscardReloadCompleted;
+                discardReloadWaitTargets.RemoveAll(target => ReferenceEquals(target, container));
+            }
+
+            if (--discardReloadWaitCount > 0)
+                return;
+
+            finishDiscardReload();
+        }
+
+        private void finishDiscardReload()
+        {
+            int generation = discardReloadGeneration;
+            unbindDiscardReloadWaitTargets();
+            refreshBlueprints();
+            // Keep suppress through this rebuild so the restored layout is not written back into pending.
+            cancelDiscardReloadClearDelegate();
+            discardReloadClearDelegate = Scheduler.Add(() => clearSuppressIfCurrent(generation));
+        }
+
+        private void clearSuppressIfCurrent(int generation)
+        {
+            if (generation != discardReloadGeneration)
+                return;
+
+            suppressEzLayoutPersist = false;
+            discardReloadClearDelegate = null;
+        }
+
+        private void resetDiscardPersistSuppression()
+        {
+            suppressEzLayoutPersist = false;
+            clearDiscardReloadWait();
+        }
+
+        private void clearDiscardReloadWait()
+        {
+            cancelDiscardReloadClearDelegate();
+            unbindDiscardReloadWaitTargets();
+            discardReloadGeneration++;
+        }
+
+        private void unbindDiscardReloadWaitTargets()
+        {
+            foreach (var container in discardReloadWaitTargets)
+                container.OnComponentsLoaded -= onDiscardReloadCompleted;
+
+            discardReloadWaitTargets.Clear();
+            discardReloadWaitCount = 0;
+        }
+
+        private void cancelDiscardReloadClearDelegate()
+        {
+            discardReloadClearDelegate?.Cancel();
+            discardReloadClearDelegate = null;
         }
 
         /// <summary>
@@ -384,6 +527,14 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             if (EzSkinEditorLayerOptions.UsesEzLayoutStore(layer))
             {
+                // A custom song select screen keeps its own song select HUD container, separate from the solo layout.
+                if (scene == EzEditorSceneType.SongSelectHud && CustomSongSelectContainer is { } customContainer)
+                {
+                    yield return customContainer;
+
+                    yield break;
+                }
+
                 if (layoutLayer == null)
                     yield break;
 
@@ -490,7 +641,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         public void CutSelection()
         {
-            if (selectedComponents.Count == 0)
+            if (selectedComponents.Count == 0 || ActiveComponentTarget is not { } target)
                 return;
 
             CopySelection();
@@ -498,7 +649,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             ChangeHandler?.BeginChange();
 
             foreach (var item in selectedComponents.ToArray())
-                ActiveTarget?.Remove(item, true);
+                target.Remove(item, true);
 
             ChangeHandler?.EndChange();
 
@@ -519,8 +670,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (drawableInfo == null)
                 return;
 
-            SkinnableContainer? target = ActiveTarget;
-            if (target == null)
+            if (ActiveComponentTarget is not { } target)
                 return;
 
             ChangeHandler?.BeginChange();
@@ -539,7 +689,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     continue;
                 }
 
-                // Pasted components carry their own transform, so placement must not reset it.
+                // Pasted components carry their serialised transform, so placement must not reset it.
                 if (EzSkinEditorContainerPlacement.TryPlace(target, serialisable, false))
                     selectedComponents.Add(serialisable);
                 else
@@ -585,6 +735,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
             else
                 persistActiveTarget();
 
+            if (CustomSongSelectContainer is { } customContainer)
+                persistTarget(customContainer);
+
             if (!HasPendingSkinLayoutSave || liveScreen is not { IsLoaded: true })
                 return;
 
@@ -596,7 +749,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             if (target is EzLayoutContainer ezLayout)
             {
-                if (!ezLayout.ComponentsLoaded)
+                if (suppressEzLayoutPersist || !ezLayout.ComponentsLoaded)
                     return;
 
                 ezLayout.Store.Capture(ezLayout);
@@ -627,6 +780,34 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// layer has no editable container. Used as the dependency source for library previews.
         /// </summary>
         public SkinnableContainer? ActiveTarget => EnumerateTargets().FirstOrDefault();
+
+        /// <summary>The HUD container of the custom song select screen being edited, if any.</summary>
+        public EzLayoutContainer? CustomSongSelectContainer => IEzCustomSongSelectHudScreen.From(liveScreen)?.SongSelectHudContainer;
+
+        /// <summary>Component types offered by the custom song select screen being edited, if any.</summary>
+        public IReadOnlyList<Type>? CustomSongSelectComponentTypes => IEzCustomSongSelectHudScreen.From(liveScreen)?.SongSelectHudComponentTypes;
+
+        public ISerialisableDrawableContainer? ActiveComponentTarget
+        {
+            get
+            {
+                if (ActiveTarget is EzLayoutContainer { ResultsPageType: EzResultsPageType.EzV2 } && layoutLayer?.ActiveResultsPage is { } page)
+                    return page;
+
+                return ActiveTarget;
+            }
+        }
+
+        private IEnumerable<ISerialisableDrawableContainer> enumerateBlueprintTargets()
+        {
+            foreach (var target in EnumerateTargets())
+            {
+                if (target is EzLayoutContainer { ResultsPageType: EzResultsPageType.EzV2 } && layoutLayer?.ActiveResultsPage is { } page)
+                    yield return page;
+                else
+                    yield return target;
+            }
+        }
 
         /// <summary>
         /// The ruleset active in the editor; drives which library (global / mode) can be edited.
@@ -660,18 +841,24 @@ namespace osu.Game.EzOsuGame.Edit.Components
         /// </param>
         public bool TryPlaceComponent(ISerialisableDrawable component, bool applyDefaults = true)
         {
-            SkinnableContainer? target = ActiveTarget;
+            ISerialisableDrawableContainer? target = ActiveComponentTarget;
 
             if (target == null || !isAllowedInActiveLayer(component.GetType()))
                 return false;
 
+            ChangeHandler?.BeginChange();
+
             if (!EzSkinEditorContainerPlacement.TryPlace(target, component, applyDefaults))
+            {
+                ChangeHandler?.EndChange();
                 return false;
+            }
 
             selectedComponents.Clear();
             selectedComponents.Add(component);
 
-            persistTarget(target);
+            persistActiveTarget();
+            ChangeHandler?.EndChange();
             return true;
         }
 
@@ -684,6 +871,36 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             // 全开/全关对标官方编辑器：只有「隐藏 HUD」层才整体隐藏，切层不影响其它层显隐。
             layoutLayer?.EditorHidden = !LayerVisible.Value;
+
+            EzLayoutContainer? customContainer = CustomSongSelectContainer;
+
+            if (hiddenCustomSongSelectContainer != null && !ReferenceEquals(hiddenCustomSongSelectContainer, customContainer))
+                restoreCustomSongSelectContainerAlpha();
+
+            if (customContainer == null)
+                return;
+
+            if (LayerVisible.Value)
+            {
+                if (ReferenceEquals(hiddenCustomSongSelectContainer, customContainer))
+                    restoreCustomSongSelectContainerAlpha();
+                else
+                    customContainer.Alpha = 1;
+            }
+            else
+            {
+                hiddenCustomSongSelectContainer = customContainer;
+                customContainer.Alpha = 0;
+            }
+        }
+
+        private void restoreCustomSongSelectContainerAlpha()
+        {
+            if (hiddenCustomSongSelectContainer == null)
+                return;
+
+            hiddenCustomSongSelectContainer.Alpha = 1;
+            hiddenCustomSongSelectContainer = null;
         }
 
         private void applyHudLayerVisibility()
@@ -720,8 +937,10 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             base.Dispose(isDisposing);
 
-            ChangeHandler?.Dispose();
-            ChangeHandler = null;
+            disposeChangeHandler();
+            clearAwaitingLoadTarget();
+            resetDiscardPersistSuppression();
+            restoreCustomSongSelectContainerAlpha();
 
             if (layoutLayer != null)
             {
@@ -733,10 +952,11 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private partial class SongSelectCardBlueprintContainer : EzSkinEditorHudBlueprintContainer
         {
             public SongSelectCardBlueprintContainer(
-                SkinnableContainer targetContainer,
+                ISerialisableDrawableContainer targetContainer,
+                GlobalSkinnableContainerLookup targetLookup,
                 BindableList<ISerialisableDrawable> selection,
                 Action? onLayoutMutated = null)
-                : base(targetContainer, selection, onLayoutMutated)
+                : base(targetContainer, targetLookup, selection, onLayoutMutated)
             {
             }
 

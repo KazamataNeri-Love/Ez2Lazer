@@ -55,6 +55,14 @@ namespace osu.Game.EzOsuGame.UserInterface
 
         public void ApplyToFilterCriteria(FilterCriteria criteria)
         {
+            if (keyModeOverride != null)
+            {
+                if (SelectedModeIds.Count > 0)
+                    keyModeOverride.Apply(criteria, SelectedModeIds);
+
+                return;
+            }
+
             int rulesetId = ruleset.Value.OnlineID;
             var modes = GetSelectedModeValues(rulesetId, SelectedModeIds);
 
@@ -77,10 +85,20 @@ namespace osu.Game.EzOsuGame.UserInterface
             }
         }
 
+        public void ApplyOverride(FilterControlKeyModeOverride? overrideSpec)
+        {
+            keyModeOverride = overrideSpec;
+
+            if (IsLoaded)
+                applyCurrentFilter();
+        }
+
         private readonly BindableBool isMultiSelectMode = new BindableBool(true);
         private Bindable<string> persistedSelections = null!;
+        private readonly Bindable<string> currentSelection = new Bindable<string>();
         private Dictionary<int, HashSet<string>> selectionsByRuleset = new Dictionary<int, HashSet<string>>();
         private bool isWritingConfig;
+        private FilterControlKeyModeOverride? keyModeOverride;
 
         private ShearedButton labelButton = null!;
         private ShearedCsModeTabControl tabControl = null!;
@@ -91,7 +109,7 @@ namespace osu.Game.EzOsuGame.UserInterface
         [Resolved]
         private IBindable<RulesetInfo> ruleset { get; set; } = null!;
 
-        public IBindable<string> Current => persistedSelections;
+        public IBindable<string> Current => currentSelection;
 
         public HashSet<string> SelectedModeIds { get; } = new HashSet<string>();
 
@@ -148,24 +166,60 @@ namespace osu.Game.EzOsuGame.UserInterface
 
             persistedSelections = ezConfig.GetBindable<string>(Ez2Setting.EzSelectCsMode);
             selectionsByRuleset = EzSelectCsModePersistence.Parse(persistedSelections.Value);
-            persistedSelections.BindValueChanged(onPersistedSelectionsChanged);
-
-            ruleset.BindValueChanged(onRulesetChanged, true);
-            isMultiSelectMode.BindValueChanged(_ => commitSelection(copySelection()));
 
             tabControl.SelectionChanged = commitSelection;
             tabControl.IsMultiSelectMode = true;
+
+            // Populate initial state on the load thread without subscribing yet;
+            // concurrent update-thread bindable changes would otherwise mutate children while an ancestor is still loading.
+            applyCurrentFilter();
         }
 
-        private void onRulesetChanged(ValueChangedEvent<RulesetInfo> e) => applyRuleset(e.NewValue.OnlineID);
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            selectionsByRuleset = EzSelectCsModePersistence.Parse(persistedSelections.Value);
+            persistedSelections.BindValueChanged(onPersistedSelectionsChanged);
+            ruleset.BindValueChanged(onRulesetChanged, true);
+            isMultiSelectMode.BindValueChanged(_ => commitSelection(copySelection()));
+        }
+
+        private void onRulesetChanged(ValueChangedEvent<RulesetInfo> e) => applyCurrentFilter();
 
         private void onPersistedSelectionsChanged(ValueChangedEvent<string> e)
         {
-            if (isWritingConfig)
+            if (isWritingConfig || keyModeOverride != null)
                 return;
 
             selectionsByRuleset = EzSelectCsModePersistence.Parse(e.NewValue);
+            applyCurrentFilter();
+        }
+
+        private void applyCurrentFilter()
+        {
+            if (keyModeOverride != null)
+            {
+                applyOverride();
+                return;
+            }
+
             applyRuleset(ruleset.Value.OnlineID);
+        }
+
+        private void applyOverride()
+        {
+            Show();
+            labelButton.Text = keyModeOverride!.Label;
+
+            var validIds = keyModeOverride.Items.Select(item => item.Id).ToHashSet();
+            var stored = parseOverrideSelection(keyModeOverride.PersistedSelection?.Value);
+            stored.IntersectWith(validIds);
+
+            replaceSelection(stored);
+            tabControl.UpdateItems(keyModeOverride.Items);
+            tabControl.UpdateTabItemUI(SelectedModeIds);
+            publishSelection();
         }
 
         private void applyRuleset(int rulesetId)
@@ -174,6 +228,7 @@ namespace osu.Game.EzOsuGame.UserInterface
             {
                 Hide();
                 replaceSelection(new HashSet<string>());
+                publishSelection();
                 return;
             }
 
@@ -187,11 +242,20 @@ namespace osu.Game.EzOsuGame.UserInterface
             replaceSelection(stored);
             tabControl.UpdateForRuleset(rulesetId);
             tabControl.UpdateTabItemUI(SelectedModeIds);
+            publishSelection();
         }
 
         private void commitSelection(HashSet<string> modes)
         {
             replaceSelection(modes);
+
+            if (keyModeOverride != null)
+            {
+                writeOverrideConfig();
+                tabControl.UpdateTabItemUI(SelectedModeIds);
+                publishSelection();
+                return;
+            }
 
             int rulesetId = ruleset.Value.OnlineID;
 
@@ -208,6 +272,30 @@ namespace osu.Game.EzOsuGame.UserInterface
 
             writeConfig();
             tabControl.UpdateTabItemUI(SelectedModeIds);
+            publishSelection();
+        }
+
+        private void writeOverrideConfig()
+        {
+            if (keyModeOverride?.PersistedSelection == null)
+                return;
+
+            isWritingConfig = true;
+            keyModeOverride.PersistedSelection.Value = string.Join(",", SelectedModeIds.OrderBy(x => x, StringComparer.Ordinal));
+            isWritingConfig = false;
+        }
+
+        private void publishSelection()
+        {
+            currentSelection.Value = string.Join(",", SelectedModeIds.OrderBy(x => x, StringComparer.Ordinal));
+        }
+
+        private static HashSet<string> parseOverrideSelection(string? raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return new HashSet<string>();
+
+            return raw.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         }
 
         private void writeConfig()
@@ -232,6 +320,8 @@ namespace osu.Game.EzOsuGame.UserInterface
         {
             private HashSet<string> displayedSelection = new HashSet<string>();
             private int currentRulesetId = -1;
+            private string? currentOverrideKey;
+            private readonly Dictionary<string, string> labelsById = new Dictionary<string, string>();
 
             public bool IsMultiSelectMode { get; set; }
 
@@ -260,19 +350,36 @@ namespace osu.Game.EzOsuGame.UserInterface
 
             public void UpdateForRuleset(int rulesetId)
             {
-                if (currentRulesetId == rulesetId && Items.Any())
+                if (currentRulesetId == rulesetId && currentOverrideKey == null && Items.Any())
                     return;
 
                 currentRulesetId = rulesetId;
+                currentOverrideKey = null;
+                labelsById.Clear();
 
                 var keyModes = GetModesForRuleset(rulesetId);
+                UpdateItems(keyModes.Select(v => new FilterControlKeyModeItem(v.ToString(), v.ToString())).ToList(), force: true);
+            }
+
+            public void UpdateItems(IReadOnlyList<FilterControlKeyModeItem> items, bool force = false)
+            {
+                string itemsKey = string.Join(",", items.Select(item => item.Id));
+
+                if (!force && currentOverrideKey == itemsKey && Items.Any())
+                    return;
+
+                currentOverrideKey = itemsKey;
+                labelsById.Clear();
+
+                foreach (var item in items)
+                    labelsById[item.Id] = item.Label;
 
                 TabContainer.Clear();
-                Items = keyModes.Select(v => v.ToString()).ToList();
+                Items = items.Select(item => item.Id).ToList();
 
                 Schedule(() =>
                 {
-                    int count = keyModes.Count;
+                    int count = items.Count;
 
                     if (count > 0)
                     {
@@ -298,7 +405,8 @@ namespace osu.Game.EzOsuGame.UserInterface
 
             protected override TabItem<string> CreateTabItem(string value)
             {
-                var tabItem = new ShearedCsModeTabItem(value);
+                string label = labelsById.GetValueOrDefault(value, value);
+                var tabItem = new ShearedCsModeTabItem(value, label);
                 tabItem.Clicked += onTabItemClicked;
                 return tabItem;
             }
@@ -329,7 +437,7 @@ namespace osu.Game.EzOsuGame.UserInterface
 
                 public event Action<string>? Clicked;
 
-                public ShearedCsModeTabItem(string value)
+                public ShearedCsModeTabItem(string value, string label)
                     : base(value)
                 {
                     CornerRadius = ShearedButton.CORNER_RADIUS;
@@ -344,7 +452,7 @@ namespace osu.Game.EzOsuGame.UserInterface
                         },
                         text = new OsuSpriteText
                         {
-                            Text = value,
+                            Text = label,
                             Margin = new MarginPadding
                                 { Horizontal = 10f, Vertical = 7f },
                             Font = OsuFont.Style.Body.With(weight: FontWeight.SemiBold),
@@ -366,7 +474,7 @@ namespace osu.Game.EzOsuGame.UserInterface
                 protected override void LoadComplete()
                 {
                     base.LoadComplete();
-                    if (Width > 40) Width = 40;
+                    if (Width > 48) Width = 48;
                 }
 
                 public void UpdateButton(bool isSelected)

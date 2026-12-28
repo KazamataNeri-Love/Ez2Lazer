@@ -7,6 +7,7 @@ using NUnit.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions;
 using osu.Framework.Extensions.TypeExtensions;
+using osu.Framework.Graphics;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
@@ -91,7 +92,7 @@ namespace osu.Game.Tests.Visual.Navigation
         {
             var getOriginalPlayer = playToResults();
 
-            AddStep("attempt to retry", () => ((ResultsScreen)Game.ScreenStack.CurrentScreen).ChildrenOfType<HotkeyRetryOverlay>().First().Action());
+            AddStep("attempt to retry", () => ((Drawable)Game.ScreenStack.CurrentScreen).ChildrenOfType<HotkeyRetryOverlay>().First().Action());
             AddUntilStep("wait for player", () => Game.ScreenStack.CurrentScreen != getOriginalPlayer() && Game.ScreenStack.CurrentScreen is Player);
         }
 
@@ -370,7 +371,7 @@ namespace osu.Game.Tests.Visual.Navigation
         private Func<Player> playToResults()
         {
             var player = playToCompletion();
-            AddUntilStep("wait for results", () => (Game.ScreenStack.CurrentScreen as ResultsScreen)?.IsLoaded == true);
+            AddUntilStep("wait for results", () => ResultsScreenTestHelper.IsResultsScreenLoaded(Game.ScreenStack.CurrentScreen));
             return player;
         }
 

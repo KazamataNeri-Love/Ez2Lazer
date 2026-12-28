@@ -59,6 +59,7 @@ namespace osu.Game.Screens.Select
         private IBindable<StarDifficulty>? starDifficultyBindable;
         private CancellationTokenSource? starDifficultyCancellationSource;
         private StarDifficulty lastStarDifficulty;
+        private double? selectedReadoutStar;
 
         private EzDisplayKps ezDisplayKps = null!;
         // private EzDisplayKpc ezDisplayKpc = null!;
@@ -79,12 +80,16 @@ namespace osu.Game.Screens.Select
         private string? scratchText;
 
         private Bindable<EzMaterialUiMode> materialUiMode = null!;
+        private Bindable<bool> useEzPanelColours = null!;
 
         [Resolved]
         private Ez2ConfigManager ezConfig { get; set; } = null!;
 
         [Resolved]
         private EzAnalysisCache ezAnalysisCache { get; set; } = null!;
+
+        [Resolved]
+        private OsuColour colours { get; set; } = null!;
 
         [Resolved]
         private IRulesetStore rulesets { get; set; } = null!;
@@ -131,7 +136,7 @@ namespace osu.Game.Screens.Select
             Height = HEIGHT;
 
             materialUiMode = ezConfig.GetBindable<EzMaterialUiMode>(Ez2Setting.MaterialUiMode);
-
+            useEzPanelColours = ezConfig.GetBindable<bool>(Ez2Setting.SongSelectUseEzPanelColours);
             Container colourOverlays;
 
             Content.Children = new Drawable[]
@@ -449,6 +454,7 @@ namespace osu.Game.Screens.Select
             }
 
             displaySR.Current.Value = values.SkillStar;
+            selectedReadoutStar = values.Star;
 
             if (values.SkillStar is null)
                 displaySR.Hide();
@@ -476,6 +482,7 @@ namespace osu.Game.Screens.Select
             localRank.Beatmap = null;
             clearStarDifficultyBinding();
             lastStarDifficulty = default;
+            selectedReadoutStar = null;
             storedOfficialOverride = null;
             storedReloadGeneration++;
 
@@ -730,15 +737,21 @@ namespace osu.Game.Screens.Select
             if (mainFill.Margin.Left != mainFillLeftMargin)
                 mainFill.Margin = new MarginPadding { Left = mainFillLeftMargin };
 
-            // Ruleset-supplied accent (e.g. BMS lamp colour) wins; otherwise fall back to the
-            // standard star-rating colour. The numeric star-counter always tracks the star spectrum
-            // so the "stars" graphic itself reads as difficulty regardless of what tinted the panel.
+            // A local grade colours the panel accent. A neutral grey makes panels without a local grade distinct.
             // `beatmap` resolves through Item!.Model, so guard against the pool-recycled state where
             // Item is null (FreeAfterUse) — accessing `beatmap` there throws NRE.
             var starColour = starRatingDisplay.DisplayedDifficultyColour;
-            var diffColour = Item != null
-                ? accentColourProvider?.GetAccentColourFor(beatmap) ?? starColour
-                : starColour;
+            bool useEzColours = useEzPanelColours.Value;
+
+            var diffColour = starColour;
+
+            if (Item != null)
+            {
+                if (useEzColours)
+                    diffColour = localRank.CurrentRank is { } rank ? OsuColour.ForRank(rank) : OsuColour.Gray(0.5f);
+                else
+                    diffColour = accentColourProvider?.GetAccentColourFor(beatmap) ?? starColour;
+            }
 
             if (starCounter.Colour != starColour)
                 starCounter.Colour = starColour;

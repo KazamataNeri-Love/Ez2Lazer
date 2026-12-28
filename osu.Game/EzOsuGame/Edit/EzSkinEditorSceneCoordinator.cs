@@ -7,10 +7,12 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Screens;
 using osu.Game.EzOsuGame.Edit.Screens;
 using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.Screens.Ranking;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Graphics.Containers;
 using osu.Game.Screens;
 using osu.Game.Screens.Play;
+using osu.Game.Screens.Ranking;
 using osu.Game.Screens.Select;
 
 namespace osu.Game.EzOsuGame.Edit
@@ -40,9 +42,21 @@ namespace osu.Game.EzOsuGame.Edit
         private Player? boundPlayer;
         private SongSelect? boundSongSelect;
         private EzSkinEditorSongSelectCardPreviewScreen? boundSongSelectCardPreview;
+        private OsuScreen? boundCustomSongSelect;
         private EzSkinEditorPreviewManiaScreen? boundFullMapPreview;
         private EzSkinEditorBeatmapComposePreviewScreen? boundBeatmapCompose;
-        private OsuScreen? boundResults;
+        private readonly EzResultsEditorPreviewBinding resultsPreview = new EzResultsEditorPreviewBinding();
+        private OsuScreen? boundResultsScreen;
+
+        private OsuScreen? boundResults
+        {
+            get => boundResultsScreen;
+            set
+            {
+                boundResultsScreen = value;
+                resultsPreview.Bind(value);
+            }
+        }
         private EzVisualizerScreen? boundMusicPlayer;
 
         private Drawable? hiddenStoryboard;
@@ -145,7 +159,7 @@ namespace osu.Game.EzOsuGame.Edit
                         return;
 
                     case EzEditorSceneType.ResultsHud:
-                        if (current is { IsLoaded: true } results && EzSkinEditorSceneRegistry.IsResultsScreen(results.GetType()) && !ReferenceEquals(boundResults, results))
+                        if (isResultsScreen(current) && current is { IsLoaded: true } results && !ReferenceEquals(boundResults, results))
                             bindResults(results);
                         return;
 
@@ -157,6 +171,8 @@ namespace osu.Game.EzOsuGame.Edit
 
                 if (current is SongSelect songSelect && songSelect.IsLoaded && !ReferenceEquals(boundSongSelect, songSelect))
                     bindSongSelect(songSelect);
+                else if (IEzCustomSongSelectHudScreen.From(current) != null && current is { IsLoaded: true } customSongSelect && !ReferenceEquals(boundCustomSongSelect, customSongSelect))
+                    bindCustomSongSelect(customSongSelect);
 
                 return;
             }
@@ -181,12 +197,7 @@ namespace osu.Game.EzOsuGame.Edit
             forceEndSceneLoading();
 
             restorePlayerChrome();
-            boundPlayer = null;
-            boundSongSelect = null;
-            boundFullMapPreview = null;
-            boundBeatmapCompose = null;
-            boundResults = null;
-            boundMusicPlayer = null;
+            clearBoundScreens();
             workspace.SetSceneHost(null);
             scalingContainer.SetCustomRect(null);
         }
@@ -211,12 +222,8 @@ namespace osu.Game.EzOsuGame.Edit
 
         private void bindGameplay(Player player)
         {
+            clearBoundScreens();
             boundPlayer = player;
-            boundSongSelect = null;
-            boundFullMapPreview = null;
-            boundBeatmapCompose = null;
-            boundResults = null;
-            boundMusicPlayer = null;
 
             // Gameplay may have pushed its own beatmap background before the editor opened.
             player.DetachOwnedBackground();
@@ -239,16 +246,10 @@ namespace osu.Game.EzOsuGame.Edit
             // running gameplay is ended first (via the screen runner), so song select binds against
             // the game's own mods state instead of a live player's leased bindables.
             restorePlayerChrome();
-            boundPlayer = null;
-            boundSongSelectCardPreview = null;
-            boundFullMapPreview = null;
-            boundBeatmapCompose = null;
-            boundResults = null;
-            boundMusicPlayer = null;
+            clearBoundScreens();
             workspace.SetSceneHost(null);
             updateScreenSizing();
 
-            boundSongSelect = null;
             workspace.BindHudToTarget(null, layoutLayer);
             beginSceneLoading();
             enterSongSelect();
@@ -288,10 +289,7 @@ namespace osu.Game.EzOsuGame.Edit
         private void presentFullMapPreview()
         {
             restorePlayerChrome();
-            boundPlayer = null;
-            boundSongSelect = null;
-            boundResults = null;
-            boundMusicPlayer = null;
+            clearBoundScreens();
             workspace.SetSceneHost(null);
             workspace.BindHudToTarget(null, layoutLayer);
             updateScreenSizing();
@@ -319,7 +317,7 @@ namespace osu.Game.EzOsuGame.Edit
             workspace.BindHudToTarget(null, layoutLayer);
             updateScreenSizing();
 
-            if (getCurrentScreen() is OsuScreen { IsLoaded: true } existing && EzSkinEditorSceneRegistry.IsResultsScreen(existing.GetType()))
+            if (getCurrentScreen() is OsuScreen { IsLoaded: true } existing && isResultsScreen(existing))
             {
                 bindResults(existing);
                 return;
@@ -350,11 +348,7 @@ namespace osu.Game.EzOsuGame.Edit
         private void presentBeatmapCompose()
         {
             restorePlayerChrome();
-            boundPlayer = null;
-            boundSongSelect = null;
-            boundFullMapPreview = null;
-            boundResults = null;
-            boundMusicPlayer = null;
+            clearBoundScreens();
             workspace.SetSceneHost(null);
             workspace.BindHudToTarget(null, layoutLayer);
             updateScreenSizing();
@@ -375,6 +369,7 @@ namespace osu.Game.EzOsuGame.Edit
 
         private void bindBeatmapCompose(EzSkinEditorBeatmapComposePreviewScreen composeScreen)
         {
+            clearBoundScreens();
             boundBeatmapCompose = composeScreen;
             updateScreenSizing();
             tryCompleteSceneLoading(composeScreen);
@@ -382,18 +377,26 @@ namespace osu.Game.EzOsuGame.Edit
 
         private void bindFullMapPreview(EzSkinEditorPreviewManiaScreen maniaScreen)
         {
+            clearBoundScreens();
             boundFullMapPreview = maniaScreen;
             updateScreenSizing();
             tryCompleteSceneLoading(maniaScreen);
         }
 
+        private void bindCustomSongSelect(OsuScreen customSongSelect)
+        {
+            clearBoundScreens();
+            boundCustomSongSelect = customSongSelect;
+
+            workspace.BindHudToTarget(customSongSelect, layoutLayer);
+            updateScreenSizing();
+            tryCompleteSceneLoading(customSongSelect);
+        }
+
         private void bindSongSelect(SongSelect songSelect)
         {
+            clearBoundScreens();
             boundSongSelect = songSelect;
-            boundFullMapPreview = null;
-            boundBeatmapCompose = null;
-            boundResults = null;
-            boundMusicPlayer = null;
 
             // The skin layer HUD is only reached for temporary visibility; only the Ez layout
             // container contributes editable targets.
@@ -406,7 +409,9 @@ namespace osu.Game.EzOsuGame.Edit
         private void bindResults(OsuScreen results)
         {
             boundResults = results;
+            boundPlayer = null;
             boundSongSelect = null;
+            boundCustomSongSelect = null;
             boundFullMapPreview = null;
             boundBeatmapCompose = null;
             boundMusicPlayer = null;
@@ -415,13 +420,13 @@ namespace osu.Game.EzOsuGame.Edit
             tryCompleteSceneLoading(results);
         }
 
+        private static bool isResultsScreen(OsuScreen? screen) => screen is ResultsScreen or EzSoloResultsScreenV2
+                                                                  || EzSkinEditorSceneRegistry.IsResultsScreen(screen?.GetType());
+
         private void bindMusicPlayer(EzVisualizerScreen musicPlayer)
         {
+            clearBoundScreens();
             boundMusicPlayer = musicPlayer;
-            boundSongSelect = null;
-            boundFullMapPreview = null;
-            boundBeatmapCompose = null;
-            boundResults = null;
             workspace.BindHudToTarget(musicPlayer, layoutLayer);
             updateScreenSizing();
             tryCompleteSceneLoading(musicPlayer);
@@ -432,6 +437,7 @@ namespace osu.Game.EzOsuGame.Edit
             boundPlayer = null;
             boundSongSelect = null;
             boundSongSelectCardPreview = null;
+            boundCustomSongSelect = null;
             boundFullMapPreview = null;
             boundBeatmapCompose = null;
             boundResults = null;
@@ -523,7 +529,7 @@ namespace osu.Game.EzOsuGame.Edit
             return scene switch
             {
                 EzEditorSceneType.GameplayHud => screen is Player player && player.IsCurrentScreen() && player.IsReadyForSkinEditorScenePresent(),
-                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => screen is SongSelect { IsLoaded: true, CarouselItemsPresented: true },
+                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => screen is SongSelect { IsLoaded: true, CarouselItemsPresented: true } || IEzCustomSongSelectHudScreen.From(screen) != null && screen.IsLoaded,
                 EzEditorSceneType.SongSelectCard => screen is EzSkinEditorSongSelectCardPreviewScreen { IsLoaded: true },
                 _ => screen.IsLoaded,
             };
@@ -533,7 +539,7 @@ namespace osu.Game.EzOsuGame.Edit
             desiredScene switch
             {
                 EzEditorSceneType.GameplayHud => boundPlayer != null,
-                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => boundSongSelect != null,
+                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => boundSongSelect != null || boundCustomSongSelect != null,
                 EzEditorSceneType.SongSelectCard => boundSongSelectCardPreview != null,
                 EzEditorSceneType.BeatmapPreview => boundFullMapPreview != null,
                 EzEditorSceneType.ResultsHud => boundResults != null,

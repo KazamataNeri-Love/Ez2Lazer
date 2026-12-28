@@ -178,7 +178,12 @@ namespace osu.Game.Rulesets.Mania.Scoring
         // 构造体随后立刻用 ActiveJudgeMode 覆盖；不要让默认值再去回读全局配置。
         private readonly JudgeModeHelper helper = new JudgeModeHelper(EzEnumJudgeMode.Lazer);
 
-        public ManiaHitWindows(EzEnumJudgeMode? judgeModeOverride = null)
+        public ManiaHitWindows()
+            : this(null)
+        {
+        }
+
+        public ManiaHitWindows(EzEnumJudgeMode? judgeModeOverride)
         {
             ActiveJudgeMode = judgeModeOverride ?? GlobalConfigStore.EzConfig.Get<EzEnumJudgeMode>(Ez2Setting.ManiaJudgeMode);
             helper.JudgeMode = ActiveJudgeMode;
@@ -259,7 +264,7 @@ namespace osu.Game.Rulesets.Mania.Scoring
         }
 
         /// <summary>不对称 miss 早窗（ms）；AutoMissGate / ShouldDefer 热路径用，勿每帧调 helper。</summary>
-        public double MissEarlyWindow
+        public virtual double MissEarlyWindow
         {
             get
             {
@@ -269,7 +274,7 @@ namespace osu.Game.Rulesets.Mania.Scoring
         }
 
         /// <summary>不对称 miss 晚窗（ms）。</summary>
-        public double MissLateWindow
+        public virtual double MissLateWindow
         {
             get
             {
@@ -406,7 +411,12 @@ namespace osu.Game.Rulesets.Mania.Scoring
         /// <summary>
         /// Get window for a specific result and direction (early/late) for asymmetric windows
         /// </summary>
-        public double WindowFor(HitResult result, bool isEarly)
+        public double WindowFor(HitResult result, bool isEarly) => WindowForDirection(result, isEarly);
+
+        /// <summary>
+        /// Directional window lookup. Overridden by rulesets that supply their own windows (BMS LR2 windows).
+        /// </summary>
+        protected virtual double WindowForDirection(HitResult result, bool isEarly)
         {
             if (result == HitResult.Miss)
                 return isEarly ? MissEarlyWindow : MissLateWindow;
@@ -414,7 +424,7 @@ namespace osu.Game.Rulesets.Mania.Scoring
             return helper.WindowFor(result, isEarly);
         }
 
-        public HitResult ResultFor(double timeOffset, bool? useHelper = null)
+        public virtual HitResult ResultFor(double timeOffset, bool? useHelper = null)
         {
             bool shouldUseHelper = useHelper ?? ActiveJudgeMode != EzEnumJudgeMode.Lazer;
             return shouldUseHelper ? helper.ResultFor(timeOffset) : base.ResultFor(timeOffset);

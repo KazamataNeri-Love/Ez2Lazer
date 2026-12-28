@@ -333,7 +333,7 @@ namespace osu.Game.EzOsuGame.Overlays.Preview
 
         protected override void Dispose(bool isDisposing)
         {
-            if (mods != null)
+            if (isDisposing && mods != null)
                 mods.ValueChanged -= onModsChanged;
 
             base.Dispose(isDisposing);

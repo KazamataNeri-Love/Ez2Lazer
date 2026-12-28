@@ -24,19 +24,25 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         FilterRoot,
         Filter,
         Search,
+        Backbeat,
     }
 
     /// <summary>
-    /// Qwilight-style navigation: left source (tables / folders / filters) + center chart list.
+    /// BMS library navigation across tables, folders, filters, and chart lists.
     /// Tables are isolated from favorite SQL filters.
     /// </summary>
     public sealed class BmsSongSelectNavigator
     {
+        private const int list_page_size = 150;
+
         private readonly BmsBarContext context;
         private readonly IBmsDifficultyTableProvider tableProvider;
-        private readonly List<BmsRajaSearchEntry> searchHistory = new List<BmsRajaSearchEntry>();
+        private readonly List<BmsSearchEntry> searchHistory = new List<BmsSearchEntry>();
+        private readonly Stack<BmsBarPageCursor?> previousListPages = new Stack<BmsBarPageCursor?>();
 
         private BmsDirectoryBar? currentDirectory;
+        private BmsBarPageCursor? currentListPage;
+        private BmsBarPageCursor? nextListPage;
         private string listFilterText = string.Empty;
 
         public BmsSongSelectFocusPane FocusPane { get; private set; } = BmsSongSelectFocusPane.Source;
@@ -46,6 +52,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         public IReadOnlyList<BmsBar> ListBars { get; private set; } = Array.Empty<BmsBar>();
 
         public IReadOnlyList<BmsSongBar> DifficultyBars { get; private set; } = Array.Empty<BmsSongBar>();
+
+        /// <summary>
+        /// Zero-based page index of <see cref="ListBars"/> when the open source pages its results.
+        /// </summary>
+        public int ListPageIndex { get; private set; }
+
+        public bool HasNextListPage => nextListPage != null;
+
+        public bool HasPreviousListPage => previousListPages.Count > 0;
 
         public int SourceIndex { get; private set; }
 
@@ -75,6 +90,8 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             ActiveTable = null;
             ActiveLevel = null;
             listFilterText = string.Empty;
+            context.ListFilterText = string.Empty;
+            clearListPaging();
             FocusPane = BmsSongSelectFocusPane.Source;
             SourceKind = BmsSongSelectSourceKind.TablesRoot;
             rebuildSourceRoot();
@@ -87,9 +104,220 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             Changed?.Invoke();
         }
 
+        /// <summary>The open group, selection and focus of this navigator, so a rebuilt navigator can return to the same place.</summary>
+        internal sealed class Location
+        {
+            internal BmsDirectoryBar? Directory;
+            internal BmsTableBar? Table;
+            internal BmsHashBar? Level;
+            internal BmsSongSelectSourceKind Kind;
+            internal BmsSongSelectFocusPane Focus;
+            internal int SourceIndex;
+            internal int ListIndex;
+            internal BmsBar? SelectedListBar;
+            internal Guid? SelectedSongId;
+            internal string ListFilter = string.Empty;
+        }
+
+        internal Location CaptureLocation() => new Location
+        {
+            Directory = currentDirectory,
+            Table = ActiveTable,
+            Level = ActiveLevel,
+            Kind = SourceKind,
+            Focus = FocusPane,
+            SourceIndex = SourceIndex,
+            ListIndex = ListIndex,
+            SelectedListBar = GetSelectedListBar(),
+            SelectedSongId = GetSelectedSong()?.BeatmapId,
+            ListFilter = listFilterText,
+        };
+
+        /// <summary>
+        /// Opens the group stored in <paramref name="location"/> on this (fresh) navigator and restores its selection.
+        /// </summary>
+        internal void RestoreLocation(Location location)
+        {
+            Reset();
+
+            if (location.Directory == null && location.Table == null && location.Level == null)
+            {
+                SourceIndex = findNearestSelectable(SourceBars, location.SourceIndex);
+                FocusPane = BmsSongSelectFocusPane.Source;
+                updateBreadcrumb();
+                Changed?.Invoke();
+                return;
+            }
+
+            if (location.Table != null && location.Level == null)
+                openTable(findTable(location.Table) ?? location.Table);
+            else if (location.Level != null)
+            {
+                ActiveTable = location.Table == null ? null : findTable(location.Table) ?? location.Table;
+                openLevel(findLevel(location.Level) ?? location.Level);
+            }
+            else if (location.Directory != null)
+                openDirectory(location.Directory, location.Kind);
+
+            restoreSelection(location);
+        }
+
+        private void restoreSelection(Location location)
+        {
+            listFilterText = location.ListFilter;
+            context.ListFilterText = location.ListFilter;
+
+            if (location.ListFilter.Length > 0 && (ActiveLevel != null || currentDirectory != null))
+                refreshList();
+
+            SourceIndex = findNearestSelectable(SourceBars, location.SourceIndex);
+
+            if (ListBars.Count > 0)
+            {
+                int restored = findListBar(location.SelectedListBar);
+                ListIndex = restored >= 0 ? restored : findNearestSelectable(ListBars, location.ListIndex);
+                rebuildDifficulties();
+            }
+
+            if (location.SelectedSongId is Guid songId)
+            {
+                int difficulty = DifficultyBars.ToList().FindIndex(d => d.BeatmapId == songId);
+                if (difficulty >= 0)
+                    DifficultyIndex = difficulty;
+            }
+
+            var focus = location.Focus;
+
+            if (focus == BmsSongSelectFocusPane.List && ListBars.Count == 0)
+                focus = BmsSongSelectFocusPane.Source;
+            if (focus == BmsSongSelectFocusPane.Difficulty && DifficultyBars.Count == 0)
+                focus = ListBars.Count > 0 ? BmsSongSelectFocusPane.List : BmsSongSelectFocusPane.Source;
+
+            FocusPane = focus;
+            updateBreadcrumb();
+            Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// Rebuilds the current source, folder or table level in place after a sort, key-mode or library change.
+        /// Unlike <see cref="Reset"/>, the open group, the selection and the focus pane are kept, so the list does not
+        /// jump back to the top level.
+        /// </summary>
+        public void ReloadPreservingLocation()
+        {
+            var focus = FocusPane;
+            int sourceIndex = SourceIndex;
+            int listIndex = ListIndex;
+            BmsBar? selectedListBar = GetSelectedListBar();
+            Guid? selectedSongId = GetSelectedSong()?.BeatmapId;
+            string savedFilter = listFilterText;
+
+            if (currentDirectory == null && ActiveTable == null && ActiveLevel == null)
+            {
+                rebuildSourceRoot();
+                SourceIndex = findNearestSelectable(SourceBars, sourceIndex);
+                updateBreadcrumb();
+                Changed?.Invoke();
+                return;
+            }
+
+            if (ActiveTable != null && ActiveLevel == null)
+            {
+                BmsTableBar table = findTable(ActiveTable) ?? ActiveTable;
+                openTable(table);
+            }
+            else if (ActiveLevel != null)
+            {
+                ActiveTable = ActiveTable == null ? null : findTable(ActiveTable) ?? ActiveTable;
+                BmsHashBar level = findLevel(ActiveLevel) ?? ActiveLevel;
+                openLevel(level);
+            }
+            else if (currentDirectory != null)
+            {
+                openDirectory(currentDirectory, SourceKind);
+            }
+
+            listFilterText = savedFilter;
+            context.ListFilterText = savedFilter;
+
+            if (ActiveLevel != null || currentDirectory != null)
+                refreshList();
+
+            SourceIndex = findNearestSelectable(SourceBars, sourceIndex);
+
+            if (ListBars.Count > 0)
+            {
+                int restored = findListBar(selectedListBar);
+                ListIndex = restored >= 0 ? restored : findNearestSelectable(ListBars, listIndex);
+                rebuildDifficulties();
+            }
+
+            if (selectedSongId is Guid songId)
+            {
+                int difficulty = DifficultyBars.ToList().FindIndex(d => d.BeatmapId == songId);
+                if (difficulty >= 0)
+                    DifficultyIndex = difficulty;
+            }
+
+            if (focus == BmsSongSelectFocusPane.List && ListBars.Count == 0)
+                focus = BmsSongSelectFocusPane.Source;
+            if (focus == BmsSongSelectFocusPane.Difficulty && DifficultyBars.Count == 0)
+                focus = ListBars.Count > 0 ? BmsSongSelectFocusPane.List : BmsSongSelectFocusPane.Source;
+
+            FocusPane = focus;
+            updateBreadcrumb();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Selects a difficulty of the selected song by beatmap id. Returns false when it is not one of them.</summary>
+        public bool SelectDifficulty(Guid beatmapId)
+        {
+            int index = DifficultyBars.ToList().FindIndex(d => d.BeatmapId == beatmapId);
+
+            if (index < 0)
+                return false;
+
+            DifficultyIndex = index;
+            Changed?.Invoke();
+            return true;
+        }
+
+        private BmsTableBar? findTable(BmsTableBar table)
+            => tableProvider.GetTables().FirstOrDefault(t => t.Title == table.Title && t.Subtitle == table.Subtitle);
+
+        private BmsHashBar? findLevel(BmsHashBar level)
+        {
+            BmsTableBar? table = ActiveTable == null ? null : findTable(ActiveTable);
+
+            return table?.GetChildren(context).OfType<BmsHashBar>().FirstOrDefault(l => l.Title == level.Title);
+        }
+
+        private int findListBar(BmsBar? previous)
+        {
+            if (previous == null)
+                return -1;
+
+            for (int i = 0; i < ListBars.Count; i++)
+            {
+                BmsBar bar = ListBars[i];
+
+                if (previous is BmsSongBar previousSong && bar is BmsSongBar song && song.BeatmapId == previousSong.BeatmapId)
+                    return i;
+
+                if (previous is BmsSongPackBar previousPack && bar is BmsSongPackBar pack && pack.FolderPath == previousPack.FolderPath)
+                    return i;
+
+                if (bar.GetType() == previous.GetType() && bar.Title == previous.Title && previous is not BmsSongBar and not BmsSongPackBar)
+                    return i;
+            }
+
+            return -1;
+        }
+
         public void SetListFilter(string text)
         {
             listFilterText = text.Trim();
+            context.ListFilterText = listFilterText;
 
             if (ActiveLevel != null || currentDirectory != null)
                 refreshList();
@@ -105,13 +333,59 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                 return;
 
             searchHistory.RemoveAll(s => string.Equals(s.Query, query, StringComparison.OrdinalIgnoreCase));
-            searchHistory.Insert(0, new BmsRajaSearchEntry(query, DateTime.UtcNow));
+            searchHistory.Insert(0, new BmsSearchEntry(query, DateTime.UtcNow));
 
             if (searchHistory.Count > 8)
                 searchHistory.RemoveRange(8, searchHistory.Count - 8);
 
             context.SearchHistory = searchHistory.ToList();
-            openDirectory(new BmsSearchBar(query), BmsSongSelectSourceKind.Search);
+
+            // A search started from the Backbeat source stays inside Backbeat.
+            if (SourceKind == BmsSongSelectSourceKind.Backbeat || GetSelectedSourceBar() is BmsBackbeatLibraryBar)
+                openDirectory(new BmsBackbeatLibraryBar(query), BmsSongSelectSourceKind.Backbeat);
+            else
+                openDirectory(new BmsSearchBar(query), BmsSongSelectSourceKind.Search);
+        }
+
+        public void MoveToNextListPage()
+        {
+            if (currentDirectory == null || nextListPage == null)
+                return;
+
+            previousListPages.Push(currentListPage);
+            showListPage(currentDirectory, nextListPage);
+            FocusPane = BmsSongSelectFocusPane.List;
+            Changed?.Invoke();
+        }
+
+        public void MoveToPreviousListPage()
+        {
+            if (currentDirectory == null || previousListPages.Count == 0)
+                return;
+
+            showListPage(currentDirectory, previousListPages.Pop());
+            FocusPane = BmsSongSelectFocusPane.List;
+            Changed?.Invoke();
+        }
+
+        public void RefreshOpenTableLevel()
+        {
+            if (currentDirectory is not BmsHashBar)
+                return;
+
+            refreshList();
+            Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// Re-opens the Backbeat source that is currently open so it re-reads the store and the projected key counts.
+        /// </summary>
+        public void RefreshOpenBackbeatSource()
+        {
+            if (currentDirectory is not BmsBackbeatLibraryBar open)
+                return;
+
+            openDirectory(new BmsBackbeatLibraryBar(open.SearchText), BmsSongSelectSourceKind.Backbeat);
         }
 
         public void MoveSource(int delta)
@@ -268,7 +542,6 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             if (ActiveTable != null || currentDirectory != null)
             {
                 Reset();
-                return;
             }
         }
 
@@ -318,6 +591,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             SourceIndex = findNearestSelectable(SourceBars, 0);
             ListBars = Array.Empty<BmsBar>();
             ListIndex = 0;
+            clearListPaging();
             DifficultyBars = Array.Empty<BmsSongBar>();
             DifficultyIndex = 0;
             FocusPane = BmsSongSelectFocusPane.Source;
@@ -345,7 +619,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             SourceKind = kind;
 
             // Keep root sources for folders/filters on the left; push children into list.
-            if (kind is BmsSongSelectSourceKind.Folder or BmsSongSelectSourceKind.Filter or BmsSongSelectSourceKind.Search)
+            if (kind is BmsSongSelectSourceKind.Folder or BmsSongSelectSourceKind.Filter or BmsSongSelectSourceKind.Search or BmsSongSelectSourceKind.Backbeat)
             {
                 rebuildSourceRoot();
                 selectSourceMatching(dir);
@@ -380,7 +654,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         private void refreshListFromDirectory(BmsDirectoryBar dir)
         {
-            IReadOnlyList<BmsBar> children = dir.GetChildren(context);
+            clearListPaging();
+            showListPage(dir, null);
+        }
+
+        private void showListPage(BmsDirectoryBar dir, BmsBarPageCursor? cursor)
+        {
+            // Sources that page serve every window through GetPage; the rest expose a single window via GetChildren.
+            BmsBarPage? page = dir.GetPage(context, cursor, list_page_size);
+            IReadOnlyList<BmsBar> children = page?.Bars ?? dir.GetChildren(context);
             IEnumerable<BmsBar> filtered = children;
 
             if (!string.IsNullOrEmpty(listFilterText)
@@ -400,8 +682,19 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                 list = context.SortPolicy.Sort(list).ToList();
 
             ListBars = list;
-            ListIndex = findNearestSelectable(ListBars, ListIndex);
+            ListIndex = findNearestSelectable(ListBars, cursor == null ? ListIndex : 0);
+            currentListPage = cursor;
+            nextListPage = page?.NextCursor;
+            ListPageIndex = previousListPages.Count;
             rebuildDifficulties();
+        }
+
+        private void clearListPaging()
+        {
+            previousListPages.Clear();
+            currentListPage = null;
+            nextListPage = null;
+            ListPageIndex = 0;
         }
 
         private void rebuildSourceRoot()
@@ -420,6 +713,12 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
             bars.Add(new BmsSectionLabelBar("── 曲库文件夹 ──"));
             bars.AddRange(context.FolderTree.GetRootBars());
+
+            if (context.BackbeatContentSource != null)
+            {
+                bars.Add(new BmsSectionLabelBar("── Backbeat ──"));
+                bars.Add(new BmsBackbeatLibraryBar());
+            }
 
             bars.Add(new BmsSectionLabelBar("── 过滤 / 收藏 ──"));
             bars.AddRange(BmsFolderConfigLoader.BuildRootCommandBars(context));
@@ -482,6 +781,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             BmsTableBar => BmsSongSelectSourceKind.Table,
             BmsHashBar => BmsSongSelectSourceKind.TableLevel,
             BmsSearchBar => BmsSongSelectSourceKind.Search,
+            BmsBackbeatLibraryBar => BmsSongSelectSourceKind.Backbeat,
             BmsFolderBar => BmsSongSelectSourceKind.Folder,
             _ => BmsSongSelectSourceKind.Filter,
         };
@@ -525,7 +825,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         private IReadOnlyList<BmsSongBar> loadSiblingDifficulties(BmsSongBar song)
         {
-            if (string.IsNullOrEmpty(song.Summary.FolderPath))
+            if (song.BackbeatBundleId != null || string.IsNullOrEmpty(song.Summary.FolderPath))
                 return new[] { song };
 
             BmsChartSummaryPage page = context.BeatmapManager.GetChartSummaryPage(

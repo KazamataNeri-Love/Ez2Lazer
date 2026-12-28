@@ -12,6 +12,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Textures;
 using osu.Game.Audio;
 using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.IO;
@@ -98,10 +99,38 @@ namespace osu.Game.Tests.Skins
 
             Assert.That(dropdown.Current.Value, Is.EqualTo("CustomStage"));
             Assert.That(dropdown.Items, Contains.Item("CustomStage"));
-
             var header = control.Children.OfType<Container>().First();
             var label = header.Children.OfType<SpriteTextWithTooltip>().Single();
             Assert.That(label.TooltipText.ToString(), Is.EqualTo("Switch stage theme"));
+        }
+
+        [Test]
+        public void TestDescriptionUsesHoverTooltipAndEditorNotifiesConfigAware()
+        {
+            string scriptPath = Path.Combine(tempRoot, "IidxSkin.csx");
+            File.WriteAllText(scriptPath, "// dummy");
+            Directory.CreateDirectory(Path.Combine(tempRoot, "stages", "31 EPOLIS"));
+            Directory.CreateDirectory(Path.Combine(tempRoot, "stages", "27 HEROIC VERSE"));
+
+            var script = new StubConfigSkin();
+            var editor = new ScriptedSkinConfigEditor();
+            editor.SetSkin(script, scriptPath);
+
+            Assert.That(editor.Children.OfType<OsuScrollContainer>(), Is.Empty);
+
+            var flow = editor.Children.OfType<FillFlowContainer>().Single();
+            var firstItem = (FillFlowContainer)flow.Children[0];
+            var header = firstItem.Children.OfType<Container>().First();
+            var label = header.Children.OfType<SpriteTextWithTooltip>().Single();
+
+            Assert.That(label.Text.ToString(), Is.EqualTo("Stage"));
+            Assert.That(label.TooltipText.ToString(), Is.EqualTo("Switch stage theme"));
+
+            var stageDropdown = firstItem.Children.OfType<OsuDropdown<string>>().Single();
+            stageDropdown.Current.Value = "31 EPOLIS";
+
+            Assert.That(script.Stage, Is.EqualTo("31 EPOLIS"));
+            Assert.That(script.LastChangedProperty, Is.EqualTo(nameof(StubConfigSkin.Stage)));
         }
 
         [Test]

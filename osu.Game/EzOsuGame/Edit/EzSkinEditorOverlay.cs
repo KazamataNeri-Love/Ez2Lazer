@@ -17,7 +17,9 @@ using osu.Game.Configuration;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Edit.Components;
 using osu.Game.EzOsuGame.Edit.Screens;
+using osu.Game.EzOsuGame.HUD.Results;
 using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.Screens.Ranking;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Graphics.Containers;
 using osu.Game.Input.Bindings;
@@ -51,6 +53,7 @@ namespace osu.Game.EzOsuGame.Edit
         private readonly ScalingContainer scalingContainer;
 
         private OsuScreen? sessionTarget;
+        private bool sessionActive;
         private EzSkinEditorSceneCoordinator? sceneCoordinator;
 
         // 当前已订阅 ReservedWidth 的工作区；关层时要解绑。
@@ -158,6 +161,7 @@ namespace osu.Game.EzOsuGame.Edit
 
         protected override void PopIn()
         {
+            sessionActive = true;
             EzSkinEditorHostScope.Enter(EzSkinEditorHostScope.Host.Ez);
             sessionTarget = game.ScreenStack.CurrentScreen as OsuScreen;
             overrideSkinEditorRelevantSettings();
@@ -215,9 +219,17 @@ namespace osu.Game.EzOsuGame.Edit
 
         protected override void PopOut()
         {
+            if (!sessionActive)
+            {
+                this.FadeOut(200, Easing.OutQuint);
+                return;
+            }
+
+            sessionActive = false;
             restoreSkinEditorRelevantSettings();
             sceneCoordinator?.Close();
             sceneCoordinator = null;
+            scalingContainer.SetCustomRect(null);
 
             if (reservedWidthBound != null)
             {
@@ -311,6 +323,12 @@ namespace osu.Game.EzOsuGame.Edit
         {
             performer?.PerformFromScreen(screen =>
             {
+                if (IEzCustomSongSelectHudScreen.From(screen) != null)
+                {
+                    // A custom song select screen is edited in place; replacing it with solo song select would hide it.
+                    return;
+                }
+
                 if (screen is SongSelect)
                 {
                     // Same re-plug path as leaving gameplay: drop expanded preview / carousel state on the old instance.
@@ -328,7 +346,7 @@ namespace osu.Game.EzOsuGame.Edit
                 }
 
                 screen.Push(new SoloSongSelect());
-            }, new[] { typeof(SongSelect) });
+            }, new[] { typeof(SongSelect), typeof(IEzCustomSongSelectHudScreen) });
         }
 
         private void enterSongSelectCardPreview()
@@ -366,25 +384,22 @@ namespace osu.Game.EzOsuGame.Edit
         {
             performer?.PerformFromScreen(screen =>
             {
-                if (EzSkinEditorSceneRegistry.IsResultsScreen(screen.GetType()) || State.Value != Visibility.Visible)
+                if (EzSkinEditorSceneRegistry.IsResultsScreen(screen.GetType()) || screen is ResultsScreen or EzSoloResultsScreenV2 || State.Value != Visibility.Visible)
                     return;
 
-                if (useResultsV2.Value)
-                {
-                    var results = new SoloResultsScreenV2(createEditorPreviewScore())
-                    {
-                        CanRetry = false,
-                        AllowWatchingReplay = false,
-                    };
-                    results.StartAnimating();
-                    screen.Push(results);
-                    return;
-                }
+                var results = EzResultsScreenFactory.Create(
+                    createEditorPreviewScore(),
+                    useUpstreamResultsV2: useResultsV2.Value,
+                    pageType: layoutLayer?.Store.GetResultsPageType() ?? EzResultsPageType.EzV2,
+                    canRetry: false,
+                    allowWatchingReplay: false,
+                    isLocalPlay: true,
+                    isLayoutEditorPreview: true);
 
-                screen.Push(new SoloResultsScreen(createEditorPreviewScore())
-                {
-                    AllowRetry = false,
-                });
+                if (results is SoloResultsScreenV2 resultsV2)
+                    resultsV2.StartAnimating();
+
+                screen.Push(results);
             }, new[] { typeof(MainMenu) });
         }
 
@@ -398,8 +413,6 @@ namespace osu.Game.EzOsuGame.Edit
                 screen.Push(new EzVisualizerScreen());
             }, new[] { typeof(MainMenu) });
         }
-
-        private ScoreInfo createEditorPreviewScore() => CreateEditorPreviewScore(beatmap.Value.BeatmapInfo, ruleset.Value, api.LocalUser.Value);
 
         internal static ScoreInfo CreateEditorPreviewScore(BeatmapInfo beatmapInfo, RulesetInfo rulesetInfo, APIUser user) => new ScoreInfo(beatmapInfo, rulesetInfo)
         {
@@ -422,6 +435,94 @@ namespace osu.Game.EzOsuGame.Edit
             HitEvents = createEditorPreviewHitEvents(),
             HealthGraph = createEditorPreviewHealthGraph(),
         };
+
+        private ScoreInfo createEditorPreviewScore()
+        {
+            WorkingBeatmap workingBeatmap = resolveEditorPreviewBeatmap();
+            RulesetInfo previewRuleset = Workspace?.PreviewState.Ruleset.Value ?? ruleset.Value;
+            var selectedMods = filterModsForRuleset(previewRuleset, mods.Value);
+            return EzResultsEditorPreviewScore.Create(workingBeatmap, previewRuleset, selectedMods, api.LocalUser.Value);
+        }
+
+        private WorkingBeatmap resolveEditorPreviewBeatmap()
+        {
+            WorkingBeatmap workingBeatmap = resolveWorkingBeatmap(Workspace?.PreviewState.PreviewBeatmap.Value)
+                                            ?? resolveWorkingBeatmap(beatmap.Value)
+                                            ?? resolveDefaultWorkingBeatmap();
+
+            if (workingBeatmap.Beatmap.HitObjects.Count > 0)
+                return workingBeatmap;
+
+            if (!isDummyBeatmap(workingBeatmap))
+            {
+                WorkingBeatmap reloaded = beatmaps.GetWorkingBeatmap(workingBeatmap.BeatmapInfo, true);
+
+                if (reloaded.Beatmap.HitObjects.Count > 0)
+                    return reloaded;
+            }
+
+            WorkingBeatmap? fallback = resolveWorkingBeatmap(beatmap.Value);
+
+            if (fallback != null && fallback.Beatmap.HitObjects.Count > 0)
+                return fallback;
+
+            fallback = resolveWorkingBeatmap(Workspace?.PreviewState.PreviewBeatmap.Value);
+
+            if (fallback != null && fallback.Beatmap.HitObjects.Count > 0)
+                return fallback;
+
+            return workingBeatmap;
+        }
+
+        private WorkingBeatmap? resolveWorkingBeatmap(IWorkingBeatmap? candidate)
+        {
+            if (candidate == null)
+                return null;
+
+            if (candidate is WorkingBeatmap workingBeatmap)
+                return workingBeatmap;
+
+            if (candidate.BeatmapInfo is BeatmapInfo concreteInfo)
+                return beatmaps.GetWorkingBeatmap(concreteInfo);
+
+            return null;
+        }
+
+        private WorkingBeatmap resolveDefaultWorkingBeatmap()
+        {
+            if (beatmaps.DefaultBeatmap is WorkingBeatmap defaultBeatmap)
+                return defaultBeatmap;
+
+            if (beatmaps.DefaultBeatmap.BeatmapInfo is BeatmapInfo concreteInfo)
+                return beatmaps.GetWorkingBeatmap(concreteInfo);
+
+            if (beatmap.Value.BeatmapInfo is BeatmapInfo globalInfo)
+                return beatmaps.GetWorkingBeatmap(globalInfo);
+
+            throw new InvalidOperationException("No concrete preview beatmap available.");
+        }
+
+        private bool isDummyBeatmap(WorkingBeatmap workingBeatmap)
+            => beatmaps.DefaultBeatmap.BeatmapInfo is BeatmapInfo defaultInfo
+               && workingBeatmap.BeatmapInfo.Equals(defaultInfo);
+
+        private static Mod[] filterModsForRuleset(RulesetInfo previewRuleset, IReadOnlyList<Mod> sourceMods)
+        {
+            var rulesetInstance = previewRuleset.CreateInstance();
+            var converted = sourceMods.Select(mod =>
+                                      {
+                                          var convertedMod = rulesetInstance.CreateModFromAcronym(mod.Acronym);
+                                          convertedMod?.CopyCommonSettingsFrom(mod);
+                                          return convertedMod;
+                                      })
+                                      .OfType<Mod>()
+                                      .ToList();
+
+            if (!ModUtils.CheckValidForGameplay(converted, out var invalid))
+                converted.RemoveAll(invalid.Contains);
+
+            return converted.ToArray();
+        }
 
         private static List<HitEvent> createEditorPreviewHitEvents()
         {

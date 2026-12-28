@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using osu.Framework.Audio.Track;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Bindings;
@@ -39,12 +40,14 @@ using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.Scoring.Legacy;
 using osu.Game.Rulesets.UI;
 using osu.Game.Scoring;
+using osu.Game.Rulesets.BMS.UI.SongSelect;
+using osu.Game.Screens.Select;
 using osu.Game.Screens.Ranking.Statistics;
 using osu.Game.Skinning;
 
 namespace osu.Game.Rulesets.BMS
 {
-    public class BMSRuleset : Ruleset
+    public class BMSRuleset : Ruleset, IRulesetSoloSongSelectFactory
     {
         static BMSRuleset()
         {
@@ -57,14 +60,16 @@ namespace osu.Game.Rulesets.BMS
 
         public override string PlayingVerb => "Playing BMS";
 
+        public SoloSongSelect CreateSoloSongSelect() => new BmsSoloSongSelect();
+
         public override DrawableRuleset CreateDrawableRulesetWith(IBeatmap beatmap, IReadOnlyList<Mod>? mods = null)
         {
             BmsRuntimeAudioContext.PreferNativeAutoplayReplay = false;
 
             ManiaBeatmap maniaBeatmap = beatmap as ManiaBeatmap ?? ManiaConvertedWorkingBeatmap.ConvertToManiaBeatmap(beatmap);
-            var maniaDrawableRuleset = new ManiaRuleset().CreateDrawableRulesetWith(maniaBeatmap, mods);
+            var maniaDrawableRuleset = new BmsDrawableManiaRuleset(new ManiaRuleset(), maniaBeatmap, mods);
 
-            attachBmsRuntimeComponents(maniaDrawableRuleset, beatmap);
+            attachBmsRuntimeComponents(maniaDrawableRuleset, maniaBeatmap);
 
             return maniaDrawableRuleset;
         }
@@ -73,13 +78,25 @@ namespace osu.Game.Rulesets.BMS
         {
             drawableRuleset.Overlays.Add(new BmsRuntimeAudioRegistrar());
 
-            // Hit object keysounds play through the skin pipeline, but BMS background (BGM / auto-play
-            // lane) events have no hit object carrying them: they need an explicit dispatcher on every
-            // play path, not only on the BMS-owned one (BMSPlayerLoader -> BmsPlayer).
+            // The standard osu! Player route does not construct BmsPlayer, so nothing would dispatch the
+            // chart's non-note BGM. The driver no-ops on the BMS song-select route (BmsPlayer owns it).
             drawableRuleset.Overlays.Add(new BmsBackgroundSoundDriver());
+            drawableRuleset.Overlays.Add(new BmsGameplayExtensionOverlay(beatmap));
         }
 
         public override ScoreProcessor CreateScoreProcessor() => new BMSScoreProcessor();
+
+        public override ScoreRankScheme CreateScoreRankScheme(int judgeMode) => new ScoreRankScheme(new[]
+        {
+            new ScoreRankGrade(nameof(BmsScoreRank.AAA), 8d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.AA), 7d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.A), 6d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.B), 5d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.C), 4d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.D), 3d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.E), 2d / 9),
+            new ScoreRankGrade(nameof(BmsScoreRank.F), 0),
+        });
 
         public override HealthProcessor CreateHealthProcessor(double drainStartTime) => new BMSNoFailHealthProcessor(drainStartTime);
 
@@ -97,7 +114,8 @@ namespace osu.Game.Rulesets.BMS
             if (beatmap.BeatmapInfo.BeatmapSet != null && !beatmap.BeatmapInfo.BeatmapSet.IsExternallyHosted)
                 return ReferenceEquals(inner, skin) ? null : inner;
 
-            return new BMSExternalSampleSkin(inner);
+            bool hasSelectedExternalSource = BmsBeatmapAudioResolver.HasSelectedContentSource(beatmap.BeatmapInfo);
+            return new BMSExternalSampleSkin(inner, null, hasSelectedExternalSource);
         }
 
         private ISkin? createInnerSkinTransformer(ISkin skin, IBeatmap beatmap)
@@ -241,6 +259,7 @@ namespace osu.Game.Rulesets.BMS
 
         public override StatisticItem[] CreateStatisticsForScore(ScoreInfo score, IBeatmap playableBeatmap) => new[]
         {
+            new StatisticItem("LR2 Summary", () => createLr2SummaryTable(score), true),
             new StatisticItem("Performance Breakdown", () => new PerformanceBreakdownChart(score)
             {
                 RelativeSizeAxes = Axes.X,
@@ -271,6 +290,42 @@ namespace osu.Game.Rulesets.BMS
                 new UnstableRate(score.HitEvents)
             }), true)
         };
+
+        private static SimpleStatisticTable createLr2SummaryTable(ScoreInfo score)
+        {
+            var stats = score.Statistics;
+            int pg = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Perfect);
+            int gr = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Great);
+            int gd = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Good) + BmsLr2ScoreMetrics.GetCount(stats, HitResult.Ok);
+            int bd = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Meh);
+            int miss = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Miss);
+            int kpoor = BmsLr2ScoreMetrics.GetCount(stats, HitResult.Poor);
+            int exScore = BmsLr2ScoreMetrics.ComputeExScore(stats);
+            int totalNotes = BmsLr2ScoreMetrics.ComputeJudgedNotes(stats);
+            int maxEx = totalNotes * 2;
+            double exRate = BmsLr2ScoreMetrics.ComputeExScoreRate(stats);
+            int bp = BmsLr2ScoreMetrics.ComputeBp(stats);
+
+            bool hasOutcome = BmsPlayOutcomeCache.TryGet(score, out var outcome);
+            bool cleared = hasOutcome ? outcome.Cleared : score.Passed;
+            string resultText = cleared ? "CLEAR" : "FAILED";
+            string gaugeText = hasOutcome
+                ? $"{outcome.Mode} {outcome.GaugeType} ({outcome.FinalGauge * 100.0:0.0}%)"
+                : "N/A";
+            string judgeText = kpoor > 0
+                ? $"PG {pg} / GR {gr} / GD {gd} / BD {bd} / PR {miss} (KP {kpoor})"
+                : $"PG {pg} / GR {gr} / GD {gd} / BD {bd} / PR {miss}";
+
+            return new SimpleStatisticTable(2, new SimpleStatisticItem[]
+            {
+                new SimpleStatisticItem<string>("Result") { Value = resultText },
+                new SimpleStatisticItem<string>("Gauge") { Value = gaugeText },
+                new SimpleStatisticItem<string>("EX Score") { Value = $"{exScore} / {maxEx} ({exRate * 100.0:0.00}%)" },
+                new SimpleStatisticItem<string>("BP (BAD+POOR)") { Value = bp.ToString() },
+                new SimpleStatisticItem<string>("Max Combo") { Value = $"{score.MaxCombo}x" },
+                new SimpleStatisticItem<string>("Judgements") { Value = judgeText },
+            });
+        }
 
         /// <seealso cref="ManiaHitWindows"/>
         public override BeatmapDifficulty GetAdjustedDisplayDifficulty(IBeatmapInfo beatmapInfo, IReadOnlyCollection<Mod> mods)
@@ -338,55 +393,90 @@ namespace osu.Game.Rulesets.BMS
                 Description = "Affects the number of key columns on the playfield."
             };
 
-            var hitWindows = new ManiaHitWindows();
-            hitWindows.SetDifficulty(adjustedDifficulty.OverallDifficulty);
-            hitWindows.IsConvert = !beatmapInfo.Ruleset.Equals(RulesetInfo);
-            hitWindows.ClassicModActive = mods.Any(m => m is ManiaModClassic);
-            hitWindows.BPM = beatmapInfo.BPM;
+            var bmsMode = BmsPlayModeState.Current;
+            if (!Enum.IsDefined(bmsMode))
+                bmsMode = BmsPlayMode.LR2;
 
-            // 获取当前JudgeMode
-            var currentJudgeMode = GlobalConfigStore.EzConfig.Get<EzEnumJudgeMode>(Ez2Setting.ManiaJudgeMode);
-            bool isBMSMode = JudgeModeHelper.IsBMSJudgeMode(currentJudgeMode);
+            int chartJudgePercent = resolveDisplayJudgePercent(beatmapInfo);
+            var hitWindows = new BmsLr2HitWindows(chartJudgePercent, longNoteEnd: false);
+            hitWindows.SetJudgeMode(bmsMode == BmsPlayMode.IIDX ? EzEnumJudgeMode.IIDX_HD : EzEnumJudgeMode.LR2_HD);
 
-            yield return new RulesetBeatmapAttribute(SongSelectStrings.Accuracy, @"OD", originalDifficulty.OverallDifficulty, adjustedDifficulty.OverallDifficulty, 10)
+            // LR2 shows the percentage actually judged, which a fixed LR2 override replaces. IIDX ignores the override.
+            var judgementOverride = BmsJudgementOverrideState.Current;
+            int judgePercent = bmsMode == BmsPlayMode.IIDX
+                ? chartJudgePercent
+                : BmsJudgementOverrideState.ResolveLr2JudgePercent(chartJudgePercent, bmsMode, judgementOverride);
+            bool fixedOverride = BmsJudgementOverrideState.IsFixedLr2OverrideActive(bmsMode, judgementOverride);
+
+            string modeName = bmsMode.GetDescription();
+
+            yield return new RulesetBeatmapAttribute("Judge Rank", "RANK", judgePercent, judgePercent, 100)
             {
-                Description = "Affects timing requirements for notes.",
-                AdditionalMetrics = hitWindows.GetAllAvailableWindows()
-                                              .Reverse()
-                                              .Select(window =>
-                                              {
-                                                  LocalisableString windowText;
-
-                                                  if (isBMSMode)
-                                                  {
-                                                      // BMS模式：根据数值是否相等选择显示格式
-                                                      double earlyWindow = hitWindows.WindowFor(window.result, true);
-                                                      double lateWindow = hitWindows.WindowFor(window.result, false);
-
-                                                      if (Math.Abs(earlyWindow - lateWindow) > 0.01)
-                                                          windowText = $@"-{earlyWindow:0.##}/+{lateWindow:0.##} ms";
-                                                      else
-                                                          windowText = $@"±{earlyWindow:0.##} ms";
-                                                  }
-                                                  else
-                                                  {
-                                                      // 非BMS模式：显示对称格式
-                                                      double d = hitWindows.WindowFor(window.result);
-                                                      windowText = $@"±{d:0.##} ms";
-                                                  }
-
-                                                  return new RulesetBeatmapAttribute.AdditionalMetric(
-                                                      $"{window.result.GetJudgeModeDisplayName().ToString().ToUpperInvariant()} hit window",
-                                                      windowText,
-                                                      colours.ForHitResult(window.result)
-                                                  );
-                                              }).ToArray()
+                Description = bmsMode == BmsPlayMode.IIDX
+                    ? $"IIDX judgement windows. Chart judge percentage {judgePercent} is shown for reference; IIDX windows do not scale with #RANK, and the LR2 judgement override does not apply."
+                    : fixedOverride
+                        ? $"LR2 judgement windows for the fixed LR2 override {judgePercent}, replacing the chart judge percentage {chartJudgePercent}. OD is not used."
+                        : $"LR2 judgement windows for the chart judge percentage {judgePercent}. OD is not used.",
+                AdditionalMetrics = new[]
+                {
+                    metric("PGREAT", HitResult.Perfect),
+                    metric("GREAT", HitResult.Great),
+                    metric("GOOD", HitResult.Good),
+                    metric("BAD", HitResult.Meh),
+                    metric("POOR", HitResult.Poor),
+                }
             };
+
+            RulesetBeatmapAttribute.AdditionalMetric metric(string name, HitResult result)
+            {
+                double early = hitWindows.WindowFor(result, true);
+                double late = hitWindows.WindowFor(result, false);
+                string windowText = Math.Abs(early - late) > 0.01
+                    ? $"-{early:0.##}/+{late:0.##} ms"
+                    : $"±{early:0.##} ms";
+
+                return new RulesetBeatmapAttribute.AdditionalMetric(
+                    $"{modeName} {name} hit window",
+                    windowText,
+                    colours.ForHitResult(result));
+            }
 
             yield return new RulesetBeatmapAttribute(SongSelectStrings.HPDrain, @"HP", originalDifficulty.DrainRate, adjustedDifficulty.DrainRate, 10)
             {
                 Description = "Affects the harshness of health drain and the health penalties for missing."
             };
+        }
+
+        private static int resolveDisplayJudgePercent(IBeatmapInfo beatmapInfo)
+        {
+            try
+            {
+                if (beatmapInfo is BeatmapInfo concrete && concrete.BeatmapSet is BeatmapSetInfo set)
+                {
+                    var filenames = set.Files.Select(f => f.Filename);
+
+                    if (BMSExternalPath.TryResolveExternalChartPath(set, concrete.Path, filenames, out string chartPath))
+                    {
+                        BMSBeatmap? decoded = BmsChartFileParser.TryParse(chartPath);
+                        if (decoded != null)
+                            return decoded.Lr2JudgePercent;
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to the stored rank mapping when the chart file cannot be read.
+            }
+
+            int rank = beatmapInfo.Difficulty.OverallDifficulty switch
+            {
+                >= 8.5f => 0,
+                >= 7.5f => 1,
+                >= 6f => 2,
+                _ => 3,
+            };
+
+            return BmsJudgeRankProfile.Lr2Compatible.ResolveRankPercent(rank);
         }
 
         public override IRulesetFilterCriteria CreateRulesetFilterCriteria() => new BmsFilterCriteria();
@@ -442,7 +532,9 @@ namespace osu.Game.Rulesets.BMS
         public override DrawableRuleset CreateDrawableRulesetWith(IBeatmap beatmap, IReadOnlyList<Mod>? mods = null)
         {
             BmsRuntimeAudioContext.PreferNativeAutoplayReplay = true;
-            return new DrawableBMSRuleset(this, beatmap, mods);
+            var drawable = new DrawableBMSRuleset(this, beatmap, mods);
+            drawable.Overlays.Add(new BmsGameplayExtensionOverlay(drawable.Beatmap));
+            return drawable;
         }
     }
 
@@ -470,6 +562,8 @@ namespace osu.Game.Rulesets.BMS
 
         protected override IBeatmap GetBeatmap() => maniaBeatmap;
 
+        protected override bool CanCachePlayableBeatmap => false;
+
         public override IBeatmap GetPlayableBeatmap(IRulesetInfo ruleset, IReadOnlyList<Mod> mods, CancellationToken token) => maniaBeatmap;
 
         public override Texture? GetBackground() => source.GetBackground();
@@ -481,3 +575,4 @@ namespace osu.Game.Rulesets.BMS
         public override Stream? GetStream(string storagePath) => source.GetStream(storagePath);
     }
 }
+

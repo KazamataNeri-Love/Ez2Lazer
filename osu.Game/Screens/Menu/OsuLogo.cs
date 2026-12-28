@@ -67,8 +67,8 @@ namespace osu.Game.Screens.Menu
 
         protected virtual double BeatSampleVariance => 0.1;
 
-        protected Sample SampleBeat;
-        protected Sample SampleDownbeat;
+        private Sample sampleBeat;
+        private Sample sampleDownbeat;
 
         private readonly Container colourAndTriangles;
         private readonly EzMenuLogoParticles triangles;
@@ -285,8 +285,8 @@ namespace osu.Game.Screens.Menu
         {
             sampleClick = audio.Samples.Get(@"Menu/osu-logo-select");
 
-            SampleBeat = audio.Samples.Get(@"Menu/osu-logo-heartbeat");
-            SampleDownbeat = audio.Samples.Get(@"Menu/osu-logo-downbeat");
+            sampleBeat = audio.Samples.Get(@"Menu/osu-logo-heartbeat");
+            sampleDownbeat = audio.Samples.Get(@"Menu/osu-logo-downbeat");
 
             holdActivationDelay = config.GetBindable<double>(OsuSetting.UIHoldActivationDelay);
 
@@ -373,11 +373,11 @@ namespace osu.Game.Screens.Menu
                 {
                     if (beatIndex % timingPoint.TimeSignature.Numerator == 0)
                     {
-                        SampleDownbeat?.Play();
+                        GetBeatSample(isDownBeat: true)?.Play();
                     }
                     else
                     {
-                        var channel = SampleBeat.GetChannel();
+                        var channel = GetBeatSample(isDownBeat: false).GetChannel();
 
                         channel.Frequency.Value = 1 - BeatSampleVariance / 2 + RNG.NextDouble(BeatSampleVariance);
                         channel.Play();
@@ -414,6 +414,8 @@ namespace osu.Game.Screens.Menu
                 triangles.Velocity += amplitudeAdjust * (effectPoint.KiaiMode ? 6 : 3);
             });
         }
+
+        protected virtual Sample GetBeatSample(bool isDownBeat) => isDownBeat ? sampleDownbeat : sampleBeat;
 
         public void PlayIntro()
         {

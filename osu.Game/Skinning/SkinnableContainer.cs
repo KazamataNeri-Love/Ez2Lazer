@@ -68,6 +68,7 @@ namespace osu.Game.Skinning
         {
             int generation = ++reloadGeneration;
 
+            // Mark unloaded before clearing so CollectionChanged listeners cannot capture an empty layout.
             ComponentsLoaded = false;
             ClearInternal();
             components.Clear();

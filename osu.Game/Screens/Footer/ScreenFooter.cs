@@ -51,7 +51,7 @@ namespace osu.Game.Screens.Footer
         private const double transition_duration = 500;
 
         // Disable masking because it breaks due to the height of this container being less than the displayed content.
-        // The height being set as it is is required for transition purposes.
+        // The height being set as it is required for transition purposes.
         public override bool UpdateSubTreeMasking() => false;
 
         private readonly List<OverlayContainer> overlays = new List<OverlayContainer>();
@@ -149,7 +149,6 @@ namespace osu.Game.Screens.Footer
                                 Name = @"Left footer buttons",
                                 Anchor = Anchor.BottomLeft,
                                 Origin = Anchor.BottomLeft,
-                                Y = ScreenFooterButton.CORNER_RADIUS,
                                 Direction = FillDirection.Horizontal,
                                 Spacing = Vector2.Zero,
                                 AutoSizeAxes = Axes.Both,
@@ -168,7 +167,6 @@ namespace osu.Game.Screens.Footer
                     Name = @"Right footer buttons",
                     Anchor = Anchor.BottomRight,
                     Origin = Anchor.BottomRight,
-                    Y = -OsuGame.SCREEN_EDGE_MARGIN,
                     Direction = FillDirection.Horizontal,
                     Spacing = rightButtonSpacing,
                     AutoSizeAxes = Axes.Both,
@@ -179,15 +177,12 @@ namespace osu.Game.Screens.Footer
                     Margin = new MarginPadding { Left = OsuGame.SCREEN_EDGE_MARGIN },
                     Anchor = Anchor.BottomLeft,
                     Origin = Anchor.BottomLeft,
-                    // footer buttons are taller than the footer, match the flow's offset so all of them sit at the same height.
-                    Y = ScreenFooterButton.CORNER_RADIUS,
                     Action = onBackPressed,
                 },
                 hiddenLeftButtonsContainer = new FillFlowContainer<ScreenFooterButton>
                 {
                     Name = "Hidden left footer buttons",
                     Margin = new MarginPadding { Left = OsuGame.SCREEN_EDGE_MARGIN + ScreenBackButton.BUTTON_WIDTH + padding },
-                    Y = ScreenFooterButton.CORNER_RADIUS,
                     Anchor = Anchor.BottomLeft,
                     Origin = Anchor.BottomLeft,
                     Direction = FillDirection.Horizontal,
@@ -197,7 +192,7 @@ namespace osu.Game.Screens.Footer
                 hiddenRightButtonsContainer = new FillFlowContainer<ShearedButton>
                 {
                     Name = "Hidden right footer buttons",
-                    Margin = new MarginPadding { Bottom = OsuGame.SCREEN_EDGE_MARGIN, Right = OsuGame.SCREEN_EDGE_MARGIN },
+                    Margin = new MarginPadding { Right = OsuGame.SCREEN_EDGE_MARGIN },
                     Anchor = Anchor.BottomRight,
                     Origin = Anchor.BottomRight,
                     Direction = FillDirection.Horizontal,
@@ -257,7 +252,7 @@ namespace osu.Game.Screens.Footer
             // (see FooterButtonMods).
             leftButtonsFlow.FadeOut(transition_duration, Easing.OutQuint);
 
-            this.MoveToY(ScreenFooterButton.HEIGHT, transition_duration, Easing.OutQuint)
+            this.MoveToY(HEIGHT, transition_duration, Easing.OutQuint)
                 .Then()
                 .FadeOut();
         }
@@ -330,6 +325,7 @@ namespace osu.Game.Screens.Footer
                 var newButton = rightButtons[i];
 
                 Debug.Assert(!newButton.IsLoaded);
+                newButton.Height = HEIGHT;
                 rightButtonsFlow.Add(newButton);
 
                 int index = i;
@@ -513,6 +509,29 @@ namespace osu.Game.Screens.Footer
             }
 
             BackButtonPressed?.Invoke();
+        }
+
+        protected override bool OnClick(ClickEvent e)
+        {
+            var lastRightButton = rightButtonsFlow.LastOrDefault();
+
+            // if the user clicks the gap below and to the right of the last button on the right,
+            // they may have made a sweeping movement vaguely towards that corner
+            // with the expectation of hitting the button.
+            // even if they did not, correct this for them by forcibly hitting button.
+            if (lastRightButton != null)
+            {
+                var mousePosition = e.ScreenSpaceMousePosition;
+                var topLeftCornerPosition = lastRightButton.ScreenSpaceDrawQuad.TopLeft;
+
+                if (mousePosition.X >= topLeftCornerPosition.X && mousePosition.Y >= topLeftCornerPosition.Y)
+                {
+                    lastRightButton.TriggerClickWithSound();
+                    return true;
+                }
+            }
+
+            return base.OnClick(e);
         }
 
         public partial class InputReceptor : Drawable, IKeyBindingHandler<GlobalAction>

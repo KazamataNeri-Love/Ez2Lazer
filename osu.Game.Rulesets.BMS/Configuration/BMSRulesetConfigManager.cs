@@ -13,6 +13,9 @@ namespace osu.Game.Rulesets.BMS.Configuration
         public BMSRulesetConfigManager(SettingsStore? settings, RulesetInfo ruleset, int? variant = null)
             : base(settings, ruleset, variant)
         {
+            BmsPlayModeState.Attach(this);
+            BmsJudgementOverrideState.Attach(this);
+            BmsGaugeSelectionState.Attach(this);
         }
 
         protected override void InitialiseDefaults()
@@ -26,6 +29,13 @@ namespace osu.Game.Rulesets.BMS.Configuration
             SetDefault(BMSRulesetSetting.KeysoundVolume, 1.0, 0.0, 1.0, 0.01);
             SetDefault(BMSRulesetSetting.DpStageSpacing, 0.0, 0.0, 200.0, 1.0);
             SetDefault(BMSRulesetSetting.GameplayRoute, BMSGameplayRoute.ManiaCompatibility);
+            SetDefault(BMSRulesetSetting.BackbeatLibraryEnabled, false);
+            SetDefault(BMSRulesetSetting.BackbeatStoreDirectory, string.Empty);
+            SetDefault(BMSRulesetSetting.SongSelectModeFilter, string.Empty);
+            SetDefault(BMSRulesetSetting.BmsPlayMode, BmsPlayMode.LR2);
+            SetDefault(BMSRulesetSetting.BmsJudgementOverride, BmsJudgementOverride.ChartRank);
+            SetDefault(BMSRulesetSetting.BmsGaugeSelection, BmsGaugeSelection.Normal);
+            SetDefault(BMSRulesetSetting.DefaultSongSelect, BmsDefaultSongSelect.Solo);
         }
 
         public static IReadOnlyList<string> ParseLibraryPaths(string? rawPaths, string? legacyRootPath = null)
@@ -122,5 +132,13 @@ namespace osu.Game.Rulesets.BMS.Configuration
         KeysoundVolume,
         DpStageSpacing,
         GameplayRoute,
+        BackbeatLibraryEnabled,
+        BackbeatStoreDirectory,
+        SongSelectModeFilter,
+        BmsPlayMode,
+        BmsJudgementOverride,
+        BmsGaugeSelection,
+        DefaultSongSelect,
     }
 }
+

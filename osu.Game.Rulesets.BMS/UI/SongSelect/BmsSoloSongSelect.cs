@@ -14,11 +14,13 @@ using osu.Game.Database;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Notifications;
+using osu.Game.Rulesets.BMS.Audio;
 using osu.Game.Rulesets.BMS.Beatmaps;
 using osu.Game.Rulesets.BMS.Configuration;
 using osu.Game.Rulesets.BMS.Localization;
 using osu.Game.Rulesets.BMS.Scoring.Lamp;
 using osu.Game.Rulesets.BMS.Scoring.Lamp.Persistence;
+using osu.Game.Rulesets.BMS.UI.BmsSongSelect;
 using osu.Game.Rulesets.BMS.UI.BmsSongSelect.Analytics;
 using osu.Game.Screens.Footer;
 using osu.Game.Screens.Select;
@@ -93,8 +95,13 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         [Resolved]
         private BeatmapManager beatmaps { get; set; } = null!;
 
-        public BmsSoloSongSelect()
+        private bool redirectedToDedicated;
+
+        internal bool AllowDefaultRedirect { get; }
+
+        public BmsSoloSongSelect(bool allowDefaultRedirect = true)
         {
+            AllowDefaultRedirect = allowDefaultRedirect;
             lampStore = new BmsLampStore(lampScheme);
             lampAccentColourProvider = new BmsLampAccentColourProvider(lampStore);
 
@@ -158,13 +165,16 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
                 }
             }
 
-            // BMS does not use EzKeyModeSelector; ignore any residual CircleSize range from FilterControl.
-            FilterControl.ApplyRequiredCriteria = criteria => criteria.CircleSize = default;
+            FilterControl.KeyModeFilterOverride = BmsSongSelectModeFilter.CreateOverride(
+                bmsConfig?.GetBindable<string>(BMSRulesetSetting.SongSelectModeFilter));
 
             base.LoadComplete();
 
+            SetExternalPreviewPlaybackSource(previewPlayer);
+
             ensureBeatmapInfoExistsInRealm();
             Scheduler.AddOnce(requestCarouselCriteriaRefresh);
+            ensureBackbeatLibrarySynced();
 
             Beatmap.BindValueChanged(_ => updatePreview(), true);
             Ruleset.BindValueChanged(onRulesetChanged);
@@ -192,12 +202,12 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
                 string fileNameOnly = Path.GetFileName(sourceRef.ChartPath);
 
                 var replacement = realm.Run(r => r.All<BeatmapInfo>().AsEnumerable()
-                                                  .FirstOrDefault(b => b.BeatmapSet != null
-                                                                       && b.BeatmapSet.IsExternallyHosted
-                                                                       && string.Equals(b.Ruleset.ShortName, "bms", StringComparison.Ordinal)
-                                                                       && (string.Equals(b.Path, expectedRelative, StringComparison.OrdinalIgnoreCase)
-                                                                           || string.Equals(b.Path, fileNameOnly, StringComparison.OrdinalIgnoreCase)
-                                                                           || string.Equals(b.MD5Hash, sourceRef.Md5Hash, StringComparison.OrdinalIgnoreCase))));
+                                                  .FirstOrDefault(b => string.Equals(b.Ruleset.ShortName, "bms", StringComparison.Ordinal)
+                                                                       && (BackbeatVirtualLibrary.IsBackbeatBeatmap(b)
+                                                                           || (b.BeatmapSet != null && b.BeatmapSet.IsExternallyHosted
+                                                                                                    && (string.Equals(b.Path, expectedRelative, StringComparison.OrdinalIgnoreCase)
+                                                                                                        || string.Equals(b.Path, fileNameOnly, StringComparison.OrdinalIgnoreCase)
+                                                                                                        || string.Equals(b.MD5Hash, sourceRef.Md5Hash, StringComparison.OrdinalIgnoreCase))))));
 
                 if (replacement != null)
                     Beatmap.Value = beatmaps.GetWorkingBeatmap(replacement, true);
@@ -208,6 +218,17 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         {
             base.OnEntering(e);
             suspendGlobalMusicController();
+
+            if (AllowDefaultRedirect && bmsConfig?.Get<BmsDefaultSongSelect>(BMSRulesetSetting.DefaultSongSelect) == BmsDefaultSongSelect.Dedicated)
+            {
+                redirectedToDedicated = true;
+                Schedule(() =>
+                {
+                    if (this.IsCurrentScreen())
+                        this.Push(new BmsDedicatedSongSelect());
+                });
+                return;
+            }
 
             if (!beatmapManager.HasIndexedCharts)
             {
@@ -221,7 +242,21 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
+            if (redirectedToDedicated)
+            {
+                redirectedToDedicated = false;
+                if (this.GetParentScreen() is SoloSongSelect parent && parent.GetType() == typeof(SoloSongSelect))
+                    parent.ValidForResume = false;
+                Schedule(() =>
+                {
+                    if (this.IsCurrentScreen())
+                        this.Exit();
+                });
+                return;
+            }
+
             previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
 
             // ManiaCompatibility gameplay pushes ManiaConvertedWorkingBeatmap into the global Beatmap bindable and
             // switches Ruleset to mania. Song select HUD (EzHUDRadarPanel, difficulty cache, …) may call
@@ -256,6 +291,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         {
             cancelBackgroundWork();
             previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
             base.OnSuspending(e);
         }
 
@@ -263,6 +299,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         {
             cancelBackgroundWork();
             previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
             restoreGlobalMusicController();
             return base.OnExiting(e);
         }
@@ -297,8 +334,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
 
             buttons.Add(new ScreenFooterButton
             {
-                Text = BmsStrings.SONG_SELECT_REFRESH_LIBRARY,
-                Icon = FontAwesome.Solid.SyncAlt,
+                IconText = BmsStrings.SONG_SELECT_REFRESH_LIBRARY,
                 TooltipText = BmsStrings.SONG_SELECT_REFRESH_LIBRARY_TOOLTIP,
                 Action = refreshLibrary,
             });
@@ -318,9 +354,20 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             this.Exit();
         }
 
+        public override bool OnBackButton()
+        {
+            // Ruleset routing pushes this screen above a regular SoloSongSelect. Back should leave the selection flow entirely,
+            // while switching to another ruleset still allows the regular screen to resume.
+            if (this.GetParentScreen() is SoloSongSelect parent && parent.GetType() == typeof(SoloSongSelect))
+                parent.ValidForResume = false;
+
+            return base.OnBackButton();
+        }
+
         private void updatePreview()
         {
             previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
 
             if (!this.IsCurrentScreen())
                 return;
@@ -333,16 +380,17 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             if (info == null || info.Ruleset.ShortName != "bms")
                 return;
 
-            if (!tryResolveBmsSource(info, out string chartPath, out var chartCache))
+            if (!tryResolveBmsSource(info, out string chartPath, out var chartCache, out var provider))
                 return;
 
             try
             {
-                var bmsWorking = new BMSWorkingBeatmap(chartPath, audioManager, renderer, chartCache);
+                var bmsWorking = new BMSWorkingBeatmap(chartPath, audioManager, renderer, chartCache, provider != null ? info.Detach() : null, provider, null);
 
                 int previewTime = chartCache?.PreviewTime ?? -1;
                 previewPlayer.OverridePreviewStartTime = previewTime >= 0 ? previewTime : 0;
-                previewPlayer.StartPreview(bmsWorking);
+                if (previewPlayer.StartPreview(bmsWorking))
+                    musicController?.SetPreviewPlaybackSource(previewPlayer);
             }
             catch (Exception ex)
             {
@@ -350,10 +398,52 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             }
         }
 
-        private bool tryResolveBmsSource(BeatmapInfo info, out string chartPath, out BMSChartCache? chartCache) =>
-            BmsSongSelectPlayHelper.TryResolveSource(beatmapManager, info, out chartPath, out chartCache);
+        private void clearPreviewPlaybackSource()
+        {
+            if (musicController is { } music && ReferenceEquals(music.PreviewPlaybackSource, previewPlayer))
+                music.SetPreviewPlaybackSource(null);
+        }
+
+        private bool tryResolveBmsSource(BeatmapInfo info, out string chartPath, out BMSChartCache? chartCache, out IBmsChartResourceProvider? provider) =>
+            BmsSongSelectPlayHelper.TryResolveSource(beatmapManager, info, out chartPath, out chartCache, out provider);
 
         private void syncConfiguredPaths() => bmsConfig?.ApplyResolvedLibraryPaths(beatmapManager);
+
+        private void ensureBackbeatLibrarySynced()
+        {
+            if (bmsConfig == null || !bmsConfig.Get<bool>(BMSRulesetSetting.BackbeatLibraryEnabled))
+                return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var result = await BmsBackbeatLibrarySynchronizer.SynchronizeAsync(
+                        storage,
+                        realm,
+                        bmsRulesetInfo,
+                        BackbeatContentService.INSTANCE,
+                        force: false,
+                        CancellationToken.None).ConfigureAwait(false);
+
+                    if (!result.Changed)
+                        return;
+
+                    Schedule(() =>
+                    {
+                        if (!this.IsCurrentScreen())
+                            return;
+
+                        ensureBeatmapInfoExistsInRealm();
+                        requestCarouselCriteriaRefresh();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "[BMS] Backbeat auto sync failed");
+                }
+            });
+        }
 
         /// <summary>
         /// Re-run carousel filtering after Realm catalog changes without adding APIs to <see cref="FilterControl"/>.
@@ -411,6 +501,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             // Stop without flipping UserPauseRequested — we want main-menu auto-resume after exit.
             musicController.ResetTrackAdjustments();
             musicController.Stop();
+            musicController.SetPreviewPlaybackSource(null);
             musicController.AllowTrackControl.Value = false;
         }
 
@@ -424,3 +515,4 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         }
     }
 }
+

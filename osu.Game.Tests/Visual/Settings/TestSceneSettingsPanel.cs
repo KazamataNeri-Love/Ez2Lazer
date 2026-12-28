@@ -21,6 +21,7 @@ using osu.Game.Overlays;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections;
 using osu.Game.Overlays.Settings.Sections.Audio;
+using osu.Game.Overlays.Settings.Sections.Graphics;
 using osu.Game.Overlays.Settings.Sections.Input;
 using osu.Game.Overlays.Settings.Sections.UserInterface;
 using osuTK.Input;
@@ -218,6 +219,29 @@ namespace osu.Game.Tests.Visual.Settings
 
             AddAssert("ensure matching section is current", () => settings.CurrentSection.Value?.MatchingFilter == true);
             AddAssert("ensure section is placed first", () => settings.CurrentSection.Value.Y == 0);
+        }
+
+        [Test]
+        public void TestFilterMatchesTextureResamplingSetting()
+        {
+            AddStep("show settings", () => settings.Show());
+            AddStep("reset mouse", () => InputManager.MoveMouseTo(settings));
+            AddUntilStep("all settings are mounted for search", settingsMenuIsComplete);
+            AddStep("search texture resampling", () => settings.SectionsContainer.ChildrenOfType<SettingsSearchTextBox>().First().Current.Value = "lanczos");
+            AddUntilStep("search result section becomes current", () => settings.CurrentSection.Value?.MatchingFilter == true);
+            AddAssert("texture resampling setting remains visible", () => settings.SectionsContainer
+                                                                                  .ChildrenOfType<RendererSettings>()
+                                                                                  .SelectMany(renderer => renderer.ChildrenOfType<SettingsItemV2>())
+                                                                                  .Any(item => item.IsPresent
+                                                                                               && item.MatchingFilter
+                                                                                               && item.FilterTerms.Any(term =>
+                                                                                                   term.ToString().Contains("lanczos", StringComparison.OrdinalIgnoreCase))));
+            AddAssert("non-matching renderer settings are hidden", () => settings.SectionsContainer
+                                                                                 .ChildrenOfType<RendererSettings>()
+                                                                                 .SelectMany(renderer => renderer.ChildrenOfType<SettingsItemV2>())
+                                                                                 .Where(item => item.FilterTerms.All(term =>
+                                                                                     !term.ToString().Contains("lanczos", StringComparison.OrdinalIgnoreCase)))
+                                                                                 .All(item => !item.IsPresent && !item.MatchingFilter));
         }
 
         [Test]
@@ -621,12 +645,12 @@ namespace osu.Game.Tests.Visual.Settings
             bool ezTreeMatches = ezSubsections.Select(subsection => subsection.GetType()).SequenceEqual(expectedEzSubsections);
             bool uiTreeMatches = uiSubsections.Select(subsection => subsection.GetType()).SequenceEqual(expectedUiSubsections);
 
-            TestContext.Progress.WriteLine($"[SETTINGS-COMPLETE] sections={sections.Length}/expected:{11 + optionalSections} unloadedSections={unloadedSections} "
+            TestContext.Progress.WriteLine($"[SETTINGS-COMPLETE] sections={sections.Length}/expected:{12 + optionalSections} unloadedSections={unloadedSections} "
                                            + $"buttons={buttons.Length} subsections={subsections.Length} noItems={subsectionsWithNoItems} settingRows={settingsItems.Length} unreadyRows={unreadySettingsItems} "
                                            + $"unloadedRows={unloadedSettingsItems} unloadedDrawables={unloadedDrawables} "
                                            + $"ezSubsections={ezSubsections.Length}/{expectedEzSubsections.Length} ezTree={ezTreeMatches} "
-                                           + $"uiSubsections={uiSubsections.Count}/{expectedUiSubsections.Length} uiTree={uiTreeMatches} atmosphereItems={atmosphereItems}/67 order={sectionOrderMatchesSidebar}");
-            return sections.Length == 11 + optionalSections
+                                           + $"uiSubsections={uiSubsections.Count}/{expectedUiSubsections.Length} uiTree={uiTreeMatches} atmosphereItems={atmosphereItems}/82 order={sectionOrderMatchesSidebar}");
+            return sections.Length == 12 + optionalSections
                    && buttons.Length == sections.Length
                    && sections.All(section => section.ChildrenOfType<IFilterable>().Any())
                    && subsections.All(subsection => subsection.LoadState >= LoadState.Ready || !subsection.IsPresent)
@@ -635,7 +659,7 @@ namespace osu.Game.Tests.Visual.Settings
                    && unreadySettingsItems == 0
                    && ezTreeMatches
                    && uiTreeMatches
-                   && atmosphereItems == 67
+                   && atmosphereItems == 82
                    && sectionOrderMatchesSidebar;
         }
 

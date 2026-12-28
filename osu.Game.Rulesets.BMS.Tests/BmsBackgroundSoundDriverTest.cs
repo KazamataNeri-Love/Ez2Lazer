@@ -2,7 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using osu.Framework.Graphics;
@@ -20,7 +20,7 @@ namespace osu.Game.Rulesets.BMS.Tests
         /// constructible without any arguments.
         /// </summary>
         [Test]
-        public void TestConstructorTakesNoArguments()
+        public void TestConstructorCreatesAlwaysPresentDrawable()
         {
             object driver = createDriver();
 
@@ -46,8 +46,6 @@ namespace osu.Game.Rulesets.BMS.Tests
         {
             object driver = createDriver();
 
-            // Drawable.Dispose() is public on the framework side and should be a no-op when no AudioManager
-            // has been wired up yet.
             Assert.DoesNotThrow(() =>
             {
                 MethodInfo? dispose = driver_type.GetMethod("Dispose", new[] { typeof(bool) })
@@ -57,13 +55,18 @@ namespace osu.Game.Rulesets.BMS.Tests
             });
         }
 
+        [Test]
+        public void TestBmsRulesetAttachesBackgroundSoundDriverToGameplay()
+        {
+            var drawableRuleset = new BMSRuleset().CreateDrawableRulesetWith(new BMSBeatmap());
+
+            Assert.That(drawableRuleset.Overlays.Any(o => o.GetType() == driver_type), Is.True,
+                "the standard play route needs the BGM driver because it never constructs BmsPlayer");
+        }
+
         private static object createDriver()
         {
-            var ctor = driver_type.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
-                binder: null,
-                types: Type.EmptyTypes,
-                modifiers: null)!;
-
+            var ctor = driver_type.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, binder: null, Type.EmptyTypes, modifiers: null)!;
             return ctor.Invoke(Array.Empty<object>());
         }
     }

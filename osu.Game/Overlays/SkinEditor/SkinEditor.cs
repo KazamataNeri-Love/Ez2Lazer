@@ -336,6 +336,7 @@ namespace osu.Game.Overlays.SkinEditor
             SelectedTarget.BindValueChanged(targetChanged, true);
 
             sceneLibrary.HudLayerVisible.BindValueChanged(_ => applyHudLayerVisibility(), true);
+            sceneLibrary.BindPaginatedTarget(resolvePaginatedTarget(TargetScreen));
         }
 
         private async Task editExternally()
@@ -479,6 +480,7 @@ namespace osu.Game.Overlays.SkinEditor
         public void UpdateTargetScreen(Drawable targetScreen)
         {
             TargetScreen = targetScreen;
+            sceneLibrary.BindPaginatedTarget(resolvePaginatedTarget(targetScreen));
 
             changeHandler?.Dispose();
 
@@ -689,6 +691,14 @@ namespace osu.Game.Overlays.SkinEditor
 
         protected virtual IEnumerable<SkinnableContainer> AvailableTargets =>
             TargetScreen?.ChildrenOfType<SkinnableContainer>() ?? Enumerable.Empty<SkinnableContainer>();
+
+        private static ISkinEditorPaginatedTarget? resolvePaginatedTarget(Drawable? targetScreen)
+        {
+            if (targetScreen is ISkinEditorPaginatedTarget paginated)
+                return paginated;
+
+            return targetScreen?.ChildrenOfType<Drawable>().OfType<ISkinEditorPaginatedTarget>().FirstOrDefault();
+        }
 
         protected SkinnableContainer? GetFirstTarget() => AvailableTargets.FirstOrDefault();
 

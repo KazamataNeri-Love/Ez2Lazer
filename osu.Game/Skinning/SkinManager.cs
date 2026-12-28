@@ -695,6 +695,9 @@ namespace osu.Game.Skinning
 
         public void ReloadCurrentLegacyFolderSkinIfActive()
         {
+            if (CurrentSkinInfo.Disabled)
+                return;
+
             bool changedReference = false;
             bool isLegacyFolder = false;
 
