@@ -23,8 +23,11 @@ using osu.Framework.Threading;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Configuration;
+using osu.Game.EzOsuGame.Courses.Screens;
+using osu.Game.EzOsuGame.Online;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.EzOsuGame.Skills.SSR;
@@ -34,6 +37,7 @@ using osu.Game.Graphics.Containers;
 using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Localisation;
+using osu.Game.Online.API;
 using osu.Game.Online.Matchmaking;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Dialog;
@@ -47,12 +51,13 @@ using osu.Game.Screens.OnlinePlay.Multiplayer;
 using osu.Game.Screens.OnlinePlay.Playlists;
 using osu.Game.Screens.Select;
 using osu.Game.Seasonal;
+using osu.Game.Skinning;
 using osuTK;
 using osuTK.Graphics;
 
 namespace osu.Game.Screens.Menu
 {
-    public partial class MainMenu : OsuScreen, IHandlePresentBeatmap, IKeyBindingHandler<GlobalAction>, ISamplePlaybackDisabler
+    public partial class MainMenu : OsuScreen, IHandlePresentBeatmap, IKeyBindingHandler<GlobalAction>, ISamplePlaybackDisabler, IMainMenuThemeHost
     {
         public const float FADE_IN_DURATION = 300;
 
@@ -83,6 +88,12 @@ namespace osu.Game.Screens.Menu
         [Resolved(canBeNull: true)]
         private IDialogOverlay dialogOverlay { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private IAPIProvider api { get; set; }
+
+        [Resolved(canBeNull: true)]
+        private LoginOverlay loginOverlay { get; set; }
+
         // used to stop kiai fountain samples when navigating to other screens
         IBindable<bool> ISamplePlaybackDisabler.SamplePlaybackDisabled => samplePlaybackDisabled;
         private readonly Bindable<bool> samplePlaybackDisabled = new Bindable<bool>();
@@ -104,6 +115,17 @@ namespace osu.Game.Screens.Menu
         private ParallaxContainer buttonsContainer;
         private SongTicker songTicker;
         private Container logoTarget;
+        private EzHudSkinnableContainer mainMenuTheme;
+        private bool isThemeMenuActive;
+        private bool lastResumeWasFromSongSelect;
+        private bool lastResumeDlbgClosedByCaller;
+        private bool keepThemeVisualDuringSongSelectTransition;
+        private bool isMainMenuThemeAvailable =>
+            mainMenuTheme?.ComponentsLoaded == true
+            && mainMenuTheme.Components.Any(component => component is IMainMenuThemeDrawable);
+        private SoloSongSelect themePreloadedSongSelect;
+        private bool themeSongSelectPreloadScheduled;
+        private bool themePreloadCancelled;
         private OnlineMenuBanner onlineMenuBanner;
         private MenuTipDisplay menuTipDisplay;
         private FillFlowContainer bottomElementsFlow;
@@ -124,6 +146,9 @@ namespace osu.Game.Screens.Menu
 
         [CanBeNull]
         private IDisposable logoProxy;
+
+        [Cached(typeof(IMainMenuThemeHost))]
+        private IMainMenuThemeHost cachedThemeHost => this;
 
         [BackgroundDependencyLoader(true)]
         private void load(BeatmapListingOverlay beatmapListing, SettingsOverlay settings, OsuConfigManager config, SessionStatics statics, AudioManager audio, Ez2ConfigManager ezConfig)
@@ -165,11 +190,12 @@ namespace osu.Game.Screens.Menu
                             {
                                 skinEditor?.Show();
                             },
-                            OnSolo = loadSongSelect,
+                            OnSolo = () => loadSongSelect(false),
                             OnMultiplayer = () => this.Push(new Multiplayer()),
                             OnQuickPlay = loadQuickPlay,
                             OnRankedPlay = loadRankedPlay,
                             OnPlaylists = () => this.Push(new Playlists()),
+                            OnCourse = () => this.Push(new CourseSelectScreen()),
                             OnDailyChallenge = room =>
                             {
                                 if (statics.Get<bool>(Static.DailyChallengeIntroPlayed))
@@ -218,6 +244,12 @@ namespace osu.Game.Screens.Menu
                 holdToExitGameOverlay?.CreateProxy() ?? Empty()
             });
 
+            mainMenuTheme = new EzHudSkinnableContainer(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.MainMenu));
+            mainMenuTheme.OnComponentsLoaded += onMainMenuThemeLoaded;
+            AddInternal(mainMenuTheme);
+            Buttons.StateChanged += _ => updateMainMenuThemeVisibility();
+            updateMainMenuThemeVisibility();
+
             float baseDim = SeasonalUIConfig.ENABLED ? 0.84f : 1;
 
             Buttons.StateChanged += state =>
@@ -245,6 +277,132 @@ namespace osu.Game.Screens.Menu
             reappearSampleSwoosh = audio.Samples.Get(@"Menu/reappear-swoosh");
         }
 
+        public bool IsThemeMenuActive => isThemeMenuActive;
+
+        public bool LastThemeActivationFromSongSelect => lastResumeWasFromSongSelect;
+
+        public bool LastThemeActivationDlbgClosedByCaller => lastResumeDlbgClosedByCaller;
+
+        public bool IsSongSelectPreloadedForTheme =>
+            (preloadedSongSelect != null && !songSelectConsumed && preloadedSongSelect.LoadState >= LoadState.Ready)
+            || (themePreloadedSongSelect != null && themePreloadedSongSelect.LoadState >= LoadState.Ready);
+
+        public event Action<bool> ThemeMenuVisibilityChanged;
+
+        public void OpenSettingsFromTheme() => Buttons.OnSettings?.Invoke();
+
+        public void OpenSoloFromTheme() => OpenSoloFromTheme(false);
+
+        public void OpenSoloFromTheme(bool dlbgClosedByCaller)
+        {
+            if (dlbgClosedByCaller)
+                keepThemeVisualDuringSongSelectTransition = true;
+
+            loadSongSelect(dlbgClosedByCaller);
+        }
+
+        public void PreloadSongSelectFromTheme()
+        {
+            if (IsSongSelectPreloadedForTheme || songSelectPreloadScheduled || themeSongSelectPreloadScheduled)
+                return;
+
+            if (songSelectScreenFactory != null)
+            {
+                ScheduleSongSelectPreload();
+                return;
+            }
+
+            themeSongSelectPreloadScheduled = true;
+            themePreloadCancelled = false;
+
+            var pending = new SoloSongSelect();
+            LoadComponentAsync(pending, loaded =>
+            {
+                themeSongSelectPreloadScheduled = false;
+
+                if (themePreloadCancelled || IsDisposed)
+                {
+                    loaded.Dispose();
+                    return;
+                }
+
+                themePreloadedSongSelect?.Dispose();
+                themePreloadedSongSelect = loaded;
+            });
+        }
+
+        public void OpenMultiFromTheme()
+        {
+            if (api != null && !api.State.Value.IsSessionActive())
+            {
+                loginOverlay?.Show();
+                return;
+            }
+
+            Buttons.OnMultiplayer?.Invoke();
+        }
+
+        public void OpenPlaylistsFromTheme()
+        {
+            if (api != null && api.State.Value != APIState.Online)
+            {
+                loginOverlay?.Show();
+                return;
+            }
+
+            Buttons.OnPlaylists?.Invoke();
+        }
+
+        public void OpenCourseFromTheme() => Buttons.OnCourse?.Invoke();
+
+        public void OpenBeatmapEditorFromTheme() => Buttons.OnEditBeatmap?.Invoke();
+
+        public void OpenSkinEditorFromTheme() => Buttons.OnEditSkin?.Invoke();
+
+        public void ExitFromTheme()
+        {
+            exitConfirmedViaHoldOrClick = false;
+            this.Exit();
+        }
+
+        public void ExitFromTheme(UIEvent e)
+        {
+            Buttons.OnExit?.Invoke(e);
+        }
+
+        public void ReturnToLogoFromTheme() => Buttons.State = ButtonSystemState.Initial;
+
+        private void onMainMenuThemeLoaded(Drawable _)
+        {
+            bool themeAvailable = mainMenuTheme.Components.Any(component => component is IMainMenuThemeDrawable);
+            Logger.Log($"IIDX main menu skin loaded: components={mainMenuTheme.Components.Count}, themeAvailable={themeAvailable}", LoggingTarget.Runtime);
+            updateMainMenuThemeVisibility();
+        }
+
+        private void updateMainMenuThemeVisibility()
+        {
+            bool active = Buttons.State == ButtonSystemState.TopLevel && isMainMenuThemeAvailable;
+
+            if (!active && keepThemeVisualDuringSongSelectTransition && Buttons.State == ButtonSystemState.EnteringMode)
+            {
+                Buttons.ThemeMenuActive = true;
+                Buttons.Alpha = 0;
+                skinBgm?.SetModeSelectBgmLayer(false);
+                return;
+            }
+
+            Buttons.ThemeMenuActive = active;
+            Buttons.Alpha = active ? 0 : 1;
+
+            if (isThemeMenuActive == active)
+                return;
+
+            isThemeMenuActive = active;
+            Logger.Log($"IIDX main menu takeover: active={active}, state={Buttons.State}", LoggingTarget.Runtime);
+            skinBgm?.SetModeSelectBgmLayer(active);
+            ThemeMenuVisibilityChanged?.Invoke(active);
+        }
+
         private void updateOnlineMenuBannerVisibility(ButtonSystemState state)
         {
             bool shouldShow = !hideMainMenuOnlineBanner.Value
@@ -265,6 +423,9 @@ namespace osu.Game.Screens.Menu
         public override void OnEntering(ScreenTransitionEvent e)
         {
             double enterBegin = Clock.CurrentTime;
+            lastResumeWasFromSongSelect = false;
+            lastResumeDlbgClosedByCaller = false;
+            keepThemeVisualDuringSongSelectTransition = false;
 
             base.OnEntering(e);
             setBackgroundAtmosphereContext(isMainMenu: true);
@@ -305,8 +466,13 @@ namespace osu.Game.Screens.Menu
 
             Buttons.SetOsuLogo(logo);
 
+            bool suppressLogoAndFade = resuming && lastResumeWasFromSongSelect && isMainMenuThemeAvailable;
+
             logo.FadeColour(Color4.White, 100, Easing.OutQuint);
-            logo.FadeIn(100, Easing.OutQuint);
+            if (suppressLogoAndFade)
+                logo.Alpha = 0;
+            else
+                logo.FadeIn(100, Easing.OutQuint);
 
             logoProxy = logo.ProxyToContainer(logoTarget);
             logo.ActionOnFullyShrunk = tryEnterVisualizer;
@@ -315,8 +481,9 @@ namespace osu.Game.Screens.Menu
             {
                 Buttons.State = ButtonSystemState.TopLevel;
 
-                this.FadeIn(FADE_IN_DURATION, Easing.OutQuint);
-                buttonsContainer.MoveTo(new Vector2(0, 0), FADE_IN_DURATION, Easing.OutQuint);
+                double fadeInDuration = suppressLogoAndFade ? 0 : FADE_IN_DURATION;
+                this.FadeIn(fadeInDuration, Easing.OutQuint);
+                buttonsContainer.MoveTo(new Vector2(0, 0), fadeInDuration, Easing.OutQuint);
             }
             else
             {
@@ -379,6 +546,18 @@ namespace osu.Game.Screens.Menu
         {
             logo.ActionOnFullyShrunk = null;
 
+            if (keepThemeVisualDuringSongSelectTransition)
+            {
+                logo.FinishTransforms();
+                logo.FadeOut(0);
+
+                logoProxy?.Dispose();
+                logoProxy = null;
+
+                Buttons.SetOsuLogo(null);
+                return;
+            }
+
             var seq = logo.FadeOut(300, Easing.InSine)
                           .ScaleTo(0.2f, 300, Easing.InSine);
 
@@ -401,12 +580,14 @@ namespace osu.Game.Screens.Menu
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
+            lastResumeWasFromSongSelect = false;
+            lastResumeDlbgClosedByCaller = false;
             setBackgroundAtmosphereContext(isMainMenu: false);
             base.OnSuspending(e);
 
             Buttons.State = ButtonSystemState.EnteringMode;
 
-            this.FadeOut(FADE_OUT_DURATION, Easing.InSine);
+            this.FadeOut(keepThemeVisualDuringSongSelectTransition ? 0 : FADE_OUT_DURATION, Easing.InSine);
             buttonsContainer.MoveTo(new Vector2(-800, 0), FADE_OUT_DURATION, Easing.InSine);
 
             bottomElementsFlow
@@ -418,6 +599,13 @@ namespace osu.Game.Screens.Menu
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
+            // 必须在 base.OnResuming 触发 LogoArriving -> Buttons.State = TopLevel -> ThemeMenuVisibilityChanged(true) 之前更新来源标记。
+            keepThemeVisualDuringSongSelectTransition = false;
+            lastResumeWasFromSongSelect = e.Last is SongSelect;
+            lastResumeDlbgClosedByCaller = e.Last is SongSelect exitedSelect && exitedSelect.ExitedWithDlbgCurtain;
+            if (isThemeMenuActive && lastResumeWasFromSongSelect && isMainMenuThemeAvailable)
+                isThemeMenuActive = false;
+
             base.OnResuming(e);
             setBackgroundAtmosphereContext(isMainMenu: true);
             skinBgm?.SetScreenContext(EzSkinBgmScreenContext.MainMenu);
@@ -533,7 +721,7 @@ namespace osu.Game.Screens.Menu
             Beatmap.Value = beatmap;
             Ruleset.Value = ruleset;
 
-            Schedule(loadSongSelect);
+            Schedule(() => loadSongSelect(false));
         }
 
         public bool OnPressed(KeyBindingPressEvent<GlobalAction> e)
@@ -557,17 +745,42 @@ namespace osu.Game.Screens.Menu
         {
         }
 
-        private void loadSongSelect()
+        private void loadSongSelect(bool dlbgClosedByCaller)
         {
             startupContentPreloader?.LogStatus("MainMenu.loadSongSelect");
 
             bool preloadHit = TryConsumePreloadedSongSelect(out var screen);
+
+            if (!preloadHit && themePreloadedSongSelect != null && themePreloadedSongSelect.LoadState >= LoadState.Ready)
+            {
+                screen = themePreloadedSongSelect;
+                themePreloadedSongSelect = null;
+                preloadHit = true;
+            }
+
             EzSongSelectEnterTrace.RecordPlayPressed(preloadHit);
 
-            if (preloadHit)
-                this.Push(screen!);
-            else
-                this.Push(new SoloSongSelect());
+            if (!preloadHit)
+                screen = new SoloSongSelect();
+
+            if (dlbgClosedByCaller)
+                screen.MarkNextArrivalDlbgClosedByCaller();
+
+            this.Push(screen);
+        }
+
+        private void cleanupThemePreloadedSongSelect()
+        {
+            themePreloadCancelled = true;
+            themeSongSelectPreloadScheduled = false;
+            themePreloadedSongSelect?.Dispose();
+            themePreloadedSongSelect = null;
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            cleanupThemePreloadedSongSelect();
+            base.Dispose(isDisposing);
         }
 
         private void setBackgroundAtmosphereContext(bool isMainMenu)

@@ -28,7 +28,7 @@ namespace osu.Game.EzOsuGame.Screens.Select
     /// <summary>
     /// 单次选歌到达快照，序号为零时尚未进入前台。
     /// </summary>
-    public readonly record struct EzSongSelectArrival(long Sequence, EzSongSelectArrivalReason Reason);
+    public readonly record struct EzSongSelectArrival(long Sequence, EzSongSelectArrivalReason Reason, bool DlbgClosedByCaller = false);
 
     /// <summary>
     /// 选歌进入 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 时的可选全屏决定切入过渡契约。
@@ -39,6 +39,11 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// 挂载于 <see cref="osu.Game.Screens.Play.PlayerLoader"/> 最顶层的全屏过渡 Drawable。
         /// </summary>
         Drawable Overlay { get; }
+
+        /// <summary>
+        /// 决定过渡演出是否已允许后台启动 Player 加载与皮肤预热；默认与 <see cref="IsReadyToEnterGameplay"/> 保持一致。
+        /// </summary>
+        bool IsReadyToStartLoading => IsReadyToEnterGameplay;
 
         /// <summary>
         /// 决定演出是否已播放完成（或被用户快进跳过），允许立即推入已就绪的游玩界面。
@@ -266,6 +271,11 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// 退出选歌界面返回上级屏幕。
         /// </summary>
         void ExitScreen();
+
+        /// <summary>
+        /// 退出选歌界面返回上级屏幕，并标记调用方是否已完成前半段关闭遮幕演出。
+        /// </summary>
+        void ExitScreen(bool dlbgClosedByCaller);
 
         /// <summary>
         /// 从单次批查缓存获取指定谱面在当前规则集下的本地最佳成绩摘要。

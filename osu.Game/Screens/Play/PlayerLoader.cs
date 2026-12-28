@@ -162,7 +162,7 @@ namespace osu.Game.Screens.Play
         private float savedCustomTransitionBackgroundAlpha = 1f;
 
         /// <summary>
-        /// 自定义全屏决定演出播放期间暂缓触发后台重度加载，避免视频解码/BMS 音色解码与决定动画及音效争抢 CPU/GPU/BASS。
+        /// 自定义全屏决定演出前段暂缓触发后台重度加载，待演出允许启动加载（<see cref="ISongSelectPlayerLoaderTransition.IsReadyToStartLoading"/> 或跳过）后再并发预加载与皮肤预热。
         /// </summary>
         internal bool IsDeferringCustomTransitionLoad => customTransition != null && !QuickRestart && !customTransitionLoadStarted;
 
@@ -631,10 +631,10 @@ namespace osu.Game.Screens.Play
 
             // 全屏不透明决定过渡期间：
             // 1) 跳过底层 Beatmap 背景每帧高斯模糊；
-            // 2) 等决定演出播完进入全黑保持帧（或玩家主动跳过）后再启动后台 Player 加载，避免 10ms 音频与动画中段被 BMS 音色/H264 解码与 GC 拖卡。
+            // 2) 允许演出中后段并发预加载，落黑或跳过后由 ReadyForGameplay（严格校验 IsReadyToEnterGameplay）放行切入游玩。
             if (customTransition != null && !QuickRestart)
             {
-                if (!customTransitionLoadStarted && customTransition.IsReadyToEnterGameplay)
+                if (!customTransitionLoadStarted && (customTransition.IsReadyToStartLoading || customTransition.IsReadyToEnterGameplay))
                 {
                     customTransitionLoadStarted = true;
                     prepareNewPlayer();
@@ -727,7 +727,7 @@ namespace osu.Game.Screens.Play
                 disclaimers.Alpha = 0;
                 customTransitionLoadStarted = false;
 
-                // 先平滑淡出选歌试听音轨；Player 后台加载推迟到决定演出落入全黑尾帧（或玩家跳过）时再启动，保证演出音画全程零争抢。
+                // 先平滑淡出选歌试听音轨；Player 后台加载推迟到决定演出允许中后段并发预加载（或落黑/跳过）时再启动，保证演出前段音画零争抢。
                 this.TransformBindableTo(volumeAdjustment, 0, 250, Easing.OutCubic);
                 return;
             }

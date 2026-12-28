@@ -41,5 +41,8 @@ namespace osu.Game.Skinning
 
         [Description("Song select card (standalone)")]
         SongSelectCardStandalone,
+
+        [Description("Main menu")]
+        MainMenu,
     }
 }

@@ -214,6 +214,9 @@ namespace osu.Game.Screens.Select
 
         private ScreenStack? arrivalScreenStack;
         private bool pendingResultsArrival;
+        private bool nextArrivalDlbgClosedByCaller;
+        private bool suspendingWithThemeTakeover;
+        internal bool ExitedWithDlbgCurtain { get; private set; }
         private BeatmapInfo? lastPreviewBeatmapInfo;
         private EzPreviewTrackManager ezPreviewManager = null!;
 
@@ -921,6 +924,8 @@ namespace osu.Game.Screens.Select
 
         public override void OnEntering(ScreenTransitionEvent e)
         {
+            suspendingWithThemeTakeover = false;
+            ExitedWithDlbgCurtain = false;
             listenForResultsScreenExits();
             onEzSongSelectEntering(e);
             base.OnEntering(e);
@@ -932,6 +937,8 @@ namespace osu.Game.Screens.Select
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
+            suspendingWithThemeTakeover = false;
+            ExitedWithDlbgCurtain = false;
             base.OnResuming(e);
             setBackgroundAtmosphereContext(isMainMenu: false);
 
@@ -967,7 +974,8 @@ namespace osu.Game.Screens.Select
         {
             carousel.VisuallyFocusSelected = true;
 
-            this.FadeOut(fade_duration, Easing.OutQuint);
+            suspendingWithThemeTakeover = IsThemeTakeoverActive;
+            this.FadeOut(suspendingWithThemeTakeover ? 0 : fade_duration, Easing.OutQuint);
             onLeavingScreen();
 
             base.OnSuspending(e);
@@ -975,7 +983,8 @@ namespace osu.Game.Screens.Select
 
         public override bool OnExiting(ScreenExitEvent e)
         {
-            this.FadeOut(fade_duration, Easing.OutQuint);
+            suspendingWithThemeTakeover = false;
+            this.FadeOut(ExitedWithDlbgCurtain ? 0 : fade_duration, Easing.OutQuint);
             onLeavingScreen();
 
             return base.OnExiting(e);
@@ -1127,6 +1136,7 @@ namespace osu.Game.Screens.Select
 
         private void onLeavingScreen()
         {
+            nextArrivalDlbgClosedByCaller = false;
             previewAudioSuppressed = false;
             skinBgm?.DetachSongSelect(this);
 
@@ -1136,7 +1146,8 @@ namespace osu.Game.Screens.Select
                 ScreenActiveChanged?.Invoke(false);
             }
 
-            syncThemeBackgroundSuppression();
+            if (!ExitedWithDlbgCurtain && !suspendingWithThemeTakeover)
+                syncThemeBackgroundSuppression();
 
             EzDisplayTagAltHighlight.Reset();
             modRestoreController.Reset();
@@ -1165,7 +1176,8 @@ namespace osu.Game.Screens.Select
             modSelectOverlay.Beatmap.UnbindFrom(Beatmap);
             modSelectOverlay.Hide();
 
-            updateWedgeVisibility();
+            if (!ExitedWithDlbgCurtain && !suspendingWithThemeTakeover)
+                updateWedgeVisibility();
 
             endLooping();
         }
@@ -1186,7 +1198,10 @@ namespace osu.Game.Screens.Select
                 Footer?.StartTrackingLogo(logo);
             }
 
-            logo.FadeTo(IsThemeTakeoverActive ? 0f : 1f, 240, Easing.OutQuint);
+            bool suppressLogoForTheme = IsThemeTakeoverActive
+                                        || nextArrivalDlbgClosedByCaller
+                                        || (LastArrival.Reason == EzSongSelectArrivalReason.MainMenu && LastArrival.DlbgClosedByCaller);
+            logo.FadeTo(suppressLogoForTheme ? 0f : 1f, suppressLogoForTheme ? 0 : 240, Easing.OutQuint);
             logo.ScaleTo(logo_scale, 240, Easing.OutQuint);
 
             logo.Action = () =>
@@ -1859,6 +1874,11 @@ namespace osu.Game.Screens.Select
 
         public event Action? LocalScoresInvalidated;
 
+        /// <summary>
+        /// 标记下一次进入选歌前台时，调用方已完成前半段关闭遮幕演出。
+        /// </summary>
+        internal void MarkNextArrivalDlbgClosedByCaller() => nextArrivalDlbgClosedByCaller = true;
+
         private void recordThemeArrival(IScreen? previousScreen)
         {
             var reason = pendingResultsArrival
@@ -1872,7 +1892,9 @@ namespace osu.Game.Screens.Select
             };
 
             pendingResultsArrival = false;
-            LastArrival = new EzSongSelectArrival(LastArrival.Sequence + 1, reason);
+            bool dlbgClosed = nextArrivalDlbgClosedByCaller;
+            nextArrivalDlbgClosedByCaller = false;
+            LastArrival = new EzSongSelectArrival(LastArrival.Sequence + 1, reason, dlbgClosed);
             Arrived?.Invoke(LastArrival);
         }
 
@@ -2230,10 +2252,15 @@ namespace osu.Game.Screens.Select
         public void PresentScore(ScoreInfo score, ScorePresentType presentType = ScorePresentType.Results) =>
             ((ISongSelect)this).PresentScore(score, presentType);
 
-        public void ExitScreen()
+        public void ExitScreen() => ExitScreen(false);
+
+        public void ExitScreen(bool dlbgClosedByCaller)
         {
-            if (this.IsCurrentScreen())
-                this.Exit();
+            if (!this.IsCurrentScreen())
+                return;
+
+            ExitedWithDlbgCurtain = dlbgClosedByCaller;
+            this.Exit();
         }
 
         public EzSongSelectLocalScoreSummary? GetLocalBestScore(Guid beatmapId) =>

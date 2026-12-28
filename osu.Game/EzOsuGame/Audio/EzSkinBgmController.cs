@@ -39,6 +39,9 @@ namespace osu.Game.EzOsuGame.Audio
     public partial class EzSkinBgmController : CompositeDrawable
     {
         private const double bgm_fade_in_ms = 350.0;
+        private const double menu_to_select_handoff_fade_out_ms = 60.0;
+        private const double select_intro_handoff_lead_ms = 18.0;
+        private const double menu_two_beat_divisions = 32.0;
         private const double bgm_duck_for_preview_ms = 250.0;
         private const double bgm_restore_after_preview_ms = 300.0;
         private const double preview_fade_in_ms = 100.0;
@@ -57,6 +60,8 @@ namespace osu.Game.EzOsuGame.Audio
         private EzSkinBgmScreenContext screenContext = EzSkinBgmScreenContext.None;
 
         private IBindable<string>? menuBgmPathBindable;
+        private IBindable<string>? menuBgmLayerPathBindable;
+        private IBindable<string>? selectBgmIntroPathBindable;
         private IBindable<string>? selectBgmPathBindable;
         private IBindable<bool>? songPreviewEnabledBindable;
         private IBindable<bool>? songPreviewLoopBindable;
@@ -65,6 +70,30 @@ namespace osu.Game.EzOsuGame.Audio
         private DrawableTrack? systemBgmTrack;
         private ITrackStore? systemBgmStore;
         private string? activeSystemBgmPath;
+        private string? systemBgmContinuationPath;
+        private DrawableTrack? preparedSystemBgmContinuation;
+        private ITrackStore? preparedSystemBgmContinuationStore;
+        private string? preparedSystemBgmContinuationPath;
+        private bool selectBgmIntroCompleted;
+        private bool modeSelectBgmLayerActive;
+        private DrawableTrack? modeSelectBgmLayerTrack;
+        private ITrackStore? modeSelectBgmLayerStore;
+        private string? activeModeSelectBgmLayerPath;
+        private DrawableTrack? pendingMenuToSelectTrack;
+        private ITrackStore? pendingMenuToSelectStore;
+        private string? pendingMenuToSelectPath;
+        private string? pendingMenuToSelectContinuationPath;
+        private double pendingMenuToSelectTwoBeatMs;
+        private int pendingMenuToSelectStartSlot;
+        private double pendingMenuToSelectLastTime;
+        private double pendingMenuToSelectElapsedMs;
+        private double pendingMenuToSelectTimeoutMs;
+        private DrawableTrack? fadingOutSystemBgmTrack;
+        private ITrackStore? fadingOutSystemBgmStore;
+        private DrawableTrack? fadingOutModeSelectLayerTrack;
+        private ITrackStore? fadingOutModeSelectLayerStore;
+        private readonly BindableDouble fadingOutSystemBgmVolume = new BindableDouble(0.0) { MinValue = 0.0, MaxValue = 1.0 };
+        private double fadingOutSystemBgmRatePerMs = 1.0 / menu_to_select_handoff_fade_out_ms;
         private readonly BindableDouble systemBgmVolume = new BindableDouble(1.0) { MinValue = 0.0, MaxValue = 1.0 };
         private double systemBgmVolumeTarget = 1.0;
         private double systemBgmVolumeRatePerMs = 1.0 / bgm_fade_in_ms;
@@ -167,8 +196,28 @@ namespace osu.Game.EzOsuGame.Audio
                 completedPreviewSongKey = null;
             }
 
+            if (nextContext == EzSkinBgmScreenContext.SongSelect && screenContext != EzSkinBgmScreenContext.SongSelect)
+                selectBgmIntroCompleted = false;
+            else if (nextContext != EzSkinBgmScreenContext.SongSelect)
+                selectBgmIntroCompleted = false;
+
+            if (nextContext != EzSkinBgmScreenContext.MainMenu)
+                modeSelectBgmLayerActive = false;
+
+            if (nextContext != EzSkinBgmScreenContext.SongSelect)
+                cancelPendingMenuToSelect();
+
             screenContext = nextContext;
             syncSystemBgmPlayback(restoreDefaultMusicIfStopped: false);
+        }
+
+        public void SetModeSelectBgmLayer(bool active)
+        {
+            if (modeSelectBgmLayerActive == active)
+                return;
+
+            modeSelectBgmLayerActive = active;
+            syncModeSelectBgmLayer();
         }
 
         /// <summary>
@@ -190,6 +239,9 @@ namespace osu.Game.EzOsuGame.Audio
             activePreviewSongKey = null;
             completedPreviewSongKey = null;
             stopAllPreviewsImmediate(stopHostTrack: false);
+
+            if (screenContext != EzSkinBgmScreenContext.SongSelect)
+                selectBgmIntroCompleted = false;
 
             screenContext = EzSkinBgmScreenContext.SongSelect;
             syncSystemBgmPlayback(restoreDefaultMusicIfStopped: false);
@@ -239,6 +291,9 @@ namespace osu.Game.EzOsuGame.Audio
 
             if (string.Equals(completedPreviewSongKey, songKey, StringComparison.Ordinal))
                 return;
+
+            if (pendingMenuToSelectPath != null)
+                executePendingMenuToSelectHandoff();
 
             completedPreviewSongKey = null;
             activePreviewSongKey = songKey;
@@ -300,8 +355,19 @@ namespace osu.Game.EzOsuGame.Audio
             if (dt <= 0.0)
                 return;
 
+            updatePendingMenuToSelect(dt);
+            updateSystemBgmContinuation();
             stepVolumeRamp(systemBgmVolume, systemBgmVolumeTarget, systemBgmVolumeRatePerMs, dt);
             stepVolumeRamp(externalPreviewVolume, externalPreviewVolumeTarget, externalPreviewVolumeRatePerMs, dt);
+
+            if (fadingOutSystemBgmTrack != null || fadingOutModeSelectLayerTrack != null)
+            {
+                stepVolumeRamp(fadingOutSystemBgmVolume, 0.0, fadingOutSystemBgmRatePerMs, dt);
+                bool systemDone = fadingOutSystemBgmTrack?.IsRunning != true;
+                bool layerDone = fadingOutModeSelectLayerTrack?.IsRunning != true;
+                if (fadingOutSystemBgmVolume.Value <= 0.001 || (systemDone && layerDone))
+                    disposeFadingOutSystemBgm();
+            }
 
             if (fadingOutPreviewTrack != null)
             {
@@ -536,18 +602,27 @@ namespace osu.Game.EzOsuGame.Audio
 
         private void rebindSkinConfigs()
         {
+            cancelPendingMenuToSelect();
             unbindSkinConfigs();
 
             var skin = skinManager.CurrentSkin.Value;
             if (skin != null)
             {
                 menuBgmPathBindable = skin.GetConfig<string, string>("ez/skin/menu_bgm_path");
+                menuBgmLayerPathBindable = skin.GetConfig<string, string>("ez/skin/menu_bgm_layer_path");
+                selectBgmIntroPathBindable = skin.GetConfig<string, string>("ez/skin/select_bgm_intro_path");
                 selectBgmPathBindable = skin.GetConfig<string, string>("ez/skin/select_bgm_path");
                 songPreviewEnabledBindable = skin.GetConfig<string, bool>("ez/skin/song_preview_enabled");
                 songPreviewLoopBindable = skin.GetConfig<string, bool>("ez/skin/song_preview_loop");
                 songPreviewCutoffSecBindable = skin.GetConfig<string, double>("ez/skin/song_preview_cutoff_sec");
 
                 menuBgmPathBindable?.BindValueChanged(_ => Schedule(() => syncSystemBgmPlayback(restoreDefaultMusicIfStopped: true)));
+                menuBgmLayerPathBindable?.BindValueChanged(_ => Schedule(() => syncModeSelectBgmLayer()));
+                selectBgmIntroPathBindable?.BindValueChanged(_ => Schedule(() =>
+                {
+                    selectBgmIntroCompleted = false;
+                    syncSystemBgmPlayback(restoreDefaultMusicIfStopped: true);
+                }));
                 selectBgmPathBindable?.BindValueChanged(_ => Schedule(() => syncSystemBgmPlayback(restoreDefaultMusicIfStopped: true)));
                 songPreviewEnabledBindable?.BindValueChanged(e => Schedule(() =>
                 {
@@ -570,6 +645,12 @@ namespace osu.Game.EzOsuGame.Audio
             menuBgmPathBindable?.UnbindAll();
             menuBgmPathBindable = null;
 
+            menuBgmLayerPathBindable?.UnbindAll();
+            menuBgmLayerPathBindable = null;
+
+            selectBgmIntroPathBindable?.UnbindAll();
+            selectBgmIntroPathBindable = null;
+
             selectBgmPathBindable?.UnbindAll();
             selectBgmPathBindable = null;
 
@@ -587,19 +668,42 @@ namespace osu.Game.EzOsuGame.Audio
 
         private string? resolveBgmPathForContext(EzSkinBgmScreenContext context)
         {
-            string? rawPath = context switch
+            string? rawPath;
+            switch (context)
             {
-                EzSkinBgmScreenContext.MainMenu => menuBgmPathBindable?.Value?.Trim(),
-                EzSkinBgmScreenContext.SongSelect => selectBgmPathBindable != null
-                    ? selectBgmPathBindable.Value?.Trim()
-                    : menuBgmPathBindable?.Value?.Trim(),
-                _ => null,
-            };
+                case EzSkinBgmScreenContext.MainMenu:
+                    rawPath = menuBgmPathBindable?.Value?.Trim();
+                    break;
+
+                case EzSkinBgmScreenContext.SongSelect:
+                    string? introPath = selectBgmIntroCompleted ? null : selectBgmIntroPathBindable?.Value?.Trim();
+                    rawPath = !string.IsNullOrEmpty(introPath) ? introPath : selectBgmPathBindable?.Value?.Trim();
+                    break;
+
+                default:
+                    rawPath = null;
+                    break;
+            }
 
             if (string.IsNullOrEmpty(rawPath) || !File.Exists(rawPath))
                 return null;
 
             return rawPath;
+        }
+
+        private string? resolveSystemBgmContinuationPath()
+        {
+            if (screenContext != EzSkinBgmScreenContext.SongSelect || selectBgmIntroCompleted)
+                return null;
+
+            string? introPath = selectBgmIntroPathBindable?.Value?.Trim();
+            string? loopPath = selectBgmPathBindable?.Value?.Trim();
+            if (string.IsNullOrEmpty(introPath) || string.IsNullOrEmpty(loopPath)
+                || string.Equals(introPath, loopPath, StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(loopPath))
+                return null;
+
+            return loopPath;
         }
 
         private void syncSystemBgmPlayback(bool restoreDefaultMusicIfStopped)
@@ -608,6 +712,7 @@ namespace osu.Game.EzOsuGame.Audio
 
             if (desiredPath == null)
             {
+                cancelPendingMenuToSelect();
                 bool hadActiveBgm = systemBgmTrack != null || activePreviewChannel != PreviewChannel.None || fadingOutHostPreview;
                 stopAllPreviewsImmediate(stopHostTrack: false);
                 stopSystemBgmImmediate();
@@ -634,8 +739,13 @@ namespace osu.Game.EzOsuGame.Audio
 
             if (systemBgmTrack != null && string.Equals(activeSystemBgmPath, desiredPath, StringComparison.OrdinalIgnoreCase))
             {
+                cancelPendingMenuToSelect();
                 if (!systemBgmTrack.IsRunning)
                     systemBgmTrack.Start();
+
+                systemBgmContinuationPath = resolveSystemBgmContinuationPath();
+                prepareSystemBgmContinuation();
+                syncModeSelectBgmLayer();
 
                 if (activePreviewChannel == PreviewChannel.None)
                     rampSystemBgmVolume(1.0, bgm_fade_in_ms);
@@ -643,31 +753,35 @@ namespace osu.Game.EzOsuGame.Audio
                 return;
             }
 
+            if (pendingMenuToSelectPath != null
+                && string.Equals(pendingMenuToSelectPath, desiredPath, StringComparison.OrdinalIgnoreCase)
+                && systemBgmTrack != null
+                && systemBgmTrack.IsRunning)
+            {
+                return;
+            }
+
+            string? continuationPath = resolveSystemBgmContinuationPath();
+            if (!restoreDefaultMusicIfStopped
+                && screenContext == EzSkinBgmScreenContext.SongSelect
+                && !selectBgmIntroCompleted
+                && activePreviewChannel == PreviewChannel.None
+                && !string.IsNullOrEmpty(continuationPath)
+                && isPlayingMenuBgm()
+                && tryBeginPendingMenuToSelect(desiredPath, continuationPath))
+            {
+                return;
+            }
+
+            cancelPendingMenuToSelect();
             stopSystemBgmImmediate();
 
             try
             {
-                string? dir = Path.GetDirectoryName(desiredPath);
-                string? file = Path.GetFileName(desiredPath);
-
-                if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(file))
+                if (!tryCreateSystemBgmTrack(desiredPath, resolveSystemBgmContinuationPath() == null, out Track track, out ITrackStore trackStore))
                     return;
 
-                var resourceStore = new StorageBackedResourceStore(new NativeStorage(dir));
-                var trackStore = audioManager.GetTrackStore(resourceStore);
-                var track = trackStore.Get(file);
-
-                if (track != null && track.Length == 0)
-                    track.Seek(0);
-
-                if (track == null || track.Length <= 0)
-                {
-                    track?.Dispose();
-                    trackStore.Dispose();
-                    return;
-                }
-
-                track.Looping = true;
+                systemBgmContinuationPath = resolveSystemBgmContinuationPath();
                 systemBgmStore = trackStore;
                 systemBgmTrack = new DrawableTrack(track);
                 activeSystemBgmPath = desiredPath;
@@ -680,6 +794,8 @@ namespace osu.Game.EzOsuGame.Audio
 
                 double targetVol = activePreviewChannel == PreviewChannel.None ? 1.0 : 0.0;
                 rampSystemBgmVolume(targetVol, bgm_fade_in_ms);
+                prepareSystemBgmContinuation();
+                syncModeSelectBgmLayer();
             }
             catch (Exception ex)
             {
@@ -688,19 +804,351 @@ namespace osu.Game.EzOsuGame.Audio
             }
         }
 
-        private void stopSystemBgmImmediate()
+        private bool tryCreateSystemBgmTrack(string path, bool looping, out Track track, out ITrackStore store)
         {
-            if (systemBgmTrack != null)
+            track = null!;
+            store = null!;
+            string? dir = Path.GetDirectoryName(path);
+            string? file = Path.GetFileName(path);
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(file))
+                return false;
+
+            var trackStore = audioManager.GetTrackStore(new StorageBackedResourceStore(new NativeStorage(dir)));
+            Track? loadedTrack = trackStore.Get(file);
+            if (loadedTrack != null && loadedTrack.Length == 0)
+                loadedTrack.Seek(0);
+
+            if (loadedTrack == null || loadedTrack.Length <= 0)
             {
-                systemBgmTrack.Stop();
-                systemBgmTrack.RemoveAdjustment(AdjustableProperty.Volume, systemBgmVolume);
-                RemoveInternal(systemBgmTrack, true);
-                systemBgmTrack = null;
+                loadedTrack?.Dispose();
+                trackStore.Dispose();
+                return false;
             }
 
+            loadedTrack.Looping = looping;
+            track = loadedTrack;
+            store = trackStore;
+            return true;
+        }
+
+        private void prepareSystemBgmContinuation()
+        {
+            string? path = systemBgmContinuationPath;
+            if (string.IsNullOrEmpty(path) || systemBgmTrack == null
+                || string.Equals(path, activeSystemBgmPath, StringComparison.OrdinalIgnoreCase))
+            {
+                disposePreparedSystemBgmContinuation();
+                return;
+            }
+
+            if (preparedSystemBgmContinuation != null
+                && string.Equals(preparedSystemBgmContinuationPath, path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            disposePreparedSystemBgmContinuation();
+            if (!tryCreateSystemBgmTrack(path, true, out Track track, out ITrackStore trackStore))
+                return;
+
+            preparedSystemBgmContinuation = new DrawableTrack(track);
+            preparedSystemBgmContinuationStore = trackStore;
+            preparedSystemBgmContinuationPath = path;
+        }
+
+        private bool isPlayingMenuBgm()
+        {
+            string? menuPath = menuBgmPathBindable?.Value?.Trim();
+            return !string.IsNullOrEmpty(menuPath)
+                   && systemBgmTrack != null
+                   && systemBgmTrack.IsRunning
+                   && systemBgmTrack.Length > 1000.0
+                   && string.Equals(activeSystemBgmPath, menuPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool tryBeginPendingMenuToSelect(string desiredPath, string continuationPath)
+        {
+            cancelPendingMenuToSelect();
+
+            if (systemBgmTrack == null || systemBgmTrack.Length <= 1000.0)
+                return false;
+
+            if (!tryCreateSystemBgmTrack(desiredPath, false, out Track track, out ITrackStore trackStore))
+                return false;
+
+            double currentTime = Math.Max(0.0, systemBgmTrack.CurrentTime);
+            double twoBeatMs = systemBgmTrack.Length / menu_two_beat_divisions;
+            pendingMenuToSelectTrack = new DrawableTrack(track);
+            pendingMenuToSelectStore = trackStore;
+            pendingMenuToSelectPath = desiredPath;
+            pendingMenuToSelectContinuationPath = continuationPath;
+            pendingMenuToSelectTwoBeatMs = twoBeatMs;
+            pendingMenuToSelectStartSlot = (int)Math.Floor(currentTime / twoBeatMs);
+            pendingMenuToSelectLastTime = currentTime;
+            pendingMenuToSelectElapsedMs = 0.0;
+            pendingMenuToSelectTimeoutMs = Math.Max(900.0, twoBeatMs + 150.0);
+            return true;
+        }
+
+        private void updatePendingMenuToSelect(double dtMs)
+        {
+            if (pendingMenuToSelectPath == null)
+                return;
+
+            if (screenContext != EzSkinBgmScreenContext.SongSelect || activePreviewChannel != PreviewChannel.None)
+            {
+                cancelPendingMenuToSelect();
+                return;
+            }
+
+            if (systemBgmTrack == null || !systemBgmTrack.IsRunning || pendingMenuToSelectTwoBeatMs <= 0.0)
+            {
+                executePendingMenuToSelectHandoff();
+                return;
+            }
+
+            pendingMenuToSelectElapsedMs += dtMs;
+            double currentTime = Math.Max(0.0, systemBgmTrack.CurrentTime);
+            int currentSlot = (int)Math.Floor(currentTime / pendingMenuToSelectTwoBeatMs);
+            bool crossedBoundary = currentSlot != pendingMenuToSelectStartSlot || currentTime < pendingMenuToSelectLastTime;
+            bool timedOut = pendingMenuToSelectElapsedMs >= pendingMenuToSelectTimeoutMs;
+            pendingMenuToSelectLastTime = currentTime;
+
+            if (crossedBoundary || timedOut)
+                executePendingMenuToSelectHandoff();
+        }
+
+        private void executePendingMenuToSelectHandoff()
+        {
+            if (pendingMenuToSelectTrack == null || pendingMenuToSelectStore == null || pendingMenuToSelectPath == null)
+            {
+                cancelPendingMenuToSelect();
+                return;
+            }
+
+            DrawableTrack nextTrack = pendingMenuToSelectTrack;
+            ITrackStore nextStore = pendingMenuToSelectStore;
+            string nextPath = pendingMenuToSelectPath;
+            string? nextContinuation = pendingMenuToSelectContinuationPath;
+
+            pendingMenuToSelectTrack = null;
+            pendingMenuToSelectStore = null;
+            pendingMenuToSelectPath = null;
+            pendingMenuToSelectContinuationPath = null;
+            pendingMenuToSelectTwoBeatMs = 0.0;
+            pendingMenuToSelectStartSlot = 0;
+            pendingMenuToSelectLastTime = 0.0;
+            pendingMenuToSelectElapsedMs = 0.0;
+            pendingMenuToSelectTimeoutMs = 0.0;
+
+            moveActiveMenuBgmToFadeOut(menu_to_select_handoff_fade_out_ms);
+
+            systemBgmTrack = nextTrack;
+            systemBgmStore = nextStore;
+            activeSystemBgmPath = nextPath;
+            systemBgmContinuationPath = nextContinuation;
+
+            double targetVol = activePreviewChannel == PreviewChannel.None ? 1.0 : 0.0;
+            systemBgmVolume.Value = targetVol;
+            systemBgmVolumeTarget = targetVol;
+            systemBgmVolumeRatePerMs = 1.0;
+
+            systemBgmTrack.AddAdjustment(AdjustableProperty.Volume, systemBgmVolume);
+            AddInternal(systemBgmTrack);
+            systemBgmTrack.Seek(0);
+            systemBgmTrack.Start();
+            prepareSystemBgmContinuation();
+        }
+
+        private void moveActiveMenuBgmToFadeOut(double fadeOutMs)
+        {
+            disposeFadingOutSystemBgm();
+
+            double currentVol = systemBgmVolume.Value;
+            fadingOutSystemBgmVolume.Value = currentVol;
+            fadingOutSystemBgmRatePerMs = Math.Max(0.0005, currentVol / Math.Max(1.0, fadeOutMs));
+
+            if (systemBgmTrack != null)
+            {
+                fadingOutSystemBgmTrack = systemBgmTrack;
+                fadingOutSystemBgmStore = systemBgmStore;
+                systemBgmTrack = null;
+                systemBgmStore = null;
+
+                fadingOutSystemBgmTrack.RemoveAdjustment(AdjustableProperty.Volume, systemBgmVolume);
+                fadingOutSystemBgmTrack.AddAdjustment(AdjustableProperty.Volume, fadingOutSystemBgmVolume);
+            }
+
+            if (modeSelectBgmLayerTrack != null)
+            {
+                fadingOutModeSelectLayerTrack = modeSelectBgmLayerTrack;
+                fadingOutModeSelectLayerStore = modeSelectBgmLayerStore;
+                modeSelectBgmLayerTrack = null;
+                modeSelectBgmLayerStore = null;
+                activeModeSelectBgmLayerPath = null;
+
+                fadingOutModeSelectLayerTrack.AddAdjustment(AdjustableProperty.Volume, fadingOutSystemBgmVolume);
+            }
+        }
+
+        private void disposeFadingOutSystemBgm()
+        {
+            if (fadingOutSystemBgmTrack != null)
+            {
+                fadingOutSystemBgmTrack.Stop();
+                fadingOutSystemBgmTrack.RemoveAdjustment(AdjustableProperty.Volume, fadingOutSystemBgmVolume);
+                RemoveInternal(fadingOutSystemBgmTrack, true);
+                fadingOutSystemBgmTrack = null;
+            }
+
+            fadingOutSystemBgmStore?.Dispose();
+            fadingOutSystemBgmStore = null;
+
+            if (fadingOutModeSelectLayerTrack != null)
+            {
+                fadingOutModeSelectLayerTrack.Stop();
+                fadingOutModeSelectLayerTrack.RemoveAdjustment(AdjustableProperty.Volume, fadingOutSystemBgmVolume);
+                RemoveInternal(fadingOutModeSelectLayerTrack, true);
+                fadingOutModeSelectLayerTrack = null;
+            }
+
+            fadingOutModeSelectLayerStore?.Dispose();
+            fadingOutModeSelectLayerStore = null;
+            fadingOutSystemBgmVolume.Value = 0.0;
+        }
+
+        private void cancelPendingMenuToSelect()
+        {
+            if (pendingMenuToSelectTrack != null)
+            {
+                pendingMenuToSelectTrack.Stop();
+                pendingMenuToSelectTrack.Dispose();
+                pendingMenuToSelectTrack = null;
+            }
+
+            pendingMenuToSelectStore?.Dispose();
+            pendingMenuToSelectStore = null;
+            pendingMenuToSelectPath = null;
+            pendingMenuToSelectContinuationPath = null;
+            pendingMenuToSelectTwoBeatMs = 0.0;
+            pendingMenuToSelectStartSlot = 0;
+            pendingMenuToSelectLastTime = 0.0;
+            pendingMenuToSelectElapsedMs = 0.0;
+            pendingMenuToSelectTimeoutMs = 0.0;
+        }
+
+        private void updateSystemBgmContinuation()
+        {
+            if (systemBgmTrack == null || string.IsNullOrEmpty(systemBgmContinuationPath))
+                return;
+
+            bool reachedEnd = systemBgmTrack.HasCompleted
+                              || (systemBgmTrack.Length > 1000.0 && systemBgmTrack.CurrentTime >= systemBgmTrack.Length - select_intro_handoff_lead_ms);
+            if (!reachedEnd)
+                return;
+
+            selectBgmIntroCompleted = true;
+            prepareSystemBgmContinuation();
+            if (preparedSystemBgmContinuation == null || preparedSystemBgmContinuationStore == null)
+            {
+                systemBgmTrack.Looping = true;
+                syncSystemBgmPlayback(restoreDefaultMusicIfStopped: false);
+                return;
+            }
+
+            stopActiveSystemBgmTrack();
+            systemBgmTrack = preparedSystemBgmContinuation;
+            systemBgmStore = preparedSystemBgmContinuationStore;
+            activeSystemBgmPath = preparedSystemBgmContinuationPath;
+            systemBgmTrack.Looping = true;
+            preparedSystemBgmContinuation = null;
+            preparedSystemBgmContinuationStore = null;
+            preparedSystemBgmContinuationPath = null;
+            systemBgmContinuationPath = null;
+
+            systemBgmTrack.AddAdjustment(AdjustableProperty.Volume, systemBgmVolume);
+            AddInternal(systemBgmTrack);
+            systemBgmTrack.Seek(0);
+            systemBgmTrack.Start();
+        }
+
+        private void syncModeSelectBgmLayer()
+        {
+            string? path = screenContext == EzSkinBgmScreenContext.MainMenu && modeSelectBgmLayerActive
+                ? menuBgmLayerPathBindable?.Value?.Trim()
+                : null;
+
+            if (string.IsNullOrEmpty(path) || systemBgmTrack == null || !File.Exists(path))
+            {
+                stopModeSelectBgmLayer();
+                return;
+            }
+
+            if (modeSelectBgmLayerTrack != null
+                && string.Equals(activeModeSelectBgmLayerPath, path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            stopModeSelectBgmLayer();
+            if (!tryCreateSystemBgmTrack(path, true, out Track? track, out var trackStore) || track == null || trackStore == null)
+                return;
+
+            double phase = track.Length > 0 ? systemBgmTrack.CurrentTime % track.Length : 0;
+            track.Seek(phase);
+            modeSelectBgmLayerStore = trackStore;
+            modeSelectBgmLayerTrack = new DrawableTrack(track);
+            activeModeSelectBgmLayerPath = path;
+            AddInternal(modeSelectBgmLayerTrack);
+            modeSelectBgmLayerTrack.Start();
+        }
+
+        private void stopActiveSystemBgmTrack()
+        {
+            if (systemBgmTrack == null)
+                return;
+
+            systemBgmTrack.Stop();
+            systemBgmTrack.RemoveAdjustment(AdjustableProperty.Volume, systemBgmVolume);
+            RemoveInternal(systemBgmTrack, true);
+            systemBgmTrack = null;
             systemBgmStore?.Dispose();
             systemBgmStore = null;
+        }
+
+        private void stopModeSelectBgmLayer()
+        {
+            if (modeSelectBgmLayerTrack != null)
+            {
+                modeSelectBgmLayerTrack.Stop();
+                RemoveInternal(modeSelectBgmLayerTrack, true);
+                modeSelectBgmLayerTrack = null;
+            }
+
+            modeSelectBgmLayerStore?.Dispose();
+            modeSelectBgmLayerStore = null;
+            activeModeSelectBgmLayerPath = null;
+        }
+
+        private void disposePreparedSystemBgmContinuation()
+        {
+            if (preparedSystemBgmContinuation != null)
+            {
+                preparedSystemBgmContinuation.Stop();
+                preparedSystemBgmContinuation.Dispose();
+                preparedSystemBgmContinuation = null;
+            }
+
+            preparedSystemBgmContinuationStore?.Dispose();
+            preparedSystemBgmContinuationStore = null;
+            preparedSystemBgmContinuationPath = null;
+        }
+
+        private void stopSystemBgmImmediate()
+        {
+            cancelPendingMenuToSelect();
+            disposeFadingOutSystemBgm();
+            stopActiveSystemBgmTrack();
+            stopModeSelectBgmLayer();
+            disposePreparedSystemBgmContinuation();
             activeSystemBgmPath = null;
+            systemBgmContinuationPath = null;
             systemBgmVolume.Value = 1.0;
             systemBgmVolumeTarget = 1.0;
         }

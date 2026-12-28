@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -258,7 +259,19 @@ namespace osu.Game.Tests.NonVisual
                 EzSongSelectArrivalReason.Results,
                 EzSongSelectArrivalReason.Other,
             }));
+            Assert.That(arrivals.All(a => !a.DlbgClosedByCaller), Is.True);
             Assert.That(songSelect.LastArrival, Is.EqualTo(arrivals[^1]));
+
+            // MarkNextArrivalDlbgClosedByCaller must set DlbgClosedByCaller only for the very next arrival and auto-reset afterwards.
+            songSelect.MarkNextArrivalDlbgClosedByCaller();
+            recordArrival.Invoke(songSelect, new object[] { sources[0] });
+            Assert.That(songSelect.LastArrival.Sequence, Is.EqualTo(4));
+            Assert.That(songSelect.LastArrival.Reason, Is.EqualTo(EzSongSelectArrivalReason.MainMenu));
+            Assert.That(songSelect.LastArrival.DlbgClosedByCaller, Is.True);
+
+            recordArrival.Invoke(songSelect, new object[] { sources[0] });
+            Assert.That(songSelect.LastArrival.Sequence, Is.EqualTo(5));
+            Assert.That(songSelect.LastArrival.DlbgClosedByCaller, Is.False);
 
             foreach (var source in sources)
                 ((Drawable)source).Dispose();
@@ -277,9 +290,13 @@ namespace osu.Game.Tests.NonVisual
         {
             const string skin_dir = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
             string mainScript = Path.Combine(skin_dir, "BeatmaniaIidxSkin.csx");
+            string mainMenuScript = Path.Combine(skin_dir, "MainMenuBeatmaniaIidx.csx");
             string songSelectScript = Path.Combine(skin_dir, "SongSelectBeatmaniaIidx.csx");
+            string maniaTransformerScript = Path.Combine(skin_dir, "ManiaBeatmaniaIidxSkinTransformer.csx");
+            string nativeMenuTimeline = Path.Combine(skin_dir, "mainmenu", "native_menu.bin");
 
-            if (!File.Exists(mainScript) || !File.Exists(songSelectScript))
+            if (!File.Exists(mainScript) || !File.Exists(mainMenuScript) || !File.Exists(songSelectScript)
+                || !File.Exists(maniaTransformerScript) || !File.Exists(nativeMenuTimeline))
                 Assert.Ignore("Local Beatmania IIDX scripted skin directory is not present on this machine.");
 
             string mainSource = File.ReadAllText(mainScript);
@@ -289,13 +306,103 @@ namespace osu.Game.Tests.NonVisual
                 "BeatmaniaIidxSkin.csx must not statically reference Edge-only EzSkinBgmController types so SK-la Ez2Lazer loads cleanly.");
 
             assertScriptCompilesWithZeroErrors(mainScript);
+            assertScriptCompilesWithZeroErrors(mainMenuScript);
             assertScriptCompilesWithZeroErrors(songSelectScript);
+            assertScriptCompilesWithZeroErrors(maniaTransformerScript);
 
             var runner = new SandboxedScriptRunner();
             var stubSkin = new StubScriptedSkin();
             Drawable instance = await runner.LoadScriptAsync<Drawable>(songSelectScript, stubSkin).ConfigureAwait(false);
             Assert.That(instance, Is.Not.Null);
             Assert.That(instance.GetType().Name, Is.EqualTo("SongSelectBeatmaniaIidx"));
+
+            Drawable menuInstance = await runner.LoadScriptAsync<Drawable>(mainMenuScript, stubSkin).ConfigureAwait(false);
+            Assert.That(menuInstance, Is.Not.Null);
+            Assert.That(menuInstance.GetType().Name, Is.EqualTo("MainMenuBeatmaniaIidx"));
+            Assert.That(menuInstance, Is.AssignableTo<IMainMenuThemeDrawable>());
+            Assert.That(menuInstance, Is.AssignableTo<ISerialisableDrawable>());
+
+            MethodInfo parseMenu = menuInstance.GetType().GetMethod("parseNativeMenu", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            parseMenu.Invoke(menuInstance, new object[] { File.ReadAllBytes(nativeMenuTimeline) });
+            var clips = (IDictionary)menuInstance.GetType().GetField("clips", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(menuInstance)!;
+            Assert.That(clips.Count, Is.EqualTo(22));
+            Assert.That(clips.Contains("common_ifs/info_mode_1p"), Is.True);
+            Assert.That(clips.Contains("mode_ifs/mode_sel_stepup"), Is.True);
+            Assert.That(clips.Contains("mode_ifs/mode_sel_dani"), Is.True);
+            Assert.That(clips.Contains("mode_ifs/mode_sel_pfree"), Is.True);
+            Assert.That(clips.Contains("mode_ifs/mode_sel_battle"), Is.True);
+            Assert.That(clips.Contains("paseli_ifs/title"), Is.True);
+            Assert.That(clips.Contains("paseli_ifs/paseli_window_p01"), Is.True);
+
+            string[] allRingHostModes = new[] { "mode_ifs/mode_sel", "mode_ifs/mode_sel_stepup", "mode_ifs/mode_sel_dani", "mode_ifs/mode_sel_pfree", "mode_ifs/mode_sel_battle" }
+                                        .SelectMany(clipName =>
+                                        {
+                                            object clip = clips[clipName]!;
+                                            var definitions = (Array)clip.GetType().GetField("HostDefinitions")!.GetValue(clip)!;
+                                            return definitions.Cast<object>()
+                                                              .Select(definition => (string)definition.GetType().GetProperty("Name")!.GetValue(definition)!);
+                                        })
+                                        .Distinct()
+                                        .ToArray();
+            Assert.That(allRingHostModes, Is.EquivalentTo(new[] { "standard/on", "stepup/on", "dani/on", "pfree/on", "battle/on" }));
+
+            object modeSelect = clips["mode_ifs/mode_sel"]!;
+            var modeLabels = (Dictionary<string, int>)modeSelect.GetType().GetField("Labels")!.GetValue(modeSelect)!;
+            int modeLeft = modeLabels["mode_left"];
+            int modeRight = modeLabels["mode_right"];
+            Assert.That(modeLeft, Is.EqualTo(280));
+            Assert.That(modeRight, Is.EqualTo(556));
+
+            var rootJumps = (Array)modeSelect.GetType().GetField("RootJumps")!.GetValue(modeSelect)!;
+            Assert.That(rootJumps.Length, Is.EqualTo(3));
+            foreach (object jump in rootJumps)
+            {
+                int sourceFrame = (int)jump.GetType().GetProperty("SourceFrame")!.GetValue(jump)!;
+                int targetFrame = (int)jump.GetType().GetProperty("TargetFrame")!.GetValue(jump)!;
+                string label = (string)jump.GetType().GetProperty("Label")!.GetValue(jump)!;
+                Assert.That(sourceFrame - targetFrame + 1, Is.EqualTo(240), $"Steady loop segment '{label}' must span 240 frames.");
+            }
+
+            var hostDefinitions = (Array)modeSelect.GetType().GetField("HostDefinitions")!.GetValue(modeSelect)!;
+            Assert.That(hostDefinitions.Length, Is.GreaterThanOrEqualTo(3));
+            string[] hostModes = hostDefinitions.Cast<object>()
+                                                .Select(definition => (string)definition.GetType().GetProperty("Name")!.GetValue(definition)!)
+                                                .Distinct()
+                                                .ToArray();
+            Assert.That(hostModes, Is.EquivalentTo(new[] { "standard/on", "stepup/on", "battle/on" }));
+
+            var hostFrames = (Array)modeSelect.GetType().GetField("HostFrames")!.GetValue(modeSelect)!;
+            var modeFrames = (Array)modeSelect.GetType().GetField("Frames")!.GetValue(modeSelect)!;
+            Assert.That(hostFrames.Length, Is.EqualTo(832));
+            Assert.That(hostFrames.GetValue(modeLeft), Has.Length.EqualTo(2));
+
+            string[] getHostModesAt(int frameIndex) =>
+                ((Array)hostFrames.GetValue(frameIndex)!).Cast<object>()
+                                                        .Select(host =>
+                                                        {
+                                                            int hostIndex = (int)host.GetType().GetProperty("HostIndex")!.GetValue(host)!;
+                                                            object definition = hostDefinitions.GetValue(hostIndex)!;
+                                                            return (string)definition.GetType().GetProperty("Name")!.GetValue(definition)!;
+                                                        })
+                                                        .ToArray();
+
+            Assert.That(getHostModesAt(0), Is.EqualTo(new[] { "standard/on" }));
+            Assert.That(getHostModesAt(modeLeft), Is.EquivalentTo(new[] { "standard/on", "stepup/on" }));
+            Assert.That(getHostModesAt(modeLeft + 1), Is.EqualTo(new[] { "stepup/on" }));
+            Assert.That(getHostModesAt(modeRight), Is.EqualTo(new[] { "standard/on" }));
+            Assert.That(getHostModesAt(modeRight + 1), Is.EqualTo(new[] { "battle/on" }));
+
+            foreach (int frameIndex in new[] { 0, modeLeft, modeLeft + 1, modeRight, modeRight + 1 })
+            {
+                var frameHosts = (Array)hostFrames.GetValue(frameIndex)!;
+                int[] frameCommands = (int[])modeFrames.GetValue(frameIndex)!;
+                foreach (object host in frameHosts)
+                {
+                    int commandIndex = (int)host.GetType().GetProperty("CommandIndex")!.GetValue(host)!;
+                    int drawIndex = (int)host.GetType().GetProperty("DrawIndex")!.GetValue(host)!;
+                    Assert.That(frameCommands[drawIndex], Is.EqualTo(commandIndex), $"Native host draw slot at frame {frameIndex}");
+                }
+            }
 
             string animBinPath = Path.Combine(skin_dir, "select", "select_anim.bin");
             Assert.That(File.Exists(animBinPath), Is.True, "select/select_anim.bin must be present for zero-black-box AFP playback.");

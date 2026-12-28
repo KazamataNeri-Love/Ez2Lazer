@@ -53,6 +53,7 @@ using osu.Game.EzOsuGame.Performance;
 using osu.Game.EzOsuGame.Scoring;
 using osu.Game.EzOsuGame.Screens.Play;
 using osu.Game.EzOsuGame.Startup;
+using osu.Game.EzOsuGame.UI;
 using osu.Game.EzOsuGame.Wiki;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
@@ -183,6 +184,8 @@ namespace osu.Game
         private Container leftFloatingOverlayContent;
 
         private Container topMostOverlayContent;
+
+        private EzScreenTransitionOverlayContainer screenTransitionOverlayHost;
 
         private Container footerBasedOverlayContent;
 
@@ -1277,11 +1280,19 @@ namespace osu.Game
                         rightFloatingOverlayContent = new Container { RelativeSizeAxes = Axes.Both },
                     }
                 },
-                topMostOverlayContent = new Container { RelativeSizeAxes = Axes.Both },
+                topMostOverlayContent = new Container
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Child = screenTransitionOverlayHost = new EzScreenTransitionOverlayContainer
+                    {
+                        Depth = -1,
+                    },
+                },
                 idleTracker,
                 new ConfineMouseTracker(),
             });
 
+            Dependencies.CacheAs<IEzScreenTransitionOverlayHost>(screenTransitionOverlayHost);
             Dependencies.CacheAs<IMaterialCaptureRegistrar>(materialCaptureScope);
 
             // Load volume overlay before anything else, so users can adjust volume as soon as feasible after startup.
@@ -1298,6 +1309,7 @@ namespace osu.Game
                 Anchor = Anchor.BottomRight,
                 Origin = Anchor.BottomRight,
                 Margin = new MarginPadding(5),
+                Depth = -2,
             }, topMostOverlayContent.Add);
 
             if (!IsDeployedBuild)
@@ -1388,7 +1400,10 @@ namespace osu.Game
             }, rightFloatingOverlayContent.Add, true);
 
             loadComponentSingleFile(new AccountCreationOverlay(), topMostOverlayContent.Add, true);
-            loadComponentSingleFile<IDialogOverlay>(dialogOverlay = new DialogOverlay(), topMostOverlayContent.Add, true);
+            loadComponentSingleFile<IDialogOverlay>(dialogOverlay = new DialogOverlay
+            {
+                Depth = -2,
+            }, topMostOverlayContent.Add, true);
             loadComponentSingleFile(new MedalOverlay(), topMostOverlayContent.Add);
 
             // 缓存供 realm重算 使用，必须在 BackgroundDataStoreProcessor 之前注册。

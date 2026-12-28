@@ -53,6 +53,7 @@ namespace osu.Game.Screens.Menu
         public Action? OnQuickPlay;
         public Action? OnRankedPlay;
         public Action? OnPlaylists;
+        public Action? OnCourse;
         public Action<Room>? OnDailyChallenge;
 
         private readonly IBindable<bool> isIdle = new BindableBool();
@@ -99,6 +100,7 @@ namespace osu.Game.Screens.Menu
         private readonly LogoTrackingContainer logoTrackingContainer;
 
         public bool ReturnToTopOnIdle { get; set; } = true;
+        public bool ThemeMenuActive { get; set; }
 
         public ButtonSystem()
         {
@@ -158,7 +160,13 @@ namespace osu.Game.Screens.Menu
             });
             buttonsPlay.Add(new MainMenuButton(ButtonSystemStrings.Multi, @"button-default-select", OsuIcon.Online, new Color4(94, 63, 186, 255), (_, _) => State = ButtonSystemState.Multi, Key.M));
             buttonsPlay.Add(new MainMenuButton(ButtonSystemStrings.Playlists, @"button-default-select", OsuIcon.Tournament, new Color4(94, 63, 186, 255), onPlaylists, Key.L));
-            buttonsPlay.Add(new MainMenuButton("course", @"button-default-select", FontAwesome.Solid.LayerGroup, new Color4(94, 63, 186, 255), (_, _) => game?.PerformFromScreen(s => s.Push(new CourseSelectScreen()), new[] { typeof(MainMenu) }), Key.C));
+            buttonsPlay.Add(new MainMenuButton("course", @"button-default-select", FontAwesome.Solid.LayerGroup, new Color4(94, 63, 186, 255), (_, _) =>
+            {
+                if (OnCourse != null)
+                    OnCourse.Invoke();
+                else
+                    game?.PerformFromScreen(s => s.Push(new CourseSelectScreen()), new[] { typeof(MainMenu) });
+            }, Key.C));
             buttonsPlay.Add(new DailyChallengeButton(@"button-daily-select", new Color4(94, 63, 186, 255), onDailyChallenge, Key.D));
             buttonsPlay.ForEach(b => b.VisibleState = ButtonSystemState.Play);
 
@@ -423,8 +431,8 @@ namespace osu.Game.Screens.Menu
 
         private ButtonSystemState state = ButtonSystemState.Initial;
 
-        public override bool HandleNonPositionalInput => state != ButtonSystemState.Exit;
-        public override bool HandlePositionalInput => state != ButtonSystemState.Exit;
+        public override bool HandleNonPositionalInput => state != ButtonSystemState.Exit && !ThemeMenuActive;
+        public override bool HandlePositionalInput => state != ButtonSystemState.Exit && !ThemeMenuActive;
 
         public ButtonSystemState State
         {

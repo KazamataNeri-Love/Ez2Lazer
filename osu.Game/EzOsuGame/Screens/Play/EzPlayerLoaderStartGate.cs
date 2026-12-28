@@ -184,7 +184,7 @@ namespace osu.Game.EzOsuGame.Screens.Play
             if (session.IsActive)
                 session.StartPoolBuild(beatmaps);
 
-            // 若 PlayerLoader 正处于全屏决定过渡演出期，推迟皮肤/视频离屏预热至过渡落黑开始加载 Player 时再启动，避免与演出争抢音频与 GPU。
+            // 若 PlayerLoader 正处于全屏决定过渡演出前段，推迟皮肤/视频离屏预热至过渡允许启动加载 Player 时再并发启动，避免与演出前段争抢音频与 GPU。
             if (loader?.IsDeferringCustomTransitionLoad == true)
             {
                 deferredWarmUpPending = true;
