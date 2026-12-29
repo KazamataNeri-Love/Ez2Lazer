@@ -23,8 +23,6 @@ namespace osu.Game.EzOsuGame.Edit
         public static IReadOnlyList<IEzSkinEditorSceneStrategy> All { get; } = new IEzSkinEditorSceneStrategy[]
         {
             new SongSelectSceneStrategy(),
-            new SongSelectCardSceneStrategy(),
-            new SongSelectLayoutSceneStrategy(),
             new BeatmapPreviewSceneStrategy(),
             new ResultsSceneStrategy(),
             new MusicPlayerSceneStrategy(),

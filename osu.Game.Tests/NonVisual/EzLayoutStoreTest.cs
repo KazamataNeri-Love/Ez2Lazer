@@ -599,44 +599,6 @@ namespace osu.Game.Tests.NonVisual
         }
 
         [Test]
-        public void TestUnconstructableComponentDoesNotPreventValidSiblingsFromLoading()
-        {
-            string path = Path.Combine(Path.GetTempPath(), "ez-layout-test-" + Guid.NewGuid().ToString("N"));
-            var storage = new NativeStorage(path);
-
-            try
-            {
-                var store = new EzConfigLayoutStore(storage);
-                var layout = new SkinLayoutInfo();
-                layout.Update(null, new[]
-                {
-                    new SerialisedDrawableInfo { Type = null! },
-                    new SerialisedDrawableInfo(new BoxElement()),
-                });
-
-                store.Save(EzLayoutFiles.SONG_SELECT_CARD_SET, layout);
-
-                var loaded = store.Load(EzLayoutFiles.SONG_SELECT_CARD_SET);
-                Assert.That(loaded.TryGetDrawableInfo(null, out var infos), Is.True);
-                Assert.That(infos, Has.Length.EqualTo(2));
-
-                var components = store.CreateComponentsContainer(EzLayoutFiles.SONG_SELECT_CARD_SET, null);
-                Assert.That(components.Children.OfType<BoxElement>().ToArray(), Has.Length.EqualTo(1));
-            }
-            finally
-            {
-                try
-                {
-                    if (Directory.Exists(path))
-                        Directory.Delete(path, true);
-                }
-                catch
-                {
-                }
-            }
-        }
-
-        [Test]
         public void TestDiscardPendingRestoresDisk()
         {
             string path = Path.Combine(Path.GetTempPath(), "ez-layout-test-" + Guid.NewGuid().ToString("N"));

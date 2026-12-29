@@ -74,32 +74,7 @@ namespace osu.Game.Screens.Select
         private Bindable<string> analysisSystemSelection = null!;
         private Bindable<bool> ezAnalysisSqliteEnabled = null!; // PP 等 sqlite 消费端；不 gate SunnySR
         private Bindable<EzMaterialUiMode> materialUiMode = null!;
-        private Bindable<bool> customCardEnabled = null!;
-        private EzSongSelectCardConfig customCardConfig = new EzSongSelectCardConfig();
         private IBindable<int> activeSongsBranchVersion = null!;
-
-        /// <summary>
-        /// 当前生效的自定义卡片布局配置。
-        /// </summary>
-        public EzSongSelectCardConfig CustomCardConfig => customCardConfig;
-
-        internal float GetCustomCardHeight(EzSongSelectCardType type)
-        {
-            var layout = customCardConfig.Layout;
-            float height = type switch
-            {
-                EzSongSelectCardType.GroupedSet => layout.SetCardHeight,
-                EzSongSelectCardType.GroupedDifficulty => layout.DifficultyCardHeight,
-                _ => layout.SingleCardHeight,
-            };
-
-            return Math.Clamp(height, EzSongSelectCardConfig.MIN_CARD_HEIGHT, EzSongSelectCardConfig.MAX_CARD_HEIGHT);
-        }
-
-        /// <summary>
-        /// 自定义卡片配置更新后触发（通知在池中的自定义卡片刷新样式与布局）。
-        /// </summary>
-        public event Action? CustomCardConfigChanged;
 
         internal double CurrentSelectionYPosition => CurrentSelectionItem?.CarouselYPosition ?? 0;
 
@@ -109,52 +84,6 @@ namespace osu.Game.Screens.Select
         internal ScoreRank? GetLocalTopRank(Guid beatmapId) =>
             Criteria != null && GetBeatmapInfoGuidToTopRankMapping(Criteria).TryGetValue(beatmapId, out var rank) ? rank : null;
 
-        /// <summary>
-        /// 更新自定义卡片布局配置；仅在几何高度、间距、X 轴偏移参数或总开关变更时防抖重排列表。
-        /// </summary>
-        public void ApplyCustomCardConfig(EzSongSelectCardConfig config, bool? enabled = null)
-        {
-            ArgumentNullException.ThrowIfNull(config);
-
-            var normalized = config.Clone();
-            normalized.Normalize();
-
-            bool geometryChanged = requiresLayoutRefilter(customCardConfig.Layout, normalized.Layout);
-            bool enabledChanged = enabled.HasValue && customCardEnabled != null && customCardEnabled.Value != enabled.Value;
-
-            customCardConfig = normalized;
-
-            if (enabled.HasValue && customCardEnabled != null)
-                customCardEnabled.Value = enabled.Value;
-
-            CustomCardConfigChanged?.Invoke();
-
-            if ((geometryChanged || enabledChanged) && IsLoaded && Criteria != null)
-                Scheduler.AddOnce(refilterForCustomCardChange);
-        }
-
-        private void refilterForCustomCardChange() => FilterAsync(clearExistingPanels: true);
-
-        private static bool requiresLayoutRefilter(EzSongSelectLayoutConfig previous, EzSongSelectLayoutConfig next) =>
-            previous.SetCardHeight != next.SetCardHeight
-            || previous.DifficultyCardHeight != next.DifficultyCardHeight
-            || previous.SingleCardHeight != next.SingleCardHeight
-            || previous.SpacingSetToSet != next.SpacingSetToSet
-            || previous.SpacingSetToDifficulty != next.SpacingSetToDifficulty
-            || previous.SpacingDifficultyToDifficulty != next.SpacingDifficultyToDifficulty
-            || previous.SpacingDifficultyToSet != next.SpacingDifficultyToSet
-            || previous.SpacingSingleToSingle != next.SpacingSingleToSingle
-            || previous.GroupedXOffsetMode != next.GroupedXOffsetMode
-            || previous.GroupedXOffsetBase != next.GroupedXOffsetBase
-            || previous.GroupedXOffsetFactor != next.GroupedXOffsetFactor
-            || previous.GroupedDifficultyXOffsetMode != next.GroupedDifficultyXOffsetMode
-            || previous.GroupedDifficultyXOffsetBase != next.GroupedDifficultyXOffsetBase
-            || previous.GroupedDifficultyXOffsetFactor != next.GroupedDifficultyXOffsetFactor
-            || previous.GroupedDifficultySelectedAnimationOffset != next.GroupedDifficultySelectedAnimationOffset
-            || previous.FlatXOffsetMode != next.FlatXOffsetMode
-            || previous.FlatXOffsetBase != next.FlatXOffsetBase
-            || previous.FlatXOffsetFactor != next.FlatXOffsetFactor
-            || previous.SelectedAnimationOffset != next.SelectedAnimationOffset;
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationDifficultyCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private readonly AsyncLocal<Dictionary<Guid, double>?> operationPpCache = new AsyncLocal<Dictionary<Guid, double>?>();
         private static readonly IReadOnlyDictionary<BeatmapInfo, double> empty_operation_difficulties = new Dictionary<BeatmapInfo, double>();
@@ -190,9 +119,6 @@ namespace osu.Game.Screens.Select
 
         protected override float GetSpacingBetweenPanels(CarouselItem top, CarouselItem bottom)
         {
-            if (customCardEnabled?.Value == true)
-                return EzCustomCardLayoutCalculator.CalculateSpacing(customCardConfig, grouping.BeatmapSetsGroupedTogether, top, bottom);
-
             // Group panels do not overlap with any other panel but should overlap with themselves.
             if ((top.Model is GroupDefinition) ^ (bottom.Model is GroupDefinition))
                 return SPACING * 2;
@@ -242,10 +168,6 @@ namespace osu.Game.Screens.Select
                     GetDifficultiesForOperationsAsync = getDifficultiesForOperationsAsync,
                     GetPpForOperationsAsync = getPpValuesForOperationsAsync,
                     GetSkillAxisForOperationsAsync = getSkillAxisForOperationsAsync,
-                    GetCustomItemHeight = (isGrouped, model) =>
-                        customCardEnabled?.Value == true
-                            ? EzCustomCardLayoutCalculator.CalculatePanelHeight(customCardConfig.Layout.SetCardHeight, customCardConfig.Layout.DifficultyCardHeight, customCardConfig.Layout.SingleCardHeight, isGrouped, model)
-                            : model is GroupedBeatmapSet ? PanelBeatmapSet.HEIGHT : (isGrouped ? PanelBeatmap.HEIGHT : PanelBeatmapStandalone.HEIGHT),
                 }
             };
 
@@ -281,16 +203,8 @@ namespace osu.Game.Screens.Select
         }
 
         [BackgroundDependencyLoader]
-        private void load(BeatmapStore beatmapStore, AudioManager audio, OsuConfigManager config, Ez2ConfigManager ezConfig, Storage storage, CancellationToken? cancellationToken)
+        private void load(BeatmapStore beatmapStore, AudioManager audio, OsuConfigManager config, Ez2ConfigManager ezConfig, CancellationToken? cancellationToken)
         {
-            customCardConfig = EzSongSelectCardConfigStorage.Load(storage);
-            customCardEnabled = ezConfig.GetBindable<bool>(Ez2Setting.SongSelectCustomCardEnabled);
-            customCardEnabled.BindValueChanged(_ =>
-            {
-                if (IsLoaded && Criteria != null)
-                    Scheduler.AddOnce(refilterForCustomCardChange);
-            });
-
             setupPools();
             detachedBeatmaps = beatmapStore.GetBeatmapSets(cancellationToken);
             loadSamples(audio);
@@ -453,8 +367,6 @@ namespace osu.Game.Screens.Select
 
             materialUiMode.BindValueChanged(_ => InvalidateSelectionLayout());
 
-            EzSongSelectCardConfigStorage.ConfigChanged += onExternalCustomCardConfigChanged;
-
             activeSongsBranchVersion = ezAnalysisCache.ActiveSongsBranchVersion.GetBoundCopy();
             activeSongsBranchVersion.BindValueChanged(_ =>
             {
@@ -480,22 +392,11 @@ namespace osu.Game.Screens.Select
         {
             if (isDisposing)
             {
-                EzSongSelectCardConfigStorage.ConfigChanged -= onExternalCustomCardConfigChanged;
-
                 if (skillProvider != null)
                     skillProvider.SongSelectSkillFiltersInvalidated -= songSelectSkillFiltersInvalidated;
             }
 
             base.Dispose(isDisposing);
-        }
-
-        private void onExternalCustomCardConfigChanged(EzSongSelectCardConfig config)
-        {
-            Schedule(() =>
-            {
-                if (!IsDisposed)
-                    ApplyCustomCardConfig(config);
-            });
         }
 
         #region Beatmap source hookup
@@ -879,9 +780,6 @@ namespace osu.Game.Screens.Select
             if (ExpandedGroup != null) setExpandedGroup(ExpandedGroup);
 
             foreach (var item in Scroll.Panels.OfType<PanelBeatmapSet>().Where(p => p.Item != null))
-                updateVisibleBeatmaps((GroupedBeatmapSet)item.Item!.Model, item.VisibleBeatmaps);
-
-            foreach (var item in Scroll.Panels.OfType<EzCustomPanelBeatmapSet>().Where(p => p.Item != null))
                 updateVisibleBeatmaps((GroupedBeatmapSet)item.Item!.Model, item.VisibleBeatmaps);
         }
 
@@ -1351,9 +1249,6 @@ namespace osu.Game.Screens.Select
         private DrawablePool<PanelBeatmap> beatmapPanelPool = null!;
         private DrawablePool<PanelBeatmapStandalone> standalonePanelPool = null!;
         private DrawablePool<PanelBeatmapSet> setPanelPool = null!;
-        private DrawablePool<EzCustomPanelBeatmap>? customBeatmapPanelPool;
-        private DrawablePool<EzCustomPanelBeatmapStandalone>? customStandalonePanelPool;
-        private DrawablePool<EzCustomPanelBeatmapSet>? customSetPanelPool;
         private DrawablePool<PanelGroup> groupPanelPool = null!;
         private readonly DrawablePool<PanelGroupStarDifficulty> starsGroupPanelPool = new DrawablePool<PanelGroupStarDifficulty>(11);
         private readonly DrawablePool<PanelGroupRankDisplay> ranksGroupPanelPool = new DrawablePool<PanelGroupRankDisplay>(9);
@@ -1373,20 +1268,6 @@ namespace osu.Game.Screens.Select
             AddInternal(beatmapPanelPool);
             AddInternal(standalonePanelPool);
             AddInternal(setPanelPool);
-        }
-
-        private void ensureCustomPools()
-        {
-            if (customBeatmapPanelPool != null && customStandalonePanelPool != null && customSetPanelPool != null)
-                return;
-
-            customBeatmapPanelPool = new DrawablePool<EzCustomPanelBeatmap>(EzStartupTuning.SongSelectBeatmapPanelPoolInitialSize);
-            customStandalonePanelPool = new DrawablePool<EzCustomPanelBeatmapStandalone>(EzStartupTuning.SongSelectStandalonePanelPoolInitialSize);
-            customSetPanelPool = new DrawablePool<EzCustomPanelBeatmapSet>(EzStartupTuning.SongSelectBeatmapSetPanelPoolInitialSize);
-
-            AddInternal(customBeatmapPanelPool);
-            AddInternal(customStandalonePanelPool);
-            AddInternal(customSetPanelPool);
         }
 
         protected override bool CheckModelEquality(object? x, object? y)
@@ -1452,35 +1333,15 @@ namespace osu.Game.Screens.Select
                     break;
 
                 case GroupedBeatmap:
-                    if (customCardEnabled.Value)
-                    {
-                        ensureCustomPools();
-                        drawable = !grouping.BeatmapSetsGroupedTogether
-                            ? customStandalonePanelPool!.Get()
-                            : customBeatmapPanelPool!.Get();
-                    }
-                    else
-                    {
-                        drawable = !grouping.BeatmapSetsGroupedTogether
-                            ? standalonePanelPool.Get()
-                            : beatmapPanelPool.Get();
-                    }
+                    drawable = !grouping.BeatmapSetsGroupedTogether
+                        ? standalonePanelPool.Get()
+                        : beatmapPanelPool.Get();
                     break;
 
                 case GroupedBeatmapSet groupedBeatmapSet:
-                    if (customCardEnabled.Value)
-                    {
-                        ensureCustomPools();
-                        var customSetPanel = customSetPanelPool!.Get();
-                        updateVisibleBeatmaps(groupedBeatmapSet, customSetPanel.VisibleBeatmaps);
-                        drawable = customSetPanel;
-                    }
-                    else
-                    {
-                        var setPanel = setPanelPool.Get();
-                        updateVisibleBeatmaps(groupedBeatmapSet, setPanel.VisibleBeatmaps);
-                        drawable = setPanel;
-                    }
+                    var setPanel = setPanelPool.Get();
+                    updateVisibleBeatmaps(groupedBeatmapSet, setPanel.VisibleBeatmaps);
+                    drawable = setPanel;
                     break;
 
                 default:
@@ -1694,11 +1555,7 @@ namespace osu.Game.Screens.Select
 
         private double visiblePanelCountBetweenItems(CarouselItem item1, CarouselItem item2)
         {
-            float referenceHeight = customCardEnabled?.Value == true
-                ? Math.Max(1f, grouping.BeatmapSetsGroupedTogether ? customCardConfig.Layout.SetCardHeight : customCardConfig.Layout.SingleCardHeight)
-                : PanelBeatmapSet.HEIGHT;
-
-            return Math.Ceiling(Math.Abs(item1.CarouselYPosition - item2.CarouselYPosition) / referenceHeight);
+            return Math.Ceiling(Math.Abs(item1.CarouselYPosition - item2.CarouselYPosition) / PanelBeatmapSet.HEIGHT);
         }
 
         private void playSpinSample(double distance)

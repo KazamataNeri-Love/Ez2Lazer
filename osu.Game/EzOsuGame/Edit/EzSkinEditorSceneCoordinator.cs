@@ -30,7 +30,6 @@ namespace osu.Game.EzOsuGame.Edit
         private readonly Func<EzEditorSceneType, bool> sceneIsAvailable;
         private readonly Func<IScreen?> getCurrentScreen;
         private readonly Action enterSongSelect;
-        private readonly Action enterSongSelectCardPreview;
         private readonly Action enterGameplay;
         private readonly Action enterFullMapPreview;
         private readonly Action enterBeatmapCompose;
@@ -41,7 +40,6 @@ namespace osu.Game.EzOsuGame.Edit
         private EzEditorSceneType desiredScene;
         private Player? boundPlayer;
         private SongSelect? boundSongSelect;
-        private EzSkinEditorSongSelectCardPreviewScreen? boundSongSelectCardPreview;
         private OsuScreen? boundCustomSongSelect;
         private EzSkinEditorPreviewManiaScreen? boundFullMapPreview;
         private EzSkinEditorBeatmapComposePreviewScreen? boundBeatmapCompose;
@@ -73,7 +71,7 @@ namespace osu.Game.EzOsuGame.Edit
         /// </summary>
         private const int gameplay_present_settle_frames = 12;
 
-        public EzSkinEditorSceneCoordinator(ScalingContainer scalingContainer, EzSkinEditorScreen workspace, EzLayoutLayer? layoutLayer, Action updateScreenSizing, Func<EzEditorSceneType, bool> sceneIsAvailable, Func<IScreen?> getCurrentScreen, Action enterSongSelect, Action enterSongSelectCardPreview, Action enterGameplay, Action enterFullMapPreview, Action enterBeatmapCompose, Action enterResults, Action enterMusicPlayer)
+        public EzSkinEditorSceneCoordinator(ScalingContainer scalingContainer, EzSkinEditorScreen workspace, EzLayoutLayer? layoutLayer, Action updateScreenSizing, Func<EzEditorSceneType, bool> sceneIsAvailable, Func<IScreen?> getCurrentScreen, Action enterSongSelect, Action enterGameplay, Action enterFullMapPreview, Action enterBeatmapCompose, Action enterResults, Action enterMusicPlayer)
         {
             this.scalingContainer = scalingContainer;
             this.workspace = workspace;
@@ -82,7 +80,6 @@ namespace osu.Game.EzOsuGame.Edit
             this.sceneIsAvailable = sceneIsAvailable;
             this.getCurrentScreen = getCurrentScreen;
             this.enterSongSelect = enterSongSelect;
-            this.enterSongSelectCardPreview = enterSongSelectCardPreview;
             this.enterGameplay = enterGameplay;
             this.enterFullMapPreview = enterFullMapPreview;
             this.enterBeatmapCompose = enterBeatmapCompose;
@@ -109,10 +106,6 @@ namespace osu.Game.EzOsuGame.Edit
             {
                 switch (scene)
                 {
-                    case EzEditorSceneType.SongSelectCard:
-                        presentSongSelectCardPreview();
-                        break;
-
                     case EzEditorSceneType.BeatmapPreview:
                         presentFullMapPreview();
                         break;
@@ -148,11 +141,6 @@ namespace osu.Game.EzOsuGame.Edit
             {
                 switch (desiredScene)
                 {
-                    case EzEditorSceneType.SongSelectCard:
-                        if (current is EzSkinEditorSongSelectCardPreviewScreen { IsLoaded: true } cardPreview && !ReferenceEquals(boundSongSelectCardPreview, cardPreview))
-                            bindSongSelectCardPreview(cardPreview);
-                        return;
-
                     case EzEditorSceneType.BeatmapPreview:
                         if (current is EzSkinEditorPreviewManiaScreen { IsLoaded: true } fullMapPreview && !ReferenceEquals(boundFullMapPreview, fullMapPreview))
                             bindFullMapPreview(fullMapPreview);
@@ -253,33 +241,6 @@ namespace osu.Game.EzOsuGame.Edit
             workspace.BindHudToTarget(null, layoutLayer);
             beginSceneLoading();
             enterSongSelect();
-        }
-
-        private void presentSongSelectCardPreview()
-        {
-            restorePlayerChrome();
-            clearBoundScreens();
-            workspace.SetSceneHost(null);
-            workspace.BindHudToTarget(null, layoutLayer);
-            updateScreenSizing();
-
-            if (getCurrentScreen() is EzSkinEditorSongSelectCardPreviewScreen { IsLoaded: true } existing)
-            {
-                bindSongSelectCardPreview(existing);
-                return;
-            }
-
-            beginSceneLoading();
-            enterSongSelectCardPreview();
-        }
-
-        private void bindSongSelectCardPreview(EzSkinEditorSongSelectCardPreviewScreen cardPreviewScreen)
-        {
-            clearBoundScreens();
-            boundSongSelectCardPreview = cardPreviewScreen;
-            workspace.BindHudToTarget(cardPreviewScreen, layoutLayer);
-            updateScreenSizing();
-            tryCompleteSceneLoading(cardPreviewScreen);
         }
 
         /// <summary>
@@ -436,7 +397,6 @@ namespace osu.Game.EzOsuGame.Edit
         {
             boundPlayer = null;
             boundSongSelect = null;
-            boundSongSelectCardPreview = null;
             boundCustomSongSelect = null;
             boundFullMapPreview = null;
             boundBeatmapCompose = null;
@@ -529,8 +489,7 @@ namespace osu.Game.EzOsuGame.Edit
             return scene switch
             {
                 EzEditorSceneType.GameplayHud => screen is Player player && player.IsCurrentScreen() && player.IsReadyForSkinEditorScenePresent(),
-                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => screen is SongSelect { IsLoaded: true, CarouselItemsPresented: true } || IEzCustomSongSelectHudScreen.From(screen) != null && screen.IsLoaded,
-                EzEditorSceneType.SongSelectCard => screen is EzSkinEditorSongSelectCardPreviewScreen { IsLoaded: true },
+                EzEditorSceneType.SongSelectHud => screen is SongSelect { IsLoaded: true, CarouselItemsPresented: true } || IEzCustomSongSelectHudScreen.From(screen) != null && screen.IsLoaded,
                 _ => screen.IsLoaded,
             };
         }
@@ -539,8 +498,7 @@ namespace osu.Game.EzOsuGame.Edit
             desiredScene switch
             {
                 EzEditorSceneType.GameplayHud => boundPlayer != null,
-                EzEditorSceneType.SongSelectHud or EzEditorSceneType.SongSelectLayout => boundSongSelect != null || boundCustomSongSelect != null,
-                EzEditorSceneType.SongSelectCard => boundSongSelectCardPreview != null,
+                EzEditorSceneType.SongSelectHud => boundSongSelect != null || boundCustomSongSelect != null,
                 EzEditorSceneType.BeatmapPreview => boundFullMapPreview != null,
                 EzEditorSceneType.ResultsHud => boundResults != null,
                 EzEditorSceneType.MusicPlayerHud => boundMusicPlayer != null,

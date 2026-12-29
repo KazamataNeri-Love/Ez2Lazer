@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using osu.Game.EzOsuGame.HUD.MusicPlayer;
 using osu.Game.EzOsuGame.HUD.Results;
-using osu.Game.EzOsuGame.HUD.SongSelectCard;
 using osu.Game.EzOsuGame.Screens.Menu;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.Screens.RankingV2.Argon;
@@ -57,55 +56,7 @@ namespace osu.Game.EzOsuGame.Edit
             typeof(EzVisualizerPlaylist),
         };
 
-        private static readonly HashSet<Type> card_common_layers = new HashSet<Type>
-        {
-            typeof(EzCardBackgroundElement),
-            typeof(EzCardCoverElement),
-            typeof(EzCardImageElement),
-            typeof(EzCardLampElement),
-        };
-
-        private static readonly HashSet<Type> card_set_info = new HashSet<Type>
-        {
-            typeof(EzCardTitleText),
-            typeof(EzCardArtistText),
-            typeof(EzCardStatusPill),
-            typeof(EzCardSpreadDisplay),
-        };
-
-        private static readonly HashSet<Type> card_difficulty_info = new HashSet<Type>
-        {
-            typeof(EzCardLocalRank),
-            typeof(EzCardDanDisplay),
-            typeof(EzCardDifficultyText),
-            typeof(EzCardCreatorText),
-            typeof(EzCardKeyModeText),
-            typeof(EzCardStarRatingNumber),
-            typeof(EzCardBpmText),
-            typeof(EzCardLengthText),
-            typeof(EzCardStarCounter),
-            typeof(EzCardSRDisplay),
-            typeof(EzCardPPDisplay),
-            typeof(EzCardKpsDisplay),
-            typeof(EzCardTagsDisplay),
-        };
-
-        private static readonly HashSet<Type> card_set = union(card_common_layers, card_set_info);
-
-        private static readonly HashSet<Type> card_difficulty = union(card_common_layers, card_difficulty_info);
-
-        private static readonly HashSet<Type> card_standalone = union(
-            union(card_common_layers, card_difficulty_info),
-            new HashSet<Type>
-            {
-                typeof(EzCardTitleText),
-                typeof(EzCardArtistText),
-                typeof(EzCardStatusPill),
-            });
-
-        private static readonly HashSet<Type> card_all = union(union(card_set, card_difficulty), card_standalone);
-
-        private static readonly HashSet<Type> scene_specific = union(union(results, music_player), card_all);
+        private static readonly HashSet<Type> scene_specific = union(results, music_player);
 
         public static bool IsAllowed(EzEditorSceneType scene, Type type) =>
             IsAllowed(scene, EzHUDLayer.EzHud, type);
@@ -114,13 +65,6 @@ namespace osu.Game.EzOsuGame.Edit
         {
             EzEditorSceneType.ResultsHud => results.Contains(type),
             EzEditorSceneType.MusicPlayerHud => music_player.Contains(type),
-            EzEditorSceneType.SongSelectCard => layer switch
-            {
-                EzHUDLayer.SongSelectCardSet => card_set.Contains(type),
-                EzHUDLayer.SongSelectCardDifficulty => card_difficulty.Contains(type),
-                EzHUDLayer.SongSelectCardStandalone => card_standalone.Contains(type),
-                _ => false,
-            },
             _ => !scene_specific.Contains(type),
         };
 

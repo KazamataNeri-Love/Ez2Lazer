@@ -663,10 +663,7 @@ namespace osu.Game.EzOsuGame.Edit
             }
 
             if (change.OldValue != change.NewValue)
-            {
-                hudLayer.CapturePendingLayoutsForSceneTransition();
                 persistEditorConfig();
-            }
 
             rememberedScene[EzSkinEditorSceneRegistry.GroupOf(change.NewValue)] = change.NewValue;
 

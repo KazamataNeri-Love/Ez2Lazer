@@ -20,8 +20,6 @@ namespace osu.Game.EzOsuGame.Edit
     public enum EzEditorSceneType
     {
         SongSelectHud,
-        SongSelectCard,
-        SongSelectLayout,
         BeatmapPreview,
         ResultsHud,
         MusicPlayerHud,

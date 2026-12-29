@@ -80,7 +80,6 @@ namespace osu.Game.Screens.Select
         public required Func<IEnumerable<BeatmapInfo>, CancellationToken, Task<IReadOnlyDictionary<BeatmapInfo, double>>> GetDifficultiesForOperationsAsync { get; init; }
         public required Func<IEnumerable<BeatmapInfo>, CancellationToken, Task<IReadOnlyDictionary<BeatmapInfo, double>>> GetPpForOperationsAsync { get; init; }
         public Func<IEnumerable<BeatmapInfo>, EzAnalysisSystem, string, CancellationToken, Task<IReadOnlyDictionary<BeatmapInfo, double>>>? GetSkillAxisForOperationsAsync { get; init; }
-        public Func<bool, object, float>? GetCustomItemHeight { get; init; }
 
         public async Task<List<CarouselItem>> Run(IEnumerable<CarouselItem> items, CancellationToken cancellationToken)
         {
@@ -221,7 +220,7 @@ namespace osu.Game.Screens.Select
 
                                 addItem(new CarouselItem(groupedBeatmapSet!)
                                 {
-                                    DrawHeight = GetCustomItemHeight?.Invoke(beatmapSetsGroupedTogether, groupedBeatmapSet!) ?? PanelBeatmapSet.HEIGHT,
+                                    DrawHeight = PanelBeatmapSet.HEIGHT,
                                     DepthLayer = -1
                                 });
                             }
@@ -248,8 +247,7 @@ namespace osu.Game.Screens.Select
 
                         addItem(new CarouselItem(groupedBeatmap)
                         {
-                            DrawHeight = GetCustomItemHeight?.Invoke(beatmapSetsGroupedTogether, groupedBeatmap)
-                                         ?? (beatmapSetsGroupedTogether ? PanelBeatmap.HEIGHT : PanelBeatmapStandalone.HEIGHT),
+                            DrawHeight = beatmapSetsGroupedTogether ? PanelBeatmap.HEIGHT : PanelBeatmapStandalone.HEIGHT,
                         });
                         lastBeatmap = beatmap;
                         displayedBeatmapsCount++;
