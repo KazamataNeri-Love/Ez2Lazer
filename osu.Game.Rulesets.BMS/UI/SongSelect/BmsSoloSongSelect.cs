@@ -20,7 +20,6 @@ using osu.Game.Rulesets.BMS.Configuration;
 using osu.Game.Rulesets.BMS.Localization;
 using osu.Game.Rulesets.BMS.Scoring.Lamp;
 using osu.Game.Rulesets.BMS.Scoring.Lamp.Persistence;
-using osu.Game.Rulesets.BMS.UI.BmsSongSelect;
 using osu.Game.Rulesets.BMS.UI.BmsSongSelect.Analytics;
 using osu.Game.Screens.Footer;
 using osu.Game.Screens.Select;
@@ -55,7 +54,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         // If osu.Game panels omit IPanelAccentColourProvider resolution, they use [Resolved(canBeNull: true)]
         // and fall back to star colours; BMS gameplay and this screen still run — lamp strip is optional UI only.
         [Cached(typeof(IBmsLampScheme))]
-        private readonly IBmsLampScheme lampScheme = new BeatorajaLampScheme();
+        private readonly IBmsLampScheme lampScheme = new Lr2LampScheme();
 
         [Cached]
         private readonly BmsLampStore lampStore;
@@ -95,13 +94,8 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         [Resolved]
         private BeatmapManager beatmaps { get; set; } = null!;
 
-        private bool redirectedToDedicated;
-
-        internal bool AllowDefaultRedirect { get; }
-
-        public BmsSoloSongSelect(bool allowDefaultRedirect = true)
+        public BmsSoloSongSelect()
         {
-            AllowDefaultRedirect = allowDefaultRedirect;
             lampStore = new BmsLampStore(lampScheme);
             lampAccentColourProvider = new BmsLampAccentColourProvider(lampStore);
 
@@ -219,17 +213,6 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             base.OnEntering(e);
             suspendGlobalMusicController();
 
-            if (AllowDefaultRedirect && bmsConfig?.Get<BmsDefaultSongSelect>(BMSRulesetSetting.DefaultSongSelect) == BmsDefaultSongSelect.Dedicated)
-            {
-                redirectedToDedicated = true;
-                Schedule(() =>
-                {
-                    if (this.IsCurrentScreen())
-                        this.Push(new BmsDedicatedSongSelect());
-                });
-                return;
-            }
-
             if (!beatmapManager.HasIndexedCharts)
             {
                 notifications?.Post(new SimpleNotification
@@ -242,19 +225,6 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
 
         public override void OnResuming(ScreenTransitionEvent e)
         {
-            if (redirectedToDedicated)
-            {
-                redirectedToDedicated = false;
-                if (this.GetParentScreen() is SoloSongSelect parent && parent.GetType() == typeof(SoloSongSelect))
-                    parent.ValidForResume = false;
-                Schedule(() =>
-                {
-                    if (this.IsCurrentScreen())
-                        this.Exit();
-                });
-                return;
-            }
-
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
 

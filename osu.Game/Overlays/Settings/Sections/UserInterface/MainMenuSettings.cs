@@ -12,6 +12,7 @@ using osu.Game.EzOsuGame.Localization;
 using osu.Game.EzOsuGame.Overlays;
 using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Localisation;
+using osu.Game.Rulesets;
 
 namespace osu.Game.Overlays.Settings.Sections.UserInterface
 {
@@ -64,6 +65,12 @@ namespace osu.Game.Overlays.Settings.Sections.UserInterface
                     Current = config.GetBindable<IntroSequence>(OsuSetting.IntroSequence),
                 }),
                 new EzIntroMusicSettings(ezConfig, storage, notifications),
+                new SettingsItemV2(new FormEnumDropdown<SoloSongSelectSource>
+                {
+                    Caption = EzSongSelectStrings.SOLO_SCREEN_SOURCE,
+                    HintText = EzSongSelectStrings.SOLO_SCREEN_SOURCE_DESCRIPTION,
+                    Current = ezConfig.GetBindable<SoloSongSelectSource>(Ez2Setting.SoloSongSelectSource),
+                }),
                 new SettingsItemV2(new FormEnumDropdown<BackgroundSource>
                 {
                     Caption = UserInterfaceStrings.BackgroundSource,

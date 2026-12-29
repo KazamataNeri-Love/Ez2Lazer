@@ -104,7 +104,8 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
                 new StageDefinition(columnCount),
                 sourceBmsBeatmap?.Total ?? 100,
                 bmsHitObjects.Count,
-                sourceBmsBeatmap?.HasExplicitTotal == true)
+                sourceBmsBeatmap?.HasExplicitTotal == true,
+                sourceBmsBeatmap?.Mode ?? BmsMode.SP)
             {
                 BeatmapInfo = bmsBeatmap.BeatmapInfo,
                 Difficulty = new BeatmapDifficulty(bmsBeatmap.Difficulty)
@@ -132,9 +133,7 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
 
                 var samples = hitObject.Samples.ToList();
 
-                int judgePercent = sourceBmsBeatmap != null
-                    ? sourceBmsBeatmap.Lr2JudgePercent
-                    : hitObject.Lr2JudgePercent;
+                int judgePercent = sourceBmsBeatmap?.Lr2JudgePercent ?? hitObject.Lr2JudgePercent;
 
                 ManiaHitObject maniaHitObject = hitObject switch
                 {
@@ -263,4 +262,3 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
         public BMSWorkingBeatmap SourceBeatmap { get; }
     }
 }
-

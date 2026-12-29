@@ -35,7 +35,6 @@ namespace osu.Game.Rulesets.BMS.Configuration
             SetDefault(BMSRulesetSetting.BmsPlayMode, BmsPlayMode.LR2);
             SetDefault(BMSRulesetSetting.BmsJudgementOverride, BmsJudgementOverride.ChartRank);
             SetDefault(BMSRulesetSetting.BmsGaugeSelection, BmsGaugeSelection.Normal);
-            SetDefault(BMSRulesetSetting.DefaultSongSelect, BmsDefaultSongSelect.Solo);
         }
 
         public static IReadOnlyList<string> ParseLibraryPaths(string? rawPaths, string? legacyRootPath = null)
@@ -137,8 +136,7 @@ namespace osu.Game.Rulesets.BMS.Configuration
         SongSelectModeFilter,
         BmsPlayMode,
         BmsJudgementOverride,
+        /// <summary>Selected LR2 gauge, stored independently from chart judgement rank.</summary>
         BmsGaugeSelection,
-        DefaultSongSelect,
     }
 }
-
