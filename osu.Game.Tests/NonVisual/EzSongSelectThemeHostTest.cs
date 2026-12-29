@@ -29,6 +29,8 @@ using osu.Game.Graphics.Carousel;
 using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Online.API;
+using osu.Game.Rulesets.Mania.Beatmaps;
+using osu.Game.Rulesets.Mania.Skinning;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 using osu.Game.Screens.Footer;
@@ -520,6 +522,138 @@ namespace osu.Game.Tests.NonVisual
                     }
                 }
             }
+        }
+
+        [Test]
+        public async Task TestBeatmaniaIidxSp1PAnd2PGameplayAndResultsContracts()
+        {
+            const string skin_directory = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
+            string mainScript = Path.Combine(skin_directory, "BeatmaniaIidxSkin.csx");
+            string maniaTransformerScript = Path.Combine(skin_directory, "ManiaBeatmaniaIidxSkinTransformer.csx");
+            string configPath = Path.Combine(skin_directory, "script-config.ini");
+
+            if (!File.Exists(mainScript) || !File.Exists(maniaTransformerScript))
+                Assert.Ignore("Local Beatmania IIDX scripted skin directory is not present on this machine.");
+
+            bool configExisted = File.Exists(configPath);
+            byte[]? originalConfigBytes = configExisted ? File.ReadAllBytes(configPath) : null;
+
+            IScriptedSkin? skin = null;
+            Drawable? resultsDrawable = null;
+
+            try
+            {
+                var runner = new SandboxedScriptRunner();
+                skin = await runner.LoadScriptAsync(mainScript).ConfigureAwait(false);
+                Type skinType = skin.GetType();
+
+                skinType.GetField("skinDirectory", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(skin, skin_directory);
+
+                MethodInfo syncConfig = skinType.GetMethod("syncResultConfigBindables", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                PropertyInfo spPlayerSideProp = skinType.GetProperty("SpPlayerSide")!;
+                PropertyInfo spLaneWidthProp = skinType.GetProperty("SpLaneWidth")!;
+                PropertyInfo spLaneCenteringProp = skinType.GetProperty("SpLaneCentering")!;
+                PropertyInfo resultPlayerSideProp = skinType.GetProperty("ResultPlayerSide")!;
+                PropertyInfo spScoreGraphProp = skinType.GetProperty("SpScoreGraph")!;
+
+                void setSpConfig(string side, string width, bool centering, string graph = "OFF", string resultSide = "Follow")
+                {
+                    spPlayerSideProp.SetValue(skin, side);
+                    spLaneWidthProp.SetValue(skin, width);
+                    spLaneCenteringProp.SetValue(skin, centering);
+                    spScoreGraphProp.SetValue(skin, graph);
+                    resultPlayerSideProp.SetValue(skin, resultSide);
+                    syncConfig.Invoke(skin, null);
+                }
+
+                var beatmap8k = new ManiaBeatmap(new StageDefinition(8));
+                var skinAdapter = new ScriptedSkinAsISkinAdapter(skin);
+
+                async Task<ISkin> createTransformerAsync() =>
+                    await runner.LoadScriptAsync<ISkin>(maniaTransformerScript, skinAdapter, beatmap8k).ConfigureAwait(false);
+
+                // (a) SP 1P Arcade uncentered
+                setSpConfig(side: "1P", width: "Arcade", centering: false, graph: "OFF");
+                float? offset1pArcade = skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value;
+                Assert.That(offset1pArcade, Is.EqualTo((75f + 216f - 960f) * 0.64f).Within(0.01f));
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/16"), Is.Null);
+
+                byte[]? spAnimBin = skin.GetConfig<string, byte[]>("iidx/stage/sp_anim_bin")?.Value;
+                Assert.That(spAnimBin, Is.Not.Null.And.Length.GreaterThanOrEqualTo(4));
+                Assert.That(System.Text.Encoding.ASCII.GetString(spAnimBin!, 0, 4), Is.EqualTo("IIDX"));
+
+                const float scale = 1.6f;
+                ISkin transformer1p = await createTransformerAsync().ConfigureAwait(false);
+                float col0_1p = transformer1p.GetConfig<ManiaSkinConfigurationLookup, float>(
+                    new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, 0))!.Value;
+                float col7_1p = transformer1p.GetConfig<ManiaSkinConfigurationLookup, float>(
+                    new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, 7))!.Value;
+                Assert.That(col0_1p, Is.EqualTo(36f * scale).Within(0.01f));
+                Assert.That(col7_1p, Is.EqualTo(20.8f * scale).Within(0.01f));
+
+                // (b) SP 2P Arcade uncentered
+                setSpConfig(side: "2P", width: "Arcade", centering: false, graph: "OFF");
+                float? offset2pArcade = skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value;
+                Assert.That(offset2pArcade, Is.EqualTo((1413f + 216f - 960f) * 0.64f).Within(0.01f));
+
+                ISkin transformer2p = await createTransformerAsync().ConfigureAwait(false);
+                float col0_2p = transformer2p.GetConfig<ManiaSkinConfigurationLookup, float>(
+                    new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, 0))!.Value;
+                float col7_2p = transformer2p.GetConfig<ManiaSkinConfigurationLookup, float>(
+                    new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, 7))!.Value;
+                Assert.That(col0_2p, Is.EqualTo(20.8f * scale).Within(0.01f));
+                Assert.That(col7_2p, Is.EqualTo(36f * scale).Within(0.01f));
+
+                string? spVariant2p = skin.GetConfig<string, string>("iidx/stage/sp_variant")?.Value;
+                Assert.That(spVariant2p, Is.Not.Null.And.Contain("sp2p"));
+
+                // (c) Centered & Wide offsets
+                setSpConfig(side: "1P", width: "Arcade", centering: true);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value, Is.EqualTo(-181.12f).Within(0.01f));
+
+                setSpConfig(side: "2P", width: "Arcade", centering: true);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value, Is.EqualTo(181.12f).Within(0.01f));
+
+                setSpConfig(side: "1P", width: "Wide", centering: false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value, Is.EqualTo(-382.08f).Within(0.01f));
+
+                setSpConfig(side: "2P", width: "Wide", centering: false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/8")?.Value, Is.EqualTo(382.72f).Within(0.01f));
+
+                // (d) Results side linkage: ResultPlayerSide = "Follow" + SpPlayerSide = "2P"
+                setSpConfig(side: "2P", width: "Arcade", centering: false, resultSide: "Follow");
+                Assert.DoesNotThrow(() =>
+                {
+                    resultsDrawable = skin.GetDrawableComponent(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.Results, null));
+                });
+                Assert.That(resultsDrawable, Is.Not.Null);
+            }
+            finally
+            {
+                resultsDrawable?.Dispose();
+                skin?.Dispose();
+
+                // (e) Strictly restore original script-config.ini bytes
+                if (configExisted && originalConfigBytes != null)
+                    File.WriteAllBytes(configPath, originalConfigBytes);
+                else if (!configExisted && File.Exists(configPath))
+                    File.Delete(configPath);
+            }
+        }
+
+        private sealed class ScriptedSkinAsISkinAdapter : ISkin
+        {
+            private readonly IScriptedSkin scriptedSkin;
+
+            public ScriptedSkinAsISkinAdapter(IScriptedSkin scriptedSkin)
+            {
+                this.scriptedSkin = scriptedSkin;
+            }
+
+            public Drawable? GetDrawableComponent(ISkinComponentLookup lookup) => scriptedSkin.GetDrawableComponent(lookup);
+            public Texture? GetTexture(string componentName, WrapMode wrapModeS = default, WrapMode wrapModeT = default) => scriptedSkin.GetTexture(componentName, wrapModeS, wrapModeT);
+            public ISample? GetSample(ISampleInfo sampleInfo) => scriptedSkin.GetSample(sampleInfo);
+            public IBindable<TValue>? GetConfig<TLookup, TValue>(TLookup lookup) where TLookup : notnull where TValue : notnull => scriptedSkin.GetConfig<TLookup, TValue>(lookup);
         }
 
         private static void assertScriptCompilesWithZeroErrors(string path)
