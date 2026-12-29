@@ -119,6 +119,20 @@ Mania 成绩以 Session 重算后写回 Realm；非 Mania 或无 replay 时回�
 
 ## 三、Mania 机制
 
+### 多同型号手台设备唯一识别与按键 / 转盘轴隔离
+
+同时连接多台同型号手柄模式手台（例如 DP 双台相同 SDL GUID）时，底层通过 `GUID + Serial/Path` 派生稳定设备键（`DeviceKey`）并透传设备级按键事件，彻底隔离 1P/2P 按键与转盘轴。
+
+- Mania 键位设置每列右侧的控制器绑定槽升级为**按键 / 转盘轴二合一设备槽**：按手台键绑定设备按键（如 `[2FE9] B1`），转转盘绑定设备轴（如 `[2FE9] 轴1`），左侧键盘主绑定保持共存
+- 当前键型配置了设备级手台按键时，游玩期自动屏蔽旧版无设备号 `JoystickButton` 防串台/双打；设备热拔断线自动补发释放事件防卡键
+- 兼容单台旧版纯 `guid|axis` 配置；修复 L/R 转盘绑定完成后停留在监听态的问题
+
+**涉及文件：**
+- `Ez2Lazer.Dependencies.props`（`ez2lazer.Framework` `2026.1215.1-neri.1`）
+- `osu.Game/EzOsuGame/Input/ScratchAxisDeviceTracker.cs`、`ScratchAxisBinding.cs`、`ManiaTurntableBindingStore.cs`
+- `osu.Game/Overlays/Settings/Sections/Input/ManiaAnalogInputBindingControl.cs`、`osu.Game/EzOsuGame/Overlays/EzScratchAxisSettings.cs`
+- `osu.Game.Rulesets.Mania/ManiaInputManager.cs`、`ManiaInputManager.ScratchAxis.cs`
+
 ### 伪 3D 斜轨（皮肤级）
 
 皮肤级设置 `Ez2Setting.ManiaPseudo3DRotation`（0 ~ 75，步进 1）把 Mania 游玩区向远处倾斜，判定线与输入不变，只改变渲染。
