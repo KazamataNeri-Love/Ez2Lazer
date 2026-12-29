@@ -17,7 +17,7 @@ using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Layout;
-using osu.Game.Skinning;
+using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Notifications;
@@ -34,6 +34,7 @@ using osu.Game.Rulesets.BMS.UI.BmsSongSelect.Tables;
 using osu.Game.Rulesets.BMS.UI.SongSelect;
 using osu.Game.Screens;
 using osu.Game.Screens.Footer;
+using osu.Game.Skinning;
 using osuTK.Input;
 
 namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
@@ -46,12 +47,14 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
     {
         private BMSBeatmapManager beatmapManager = null!;
         private BmsSongSelectNavigator navigator = null!;
+        private BmsHierarchyThemeAdapter hierarchyHost = null!;
         private BmsBarContext barContext = null!;
         private BmsSongSelectShell shell = null!;
         private BmsSongSelectBackgroundLayer chartBackground = null!;
         private BmsChartPreviewPlayer previewPlayer = null!;
         private TextBox searchTextBox = null!;
         private Container searchRegion = null!;
+        private EzHudSkinnableContainer? skinnableContent;
 
         /// <summary>Layout file of the dedicated BMS song select HUD, separate from the solo song select layout.</summary>
         public const string HUD_LAYOUT_FILE = "SongSelect.BmsDedicated.json";
@@ -165,6 +168,23 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             navigator = new BmsSongSelectNavigator(barContext, new BmsDifficultyTableRegistry(tableStore));
             navigator.Reset();
 
+            var barManager = new BmsBarManager(barContext, new BmsDifficultyTableRegistry(tableStore));
+            barManager.ResetToRoot();
+            hierarchyHost = new BmsHierarchyThemeAdapter(
+                barContext,
+                barManager,
+                action => Schedule(action),
+                onThemeTakeoverChanged,
+                onHierarchyEffectiveSongChanged,
+                tryStartHierarchySelectedChart,
+                openHierarchySelectedChartDownload,
+                refreshLibrary,
+                syncBuiltinTables,
+                promptAddTableUrl,
+                openTablesFolder,
+                onPreviewAudioSuppressedChanged,
+                onHierarchyExitScreen);
+
             InternalChild = new Container
             {
                 RelativeSizeAxes = Axes.Both,
@@ -202,6 +222,21 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             };
 
             createHudContainer();
+
+            if (InternalChild is Container root)
+            {
+                skinnableContent = new EzHudSkinnableContainer(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect))
+                {
+                    Anchor = Anchor.Centre,
+                    Origin = Anchor.Centre,
+                    RelativeSizeAxes = Axes.Both,
+                };
+                root.Add(new HierarchySkinHostContainer(hierarchyHost)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Child = skinnableContent,
+                });
+            }
 
             shell.RequestPlay += tryStartSelectedChart;
             shell.RequestOpenDownload += openSelectedChartDownload;
@@ -334,6 +369,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             refreshFilterDatabase();
             tableStore.Invalidate();
             navigator.Reset();
+            hierarchyHost.ReloadPreservingLocation();
             ensureBackbeatLibrarySynced();
             backbeatEnabled.BindValueChanged(_ => rebuildNavigator());
         }
@@ -343,12 +379,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         {
             previewPlayer.StopPreview();
             var previousLocation = navigator.CaptureLocation();
+            var previousHierarchyLocation = hierarchyHost.BarManager.CaptureLocation();
             navigator.Changed -= onSelectionChanged;
             rebuildBarContext();
             navigator = new BmsSongSelectNavigator(barContext, new BmsDifficultyTableRegistry(tableStore));
             navigator.Changed += onSelectionChanged;
             shell.Rebind(navigator, barContext);
             navigator.RestoreLocation(previousLocation);
+            var rebuiltBarManager = new BmsBarManager(barContext, new BmsDifficultyTableRegistry(tableStore));
+            hierarchyHost.Rebind(barContext, rebuiltBarManager, previousHierarchyLocation);
             ensureBackbeatLibrarySynced();
         }
 
@@ -356,6 +395,8 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         {
             base.OnEntering(e);
             stopGlobalMusic();
+            hierarchyHost.SetScreenActive(true);
+            hierarchyHost.NotifyArrived(EzSongSelectArrivalReason.MainMenu);
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
@@ -363,13 +404,24 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             base.OnResuming(e);
             clearPreviewPlaybackSource();
             stopGlobalMusic();
-            onSelectionChanged();
+            hierarchyHost.SetScreenActive(true);
+            if (hierarchyHost.IsThemeTakeoverActive)
+            {
+                hierarchyHost.ReloadPreservingLocation();
+                onHierarchyEffectiveSongChanged();
+            }
+            else
+            {
+                onSelectionChanged();
+            }
+            hierarchyHost.NotifyArrived(EzSongSelectArrivalReason.Results);
         }
 
-        public override bool OnBackButton() => navigator.TryGoBack();
+        public override bool OnBackButton() => hierarchyHost.IsThemeTakeoverActive ? hierarchyHost.GoBack() : navigator.TryGoBack();
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
+            hierarchyHost.SetScreenActive(false);
             cancelBackgroundWork();
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
@@ -378,6 +430,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         public override bool OnExiting(ScreenExitEvent e)
         {
+            hierarchyHost.SetScreenActive(false);
             cancelBackgroundWork();
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
@@ -387,6 +440,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         protected override bool OnKeyDown(KeyDownEvent e)
         {
+            if (hierarchyHost.IsThemeTakeoverActive)
+                return base.OnKeyDown(e);
+
             if (e.Key == Key.F5 && e.ControlPressed)
             {
                 refreshLibrary();
@@ -477,8 +533,146 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             };
         }
 
+        private void onThemeTakeoverChanged(bool active)
+        {
+            Schedule(() =>
+            {
+                if (shell != null)
+                    shell.Alpha = active ? 0f : 1f;
+
+                if (searchRegion != null)
+                    searchRegion.Alpha = active ? 0f : 1f;
+
+                if (chartBackground != null)
+                    chartBackground.Alpha = active ? 0f : 1f;
+
+                if (SongSelectHudContainer != null)
+                    SongSelectHudContainer.Alpha = active ? 0f : 1f;
+
+                if (active)
+                {
+                    onHierarchyEffectiveSongChanged();
+                }
+                else
+                {
+                    onSelectionChanged();
+                }
+            });
+        }
+
+        private void onPreviewAudioSuppressedChanged(bool suppressed)
+        {
+            Schedule(() =>
+            {
+                if (suppressed)
+                {
+                    previewPlayer.StopPreview();
+                    clearPreviewPlaybackSource();
+                }
+                else if (hierarchyHost.IsThemeTakeoverActive)
+                {
+                    onHierarchyEffectiveSongChanged();
+                }
+            });
+        }
+
+        private void onHierarchyEffectiveSongChanged()
+        {
+            if (!hierarchyHost.IsThemeTakeoverActive)
+                return;
+
+            previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
+
+            if (hierarchyHost.IsPreviewAudioSuppressed)
+                return;
+
+            if (hierarchyHost.GetEffectiveSelectedSong() is not BmsSongBar song)
+                return;
+
+            try
+            {
+                BMSWorkingBeatmap? working = createWorkingBeatmap(song, out int previewTime);
+                if (working == null)
+                    return;
+
+                previewPlayer.OverridePreviewStartTime = previewTime >= 0 ? previewTime : 0;
+                if (previewPlayer.StartPreview(working))
+                    musicController?.SetPreviewPlaybackSource(previewPlayer);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "[BMS] hierarchy preview failed");
+            }
+        }
+
+        private void tryStartHierarchySelectedChart()
+        {
+            var song = hierarchyHost.GetEffectiveSelectedSong();
+
+            if (song == null)
+            {
+                notifications?.Post(new SimpleNotification { Text = BmsStrings.SONG_SELECT_SELECT_CHART_TO_PLAY });
+                return;
+            }
+
+            previewPlayer.StopPreview();
+            cancelBackgroundWork();
+
+            ISongSelectPlayerLoaderTransition? transition = hierarchyHost.CreatePlayerLoaderTransition();
+
+            if (song.BackbeatBundleId is string bundleId)
+            {
+                if (BmsSongSelectPlayHelper.TryResolveBackbeatSource(bundleId, realm, beatmapManager, bmsRulesetInfo, song.Summary.Title, BackbeatContentService.INSTANCE,
+                        out BeatmapInfo? beatmapInfo, out string chartPath, out IBmsChartResourceProvider? resourceProvider))
+                {
+                    BmsSongSelectPlayHelper.TryLaunchFromChart(this, chartPath, null, beatmapInfo, audioManager, renderer, musicController, notifications, resourceProvider, transition: transition);
+                }
+                else
+                {
+                    notifications?.Post(new SimpleNotification { Text = BmsStrings.SONG_SELECT_SOURCE_FILE_NOT_FOUND });
+                }
+
+                return;
+            }
+
+            if (beatmapManager.TryGetChart(song.BeatmapId, out BMSChartCache chart))
+                BmsSongSelectPlayHelper.TryLaunchFromChart(this, chart.FullPath, chart, null, audioManager, renderer, musicController, notifications, null, transition: transition);
+        }
+
+        private void openHierarchySelectedChartDownload()
+        {
+            var missing = hierarchyHost.GetSelectedMissingChart();
+
+            if (missing == null || !missing.Entry.HasDownloadUrl)
+            {
+                notifications?.Post(new SimpleNotification { Text = BmsStrings.SONG_SELECT_NO_DOWNLOAD_URL });
+                return;
+            }
+
+            try
+            {
+                host.OpenUrlExternally(missing.Entry.PreferredDownloadUrl);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "[BMS] Open chart download URL failed");
+            }
+        }
+
+        private void onHierarchyExitScreen(bool dlbgClosedByCaller)
+        {
+            if (!this.IsCurrentScreen())
+                return;
+
+            this.Exit();
+        }
+
         private void onSelectionChanged()
         {
+            if (hierarchyHost.IsThemeTakeoverActive)
+                return;
+
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
 
@@ -595,6 +789,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
                         navigator.RefreshOpenBackbeatSource();
                         navigator.RefreshOpenTableLevel();
+                        hierarchyHost.ReloadPreservingLocation();
                     });
                 }
                 catch (Exception ex)
@@ -625,12 +820,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                         return;
 
                     var previousLocation = navigator.CaptureLocation();
+                    var previousHierarchyLocation = hierarchyHost.BarManager.CaptureLocation();
                     navigator.Changed -= onSelectionChanged;
                     rebuildBarContext();
                     tableStore.Invalidate();
                     navigator = new BmsSongSelectNavigator(barContext, new BmsDifficultyTableRegistry(tableStore));
                     navigator.Changed += onSelectionChanged;
                     shell.Rebind(navigator, barContext);
+                    var rebuiltBarManager = new BmsBarManager(barContext, new BmsDifficultyTableRegistry(tableStore));
+                    hierarchyHost.Rebind(barContext, rebuiltBarManager, previousHierarchyLocation);
                     refreshFilterDatabase();
                     navigator.RestoreLocation(previousLocation);
                 },
@@ -657,7 +855,10 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                 onComplete: () => Schedule(() =>
                 {
                     if (this.IsCurrentScreen())
+                    {
                         navigator.ReloadPreservingLocation();
+                        hierarchyHost.ReloadPreservingLocation();
+                    }
                 }),
                 cancellationToken: screenWorkCts.Token);
         }
@@ -703,6 +904,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                     });
                     tableStore.Invalidate();
                     navigator.ReloadPreservingLocation();
+                    hierarchyHost.ReloadPreservingLocation();
                 });
             }, token);
         }
@@ -751,6 +953,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                     notifications?.Post(new SimpleNotification { Text = BmsStrings.SongSelect_TableImported(table.Name) });
                     tableStore.Invalidate();
                     navigator.ReloadPreservingLocation();
+                    hierarchyHost.ReloadPreservingLocation();
                 });
             }, token);
         }
@@ -792,6 +995,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                             return;
 
                         navigator.ReloadPreservingLocation();
+                        hierarchyHost.ReloadPreservingLocation();
                     });
                 }
                 catch (OperationCanceledException)
@@ -825,6 +1029,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             backbeatEnabled.UnbindEvents();
 
             navigator.Changed -= onSelectionChanged;
+            hierarchyHost.Dispose();
 
             shell.RequestPlay -= tryStartSelectedChart;
             shell.RequestOpenDownload -= openSelectedChartDownload;
@@ -891,6 +1096,17 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
             musicController.AllowTrackControl.Value = savedAllowTrackControl;
             capturedMusicControllerState = false;
+        }
+
+        private sealed partial class HierarchySkinHostContainer : Container
+        {
+            [Cached(typeof(ISongSelectHierarchyHost))]
+            private readonly ISongSelectHierarchyHost host;
+
+            public HierarchySkinHostContainer(ISongSelectHierarchyHost host)
+            {
+                this.host = host;
+            }
         }
     }
 
