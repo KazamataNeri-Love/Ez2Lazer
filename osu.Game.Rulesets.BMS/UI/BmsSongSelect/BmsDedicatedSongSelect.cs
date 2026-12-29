@@ -34,6 +34,7 @@ using osu.Game.Rulesets.BMS.UI.BmsSongSelect.Tables;
 using osu.Game.Rulesets.BMS.UI.SongSelect;
 using osu.Game.Screens;
 using osu.Game.Screens.Footer;
+using osu.Game.Screens.Select;
 using osu.Game.Skinning;
 using osuTK.Input;
 
@@ -237,6 +238,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                     Child = skinnableContent,
                 });
             }
+
+            // 独立 BMS 选曲界面：转盘转动 → 逐格选曲（等价 ↑/↓）
+            AddInternal(new EzSongSelectScratchAxisHandler(this.IsCurrentScreen));
 
             shell.RequestPlay += tryStartSelectedChart;
             shell.RequestOpenDownload += openSelectedChartDownload;
