@@ -52,7 +52,7 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         private bool transitionCancelled;
 
         /// <summary>
-        /// The background keysound decode this loader is waiting on before starting gameplay.
+        /// The background keySound decode this loader is waiting on before starting gameplay.
         /// </summary>
         private Task? pendingPreload;
 
@@ -183,13 +183,13 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
                 bool preload = resolveAutoPreloadFromConfig();
                 workingBeatmap.PrepareAudio(preload);
 
-                Task? preloadTask = preload ? workingBeatmap.KeysoundManager?.PreloadTask : null;
+                Task? preloadTask = preload ? workingBeatmap.KeySoundManager?.PreloadTask : null;
 
                 if (preloadTask is { IsCompleted: false })
                 {
                     // Samples are decoded on a background thread. Wait here with the spinner still animating
                     // instead of freezing the update thread, and hand the chart to the player only once its
-                    // drawables can resolve every keysound from memory.
+                    // drawables can resolve every keySound from memory.
                     pendingPreload = preloadTask;
                     return;
                 }
@@ -323,11 +323,11 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             try
             {
                 if (rulesetConfigCache.GetConfigFor(new BMSRuleset()) is BMSRulesetConfigManager bmsConfig)
-                    return bmsConfig.Get<bool>(BMSRulesetSetting.AutoPreloadKeysounds);
+                    return bmsConfig.Get<bool>(BMSRulesetSetting.AutoPreloadKeySounds);
             }
             catch (Exception ex)
             {
-                Logger.Log($"BMSPlayerLoader: failed to read AutoPreloadKeysounds: {ex.Message}", LoggingTarget.Runtime, LogLevel.Important);
+                Logger.Log($"BMSPlayerLoader: failed to read AutoPreloadKeySounds: {ex.Message}", LoggingTarget.Runtime, LogLevel.Important);
             }
 
             return true;
