@@ -24,6 +24,8 @@ using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.Screens.Select;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Courses.Screens;
@@ -633,8 +635,9 @@ namespace osu.Game.Screens.Menu
         {
             // 必须在 base.OnResuming 触发 LogoArriving -> Buttons.State = TopLevel -> ThemeMenuVisibilityChanged(true) 之前更新来源标记。
             keepThemeVisualDuringSongSelectTransition = false;
-            lastResumeWasFromSongSelect = e.Last is SongSelect;
-            lastResumeDlbgClosedByCaller = e.Last is SongSelect exitedSelect && exitedSelect.ExitedWithDlbgCurtain;
+            lastResumeWasFromSongSelect = e.Last is SongSelect or ScriptedSongSelectScreen or IEzCustomSongSelectHudScreen;
+            lastResumeDlbgClosedByCaller = (e.Last is SongSelect exitedSelect && exitedSelect.ExitedWithDlbgCurtain)
+                                           || (e.Last is ISongSelectDlbgExitState exitedCustom && exitedCustom.ExitedWithDlbgCurtain);
             if (isThemeMenuActive && lastResumeWasFromSongSelect && isMainMenuThemeAvailable)
                 isThemeMenuActive = false;
 

@@ -819,13 +819,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             BMSChartCache? cache = null;
             context.BeatmapManager.TryGetChart(summary.BeatmapId, out cache);
 
-            BmsLampRecord? lampRecord = context.LampStore.TryGetRecord(summary.BeatmapId, out BmsLampRecord byId)
-                ? byId
-                : (cache != null && !string.IsNullOrEmpty(cache.ContentSha256) && context.LampStore.TryGetRecordByContentHash(cache.ContentSha256, out BmsLampRecord bySha)
-                    ? bySha
-                    : (cache != null && !string.IsNullOrEmpty(cache.ContentMd5) && context.LampStore.TryGetRecordByContentHash(cache.ContentMd5, out BmsLampRecord byMd5)
-                        ? byMd5
-                        : null));
+            BmsLampRecord? lampRecord = (!string.IsNullOrEmpty(summary.ContentHash) && context.LampStore.TryGetRecordByContentHash(summary.ContentHash, out BmsLampRecord bySummaryHash))
+                ? bySummaryHash
+                : (context.LampStore.TryGetRecord(summary.BeatmapId, out BmsLampRecord byId)
+                    ? byId
+                    : (cache != null && !string.IsNullOrEmpty(cache.ContentSha256) && context.LampStore.TryGetRecordByContentHash(cache.ContentSha256, out BmsLampRecord bySha)
+                        ? bySha
+                        : (cache != null && !string.IsNullOrEmpty(cache.ContentMd5) && context.LampStore.TryGetRecordByContentHash(cache.ContentMd5, out BmsLampRecord byMd5)
+                            ? byMd5
+                            : null)));
 
             EzIidxClearLamp lamp = mapLamp(lampRecord?.Lamp ?? BmsClearLamp.NoPlay);
             string rankText = computeRankText(lampRecord, summary.TotalNotes > 0 ? summary.TotalNotes : cache?.TotalNotes ?? 0);
@@ -969,11 +971,15 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                         ? BmsScoreLeaderboardQuery.GetLocalScores(localContext.Realm, beatmapInfo, LeaderboardSortMode.Score, null)
                         : new List<ScoreInfo>();
 
-                    BmsLampRecord? lampRecord = localContext.LampStore.TryGetRecord(effectiveId, out BmsLampRecord byId)
-                        ? byId
-                        : (cache != null && !string.IsNullOrEmpty(cache.ContentSha256) && localContext.LampStore.TryGetRecordByContentHash(cache.ContentSha256, out BmsLampRecord bySha)
-                            ? bySha
-                            : null);
+                    BmsLampRecord? lampRecord = (!string.IsNullOrEmpty(effectiveSong.Summary.ContentHash) && localContext.LampStore.TryGetRecordByContentHash(effectiveSong.Summary.ContentHash, out BmsLampRecord bySummaryHash))
+                        ? bySummaryHash
+                        : (localContext.LampStore.TryGetRecord(effectiveId, out BmsLampRecord byId)
+                            ? byId
+                            : (cache != null && !string.IsNullOrEmpty(cache.ContentSha256) && localContext.LampStore.TryGetRecordByContentHash(cache.ContentSha256, out BmsLampRecord bySha)
+                                ? bySha
+                                : (cache != null && !string.IsNullOrEmpty(cache.ContentMd5) && localContext.LampStore.TryGetRecordByContentHash(cache.ContentMd5, out BmsLampRecord byMd5)
+                                    ? byMd5
+                                    : null)));
 
                     int noteCount = effectiveSong.Summary.TotalNotes > 0 ? effectiveSong.Summary.TotalNotes : cache?.TotalNotes ?? 0;
                     ScoreInfo? bestScore = localScores.Count > 0 ? localScores.OrderByDescending(s => s.TotalScore).First() : null;
@@ -995,7 +1001,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                     var siblingSnapshots = new List<EzSongSelectHierarchySiblingDifficulty>(siblings.Count);
                     foreach (BmsSongBar sibling in siblings)
                     {
-                        BmsLampRecord? sibLamp = localContext.LampStore.TryGetRecord(sibling.BeatmapId, out BmsLampRecord sRec) ? sRec : null;
+                        BmsLampRecord? sibLamp = (!string.IsNullOrEmpty(sibling.Summary.ContentHash) && localContext.LampStore.TryGetRecordByContentHash(sibling.Summary.ContentHash, out BmsLampRecord sByHash))
+                            ? sByHash
+                            : (localContext.LampStore.TryGetRecord(sibling.BeatmapId, out BmsLampRecord sRec) ? sRec : null);
                         int sibTier = deriveDifficultyTier(sibling.Summary.PlayLevel, sibling.Summary.FileName);
                         siblingSnapshots.Add(new EzSongSelectHierarchySiblingDifficulty(
                             NodeId: getSongNodeId(sibling),
@@ -1011,18 +1019,23 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                             IsCurrent: sibling.BeatmapId == effectiveId));
                     }
 
-                    var leaderboard = new List<EzSongSelectHierarchyLeaderboardEntry>(localScores.Count);
-                    for (int i = 0; i < localScores.Count; i++)
+                    var rows = BmsScoreLeaderboardQuery.BuildRows(localScores);
+                    var leaderboard = new List<EzSongSelectHierarchyLeaderboardEntry>(rows.Count);
+                    for (int i = 0; i < rows.Count; i++)
                     {
+                        BmsScoreLeaderboardRow row = rows[i];
                         ScoreInfo s = localScores[i];
+                        EzIidxClearLamp rowLamp = row.Lamp is BmsClearLamp realLamp
+                            ? mapLamp(realLamp)
+                            : (s.Passed ? EzIidxClearLamp.Clear : EzIidxClearLamp.Failed);
                         leaderboard.Add(new EzSongSelectHierarchyLeaderboardEntry(
-                            RankPosition: i + 1,
-                            PlayerName: string.IsNullOrEmpty(s.User.Username) ? "PLAYER" : s.User.Username,
-                            ExScore: (int)s.TotalScore,
+                            RankPosition: row.Rank,
+                            PlayerName: string.IsNullOrEmpty(row.Player) ? "PLAYER" : row.Player,
+                            ExScore: (int)row.Score,
                             Accuracy: s.Accuracy,
-                            DjLevel: BmsScoreLeaderboardQuery.GradeOf(s),
+                            DjLevel: row.Grade,
                             MissCount: s.Statistics.TryGetValue(HitResult.Miss, out int misses) ? misses : null,
-                            Lamp: s.Passed ? EzIidxClearLamp.Clear : EzIidxClearLamp.Failed,
+                            Lamp: rowLamp,
                             AchievedAt: s.Date));
                     }
 

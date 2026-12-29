@@ -10,7 +10,9 @@ using System.Threading;
 using NUnit.Framework;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.Screens.Select;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Rulesets.BMS.Beatmaps;
 using osu.Game.Rulesets.BMS.Beatmaps.Persistence;
 using osu.Game.Rulesets.BMS.Scoring.Lamp;
@@ -417,6 +419,25 @@ namespace osu.Game.Rulesets.BMS.Tests.BmsSongSelect
                 Assert.That(adapter.IsThemeTakeoverActive, Is.False);
                 Assert.That(takeoverActive, Is.False);
                 Assert.That(takeoverChangedCount, Is.EqualTo(2));
+            });
+        }
+
+        [Test]
+        public void TestBmsScriptedHierarchySongSelectUsesUpstreamScriptSkinLayout()
+        {
+            var screen = ((IRulesetScriptedSongSelectHostFactory)new BMSRuleset()).CreateScriptedSoloSongSelect();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(screen, Is.InstanceOf<BmsScriptedHierarchySongSelect>());
+                Assert.That(screen, Is.InstanceOf<ScriptedSongSelectScreen>());
+            });
+
+            string scriptedLayout = IEzCustomSongSelectHudScreen.From(screen)!.SongSelectHudLayoutFile;
+            Assert.Multiple(() =>
+            {
+                Assert.That(scriptedLayout, Is.EqualTo(EzLayoutFiles.SCRIPT_SKIN_SONG_SELECT));
+                Assert.That(new[] { EzLayoutFiles.SONG_SELECT, scriptedLayout, BmsBmsSongSelect.HUD_LAYOUT_FILE }.Distinct().Count(), Is.EqualTo(3));
             });
         }
 

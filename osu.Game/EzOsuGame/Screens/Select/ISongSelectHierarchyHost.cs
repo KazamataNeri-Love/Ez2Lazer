@@ -364,4 +364,12 @@ namespace osu.Game.EzOsuGame.Screens.Select
         /// </summary>
         void ExitScreen(bool dlbgClosedByCaller = false);
     }
+
+    /// <summary>
+    /// 供 <c>MainMenu.OnResuming</c> 识别自定义或脚本选歌屏在退回主菜单时是否已由调用方闭合 DLBG 转场幕布。
+    /// </summary>
+    public interface ISongSelectDlbgExitState
+    {
+        bool ExitedWithDlbgCurtain { get; }
+    }
 }

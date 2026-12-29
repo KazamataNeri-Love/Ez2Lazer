@@ -1080,10 +1080,11 @@ namespace osu.Game.Screens.Select
             Ruleset.BindValueChanged(updateBeatmapPreviewSelection);
             Mods.BindValueChanged(updatePreviewSelectionFromModsChange, true);
 
+            if (!skipRulesetScreenRedirect && tryPushRulesetSoloSongSelect(Ruleset.Value))
+                return;
+
             recordThemeArrival(previousScreen);
             ScreenActiveChanged?.Invoke(true);
-            if (!skipRulesetScreenRedirect)
-                tryPushRulesetSoloSongSelect(Ruleset.Value);
         }
 
         private void updateVariousState(ValueChangedEvent<WorkingBeatmap> e)
@@ -1128,8 +1129,20 @@ namespace osu.Game.Screens.Select
 
                     if (scriptedScreen != null)
                     {
+                        nextArrivalDlbgClosedByCaller = false;
                         skipRulesetScreenRedirectOnResume = true;
                         this.Push(scriptedScreen);
+                        return true;
+                    }
+
+                    if (IScriptedSongSelectSkin.FromSkin(skinManager.CurrentSkin.Value) != null
+                        && rulesetInstance is IRulesetScriptedSongSelectHostFactory scriptedHostFactory)
+                    {
+                        bool dlbgClosed = nextArrivalDlbgClosedByCaller;
+                        nextArrivalDlbgClosedByCaller = false;
+                        var hostScreen = scriptedHostFactory.CreateScriptedSoloSongSelect(dlbgClosed);
+                        skipRulesetScreenRedirectOnResume = true;
+                        this.Push(hostScreen);
                         return true;
                     }
                 }
