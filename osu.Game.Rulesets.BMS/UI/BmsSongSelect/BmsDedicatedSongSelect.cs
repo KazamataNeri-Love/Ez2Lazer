@@ -16,6 +16,7 @@ using osu.Framework.Screens;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.EzOsuGame.Analysis;
+using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.Graphics.UserInterface;
@@ -123,6 +124,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         [Resolved(canBeNull: true)]
         private MusicController? musicController { get; set; }
 
+        [Resolved(canBeNull: true)]
+        private EzSkinBgmController? skinBgm { get; set; }
+
         [Resolved]
         private IRulesetConfigCache rulesetConfigCache { get; set; } = null!;
 
@@ -184,7 +188,10 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                 promptAddTableUrl,
                 openTablesFolder,
                 onPreviewAudioSuppressedChanged,
-                onHierarchyExitScreen);
+                onHierarchyExitScreen,
+                hasSkinSelectBgm: () => skinBgm?.HasSkinSelectBgm ?? false,
+                requestThemeSongPreview: requestBmsThemeSongPreview,
+                cancelThemeSongPreview: cancelBmsThemeSongPreview);
 
             InternalChild = new Container
             {
@@ -398,6 +405,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         public override void OnEntering(ScreenTransitionEvent e)
         {
             base.OnEntering(e);
+            skinBgm?.AttachSongSelect(this, startBmsPreviewForSkinBgm, stopBmsPreviewForSkinBgm, restoreDefaultBmsAudioFromSkinBgm, null);
             stopGlobalMusic();
             hierarchyHost.SetScreenActive(true);
             hierarchyHost.NotifyArrived(EzSongSelectArrivalReason.MainMenu);
@@ -407,6 +415,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         {
             base.OnResuming(e);
             clearPreviewPlaybackSource();
+            skinBgm?.AttachSongSelect(this, startBmsPreviewForSkinBgm, stopBmsPreviewForSkinBgm, restoreDefaultBmsAudioFromSkinBgm, null);
             stopGlobalMusic();
             hierarchyHost.SetScreenActive(true);
             if (hierarchyHost.IsThemeTakeoverActive)
@@ -425,6 +434,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         public override void OnSuspending(ScreenTransitionEvent e)
         {
+            skinBgm?.DetachSongSelect(this);
             hierarchyHost.SetScreenActive(false);
             cancelBackgroundWork();
             previewPlayer.StopPreview();
@@ -434,6 +444,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
 
         public override bool OnExiting(ScreenExitEvent e)
         {
+            skinBgm?.DetachSongSelect(this);
             hierarchyHost.SetScreenActive(false);
             cancelBackgroundWork();
             previewPlayer.StopPreview();
@@ -588,7 +599,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
 
-            if (hierarchyHost.IsPreviewAudioSuppressed)
+            if (hierarchyHost.IsPreviewAudioSuppressed || skinBgm?.ShouldSuppressHostBeatmapPreview == true)
                 return;
 
             if (hierarchyHost.GetEffectiveSelectedSong() is not BmsSongBar song)
@@ -680,6 +691,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
 
+            if (skinBgm?.ShouldSuppressHostBeatmapPreview == true)
+                return;
+
             if (navigator.GetSelectedSong() is not BmsSongBar song)
             {
                 chartBackground.ClearChart();
@@ -706,6 +720,68 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
                 chartBackground.ClearChart();
                 Logger.Error(ex, "[BMS] preview failed");
             }
+        }
+
+        private void requestBmsThemeSongPreview(string songKey, string? externalPreviewPath, double fallbackDurationSec)
+        {
+            if (skinBgm != null && skinBgm.IsActive)
+            {
+                skinBgm.RequestSongPreview(songKey, externalPreviewPath, fallbackDurationSec);
+                return;
+            }
+
+            startBmsPreviewForSkinBgm();
+        }
+
+        private void cancelBmsThemeSongPreview(bool clearCompletedState)
+        {
+            skinBgm?.CancelSongPreview(clearCompletedState);
+            stopBmsPreviewForSkinBgm();
+        }
+
+        private void startBmsPreviewForSkinBgm()
+        {
+            previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
+
+            BmsSongBar? song = hierarchyHost.IsThemeTakeoverActive
+                ? hierarchyHost.GetEffectiveSelectedSong()
+                : navigator.GetSelectedSong();
+
+            if (song == null)
+                return;
+
+            try
+            {
+                BMSWorkingBeatmap? working = createWorkingBeatmap(song, out int previewTime);
+                if (working == null)
+                    return;
+
+                previewPlayer.OverridePreviewStartTime = previewTime >= 0 ? previewTime : 0;
+                if (previewPlayer.StartPreview(working))
+                    musicController?.SetPreviewPlaybackSource(previewPlayer);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "[BMS] skin bgm preview failed");
+            }
+        }
+
+        private void stopBmsPreviewForSkinBgm()
+        {
+            previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
+        }
+
+        private void restoreDefaultBmsAudioFromSkinBgm()
+        {
+            if (!this.IsCurrentScreen())
+                return;
+
+            if (hierarchyHost.IsThemeTakeoverActive)
+                onHierarchyEffectiveSongChanged();
+            else
+                onSelectionChanged();
         }
 
         private void clearPreviewPlaybackSource()

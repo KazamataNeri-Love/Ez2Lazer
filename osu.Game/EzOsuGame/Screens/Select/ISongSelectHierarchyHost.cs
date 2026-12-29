@@ -335,6 +335,21 @@ namespace osu.Game.EzOsuGame.Screens.Select
         void OpenTablesFolder();
 
         /// <summary>
+        /// 选歌界面是否配置了有效的皮肤选歌系统 BGM。
+        /// </summary>
+        bool HasSkinSelectBgm { get; }
+
+        /// <summary>
+        /// 请求触发选歌曲目试听：皮肤系统 BGM 激活时委托其分通道淡入淡出调度。
+        /// </summary>
+        void RequestThemeSongPreview(string songKey, string? externalPreviewPath = null, double fallbackDurationSec = 10.0);
+
+        /// <summary>
+        /// 取消当前正在播放的选曲试听并平滑恢复系统 BGM。
+        /// </summary>
+        void CancelThemeSongPreview(bool clearCompletedState = false);
+
+        /// <summary>
         /// 抑制或恢复宿主谱面预览音频。
         /// </summary>
         void SetPreviewAudioSuppressed(bool suppressed);

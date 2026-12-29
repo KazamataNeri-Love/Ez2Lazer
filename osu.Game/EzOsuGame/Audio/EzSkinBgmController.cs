@@ -13,6 +13,7 @@ using osu.Framework.IO.Stores;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Game.Beatmaps;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.Overlays;
 using osu.Game.Screens;
 using osu.Game.Screens.Menu;
@@ -115,7 +116,7 @@ namespace osu.Game.EzOsuGame.Audio
         private double hostPreviewVolumeTarget = 1.0;
         private double hostPreviewVolumeRatePerMs = 1.0 / preview_fade_in_ms;
 
-        private SongSelect? attachedSongSelect;
+        private OsuScreen? attachedSongSelect;
         private Action? songSelectStartHostPreview;
         private Action? songSelectStopHostPreview;
         private Action? songSelectRestoreDefaultAudio;
@@ -151,8 +152,7 @@ namespace osu.Game.EzOsuGame.Audio
         public bool ShouldSuppressHostBeatmapPreview =>
             screenContext == EzSkinBgmScreenContext.SongSelect
             && IsActive
-            && activePreviewChannel != PreviewChannel.HostBeatmap
-            && !fadingOutHostPreview;
+            && activePreviewChannel != PreviewChannel.HostBeatmap;
 
         protected override void LoadComplete()
         {
@@ -171,7 +171,7 @@ namespace osu.Game.EzOsuGame.Audio
             var nextContext = newScreen switch
             {
                 MainMenu => EzSkinBgmScreenContext.MainMenu,
-                SongSelect => EzSkinBgmScreenContext.SongSelect,
+                SongSelect or IEzCustomSongSelectHudScreen => EzSkinBgmScreenContext.SongSelect,
                 _ => EzSkinBgmScreenContext.None,
             };
 
@@ -223,12 +223,12 @@ namespace osu.Game.EzOsuGame.Audio
         /// <summary>
         /// 选歌屏幕进入前台时注册宿主预览回调并立即同步系统 BGM。
         /// </summary>
-        internal void AttachSongSelect(
-            SongSelect songSelect,
+        public void AttachSongSelect(
+            OsuScreen songSelect,
             Action startHostPreview,
             Action stopHostPreview,
             Action restoreDefaultAudio,
-            IBindable<bool>? isChartPreviewExpanded)
+            IBindable<bool>? isChartPreviewExpanded = null)
         {
             attachedSongSelect = songSelect;
             songSelectStartHostPreview = startHostPreview;
@@ -250,7 +250,7 @@ namespace osu.Game.EzOsuGame.Audio
         /// <summary>
         /// 选歌屏幕离开前台时解绑回调并停止皮肤试听通道。
         /// </summary>
-        internal void DetachSongSelect(SongSelect songSelect)
+        public void DetachSongSelect(OsuScreen songSelect)
         {
             if (!ReferenceEquals(attachedSongSelect, songSelect))
                 return;
@@ -536,7 +536,7 @@ namespace osu.Game.EzOsuGame.Audio
 
             activePreviewChannel = PreviewChannel.None;
 
-            if (attachedHostTrack == null)
+            if (attachedHostTrack == null || !attachedHostTrack.IsRunning)
             {
                 songSelectStopHostPreview?.Invoke();
                 fadingOutHostPreview = false;
@@ -589,6 +589,15 @@ namespace osu.Game.EzOsuGame.Audio
 
         private void onMusicControllerTrackChanged(IWorkingBeatmap beatmap, TrackChangeDirection direction)
         {
+            if (ShouldSuppressHostBeatmapPreview)
+            {
+                if (beatmap.Track.IsRunning)
+                    beatmap.Track.Stop();
+
+                songSelectStopHostPreview?.Invoke();
+                return;
+            }
+
             if (activePreviewChannel != PreviewChannel.HostBeatmap && !fadingOutHostPreview)
                 return;
 

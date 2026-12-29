@@ -650,6 +650,8 @@ namespace osu.Game.Screens.Select
         [Resolved(CanBeNull = true)]
         private EzSkinBgmController? skinBgm { get; set; }
 
+        protected bool IsPreviewAudioEffectivelySuppressed => isPreviewAudioEffectivelySuppressed;
+
         private bool isPreviewAudioEffectivelySuppressed =>
             previewAudioSuppressed || (skinBgm?.ShouldSuppressHostBeatmapPreview ?? false);
 
@@ -2038,7 +2040,16 @@ namespace osu.Game.Screens.Select
 
         private void startHostBeatmapPreviewForSkinBgm()
         {
-            if (!isScreenActive || !ControlGlobalMusic)
+            if (!isScreenActive)
+                return;
+
+            performDebounceSelection();
+            StartHostBeatmapPreviewForSkinBgm();
+        }
+
+        protected virtual void StartHostBeatmapPreviewForSkinBgm()
+        {
+            if (!ControlGlobalMusic)
                 return;
 
             ensureTrackLooping(Beatmap.Value, TrackChangeDirection.None, preserveCurrentTrackPosition: false);
@@ -2047,6 +2058,11 @@ namespace osu.Game.Screens.Select
 
         private void stopHostBeatmapPreviewForSkinBgm()
         {
+            StopHostBeatmapPreviewForSkinBgm();
+        }
+
+        protected virtual void StopHostBeatmapPreviewForSkinBgm()
+        {
             ezPreviewManager.StopPreview();
             if (music.CurrentTrack.IsRunning)
                 music.CurrentTrack.Stop();
@@ -2054,7 +2070,15 @@ namespace osu.Game.Screens.Select
 
         private void restoreDefaultAudioFromSkinBgm()
         {
-            if (!isScreenActive || !ControlGlobalMusic || previewAudioSuppressed)
+            if (!isScreenActive || previewAudioSuppressed)
+                return;
+
+            RestoreDefaultAudioFromSkinBgm();
+        }
+
+        protected virtual void RestoreDefaultAudioFromSkinBgm()
+        {
+            if (!ControlGlobalMusic)
                 return;
 
             ensureTrackLooping(Beatmap.Value, TrackChangeDirection.None, preserveCurrentTrackPosition: false);

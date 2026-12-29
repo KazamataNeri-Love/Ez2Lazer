@@ -364,11 +364,29 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
             return base.OnBackButton();
         }
 
+        protected override void StartHostBeatmapPreviewForSkinBgm() => startBmsPreviewUnconditionally();
+
+        protected override void StopHostBeatmapPreviewForSkinBgm()
+        {
+            previewPlayer.StopPreview();
+            clearPreviewPlaybackSource();
+        }
+
+        protected override void RestoreDefaultAudioFromSkinBgm() => updatePreview();
+
         private void updatePreview()
         {
             previewPlayer.StopPreview();
             clearPreviewPlaybackSource();
 
+            if (IsPreviewAudioEffectivelySuppressed)
+                return;
+
+            startBmsPreviewUnconditionally();
+        }
+
+        private void startBmsPreviewUnconditionally()
+        {
             if (!this.IsCurrentScreen())
                 return;
 
@@ -515,4 +533,3 @@ namespace osu.Game.Rulesets.BMS.UI.SongSelect
         }
     }
 }
-

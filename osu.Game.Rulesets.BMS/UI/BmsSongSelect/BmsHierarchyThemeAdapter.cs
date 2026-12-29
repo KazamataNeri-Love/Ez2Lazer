@@ -33,6 +33,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         private readonly Action onOpenTablesFolder;
         private readonly Action<bool> onPreviewAudioSuppressedChanged;
         private readonly Action<bool> onExitScreen;
+        private readonly Func<bool>? hasSkinSelectBgm;
+        private readonly Action<string, string?, double>? requestThemeSongPreview;
+        private readonly Action<bool>? cancelThemeSongPreview;
 
         private BmsBarContext context;
         private BmsBarManager barManager;
@@ -69,7 +72,10 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             Action onPromptAddTableUrl,
             Action onOpenTablesFolder,
             Action<bool> onPreviewAudioSuppressedChanged,
-            Action<bool> onExitScreen)
+            Action<bool> onExitScreen,
+            Func<bool>? hasSkinSelectBgm = null,
+            Action<string, string?, double>? requestThemeSongPreview = null,
+            Action<bool>? cancelThemeSongPreview = null)
         {
             this.context = context;
             this.barManager = barManager;
@@ -84,6 +90,9 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
             this.onOpenTablesFolder = onOpenTablesFolder;
             this.onPreviewAudioSuppressedChanged = onPreviewAudioSuppressedChanged;
             this.onExitScreen = onExitScreen;
+            this.hasSkinSelectBgm = hasSkinSelectBgm;
+            this.requestThemeSongPreview = requestThemeSongPreview;
+            this.cancelThemeSongPreview = cancelThemeSongPreview;
 
             this.barManager.Changed += onBarManagerChanged;
             rebuildSnapshot(forceNodesChanged: true);
@@ -391,6 +400,18 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         public void PromptAddTableUrl() => onPromptAddTableUrl();
 
         public void OpenTablesFolder() => onOpenTablesFolder();
+
+        public bool HasSkinSelectBgm => hasSkinSelectBgm?.Invoke() ?? false;
+
+        public void RequestThemeSongPreview(string songKey, string? externalPreviewPath = null, double fallbackDurationSec = 10.0)
+        {
+            requestThemeSongPreview?.Invoke(songKey, externalPreviewPath, fallbackDurationSec);
+        }
+
+        public void CancelThemeSongPreview(bool clearCompletedState = false)
+        {
+            cancelThemeSongPreview?.Invoke(clearCompletedState);
+        }
 
         public void SetPreviewAudioSuppressed(bool suppressed)
         {
