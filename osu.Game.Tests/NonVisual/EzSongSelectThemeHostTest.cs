@@ -29,6 +29,7 @@ using osu.Game.Graphics.Carousel;
 using osu.Game.Input.Bindings;
 using osu.Game.IO;
 using osu.Game.Online.API;
+using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Mania.Skinning;
 using osu.Game.Rulesets.Scoring;
@@ -634,6 +635,167 @@ namespace osu.Game.Tests.NonVisual
                 skin?.Dispose();
 
                 // (e) Strictly restore original script-config.ini bytes
+                if (configExisted && originalConfigBytes != null)
+                    File.WriteAllBytes(configPath, originalConfigBytes);
+                else if (!configExisted && File.Exists(configPath))
+                    File.Delete(configPath);
+            }
+        }
+
+        [Test]
+        public async Task TestBeatmaniaIidxAllElevenKeyModesPhysicalSlotsAndBypass()
+        {
+            const string skin_directory = @"D:\Program Files\Games\EzLazer\EzResources\ScriptedSkin\Beatmania IIDX";
+            string mainScript = Path.Combine(skin_directory, "BeatmaniaIidxSkin.csx");
+            string maniaTransformerScript = Path.Combine(skin_directory, "ManiaBeatmaniaIidxSkinTransformer.csx");
+            string configPath = Path.Combine(skin_directory, "script-config.ini");
+
+            if (!File.Exists(mainScript) || !File.Exists(maniaTransformerScript))
+                Assert.Ignore("Local Beatmania IIDX scripted skin directory is not present on this machine.");
+
+            bool configExisted = File.Exists(configPath);
+            byte[]? originalConfigBytes = configExisted ? File.ReadAllBytes(configPath) : null;
+
+            IScriptedSkin? skin = null;
+
+            try
+            {
+                var runner = new SandboxedScriptRunner();
+                skin = await runner.LoadScriptAsync(mainScript).ConfigureAwait(false);
+                Type skinType = skin.GetType();
+
+                skinType.GetField("skinDirectory", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(skin, skin_directory);
+
+                var renderer = new DummyRenderer();
+                using var localTextures = new TextureStore(
+                    renderer,
+                    new TextureLoaderStore(new osu.Framework.IO.Stores.StorageBackedResourceStore(new osu.Framework.Platform.NativeStorage(skin_directory))));
+                skinType.GetField("localTextures", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(skin, localTextures);
+
+                MethodInfo syncConfig = skinType.GetMethod("syncResultConfigBindables", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                PropertyInfo spPlayerSideProp = skinType.GetProperty("SpPlayerSide")!;
+                PropertyInfo spLaneWidthProp = skinType.GetProperty("SpLaneWidth")!;
+                PropertyInfo spLaneCenteringProp = skinType.GetProperty("SpLaneCentering")!;
+
+                void setSpConfig(string side, string width = "Arcade", bool centering = false)
+                {
+                    spPlayerSideProp.SetValue(skin, side);
+                    spLaneWidthProp.SetValue(skin, width);
+                    spLaneCenteringProp.SetValue(skin, centering);
+                    syncConfig.Invoke(skin, null);
+                }
+
+                var skinAdapter = new ScriptedSkinAsISkinAdapter(skin);
+
+                async Task<ISkin> createTransformerAsync(int keyCount) =>
+                    await runner.LoadScriptAsync<ISkin>(maniaTransformerScript, skinAdapter, new ManiaBeatmap(new StageDefinition(keyCount))).ConfigureAwait(false);
+
+                float getColWidth(ISkin t, int col) =>
+                    t.GetConfig<ManiaSkinConfigurationLookup, float>(
+                        new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.ColumnWidth, col))!.Value;
+
+                float getColLeft(ISkin t, int col) =>
+                    t.GetConfig<ManiaSkinConfigurationLookup, float>(
+                        new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.LeftColumnSpacing, col))!.Value;
+
+                float getColRight(ISkin t, int col) =>
+                    t.GetConfig<ManiaSkinConfigurationLookup, float>(
+                        new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.RightColumnSpacing, col))!.Value;
+
+                void assertColWidths(ISkin t, float[] expected1920, string context)
+                {
+                    for (int i = 0; i < expected1920.Length; i++)
+                        Assert.That(getColWidth(t, i), Is.EqualTo(expected1920[i] * 0.64f).Within(0.01f), $"{context} col {i} width");
+                }
+
+                // 4K 1P
+                setSpConfig("1P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/4")?.Value,
+                    Is.EqualTo(((75f + (92f + 432f) * 0.5f) - 960f) * 0.64f).Within(0.01f), "4K 1P offset");
+                ISkin t4k1p = await createTransformerAsync(4).ConfigureAwait(false);
+                assertColWidths(t4k1p, new[] { 52f, 52f, 52f, 52f }, "4K 1P");
+                for (int i = 0; i < 3; i++)
+                    Assert.That(getColRight(t4k1p, i) + getColLeft(t4k1p, i + 1), Is.EqualTo(44f * 0.64f).Within(0.01f), $"4K 1P gap {i}-{i + 1}");
+
+                // 4K 2P
+                setSpConfig("2P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/4")?.Value,
+                    Is.EqualTo(((1413f + (0f + 340f) * 0.5f) - 960f) * 0.64f).Within(0.01f), "4K 2P offset");
+                ISkin t4k2p = await createTransformerAsync(4).ConfigureAwait(false);
+                assertColWidths(t4k2p, new[] { 52f, 52f, 52f, 52f }, "4K 2P");
+                for (int i = 0; i < 3; i++)
+                    Assert.That(getColRight(t4k2p, i) + getColLeft(t4k2p, i + 1), Is.EqualTo(44f * 0.64f).Within(0.01f), $"4K 2P gap {i}-{i + 1}");
+
+                // 5K 1P / 2P
+                setSpConfig("1P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/5")?.Value,
+                    Is.EqualTo(-429.44f).Within(0.01f), "5K 1P offset");
+                assertColWidths(await createTransformerAsync(5).ConfigureAwait(false), new[] { 52f, 40f, 52f, 40f, 52f }, "5K 1P");
+
+                setSpConfig("2P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/5")?.Value,
+                    Is.EqualTo(429.44f).Within(0.01f), "5K 2P offset");
+                assertColWidths(await createTransformerAsync(5).ConfigureAwait(false), new[] { 52f, 40f, 52f, 40f, 52f }, "5K 2P");
+
+                // 6K 1P / 2P
+                setSpConfig("1P", "Arcade", false);
+                assertColWidths(await createTransformerAsync(6).ConfigureAwait(false), new[] { 90f, 52f, 40f, 52f, 40f, 52f }, "6K 1P");
+
+                setSpConfig("2P", "Arcade", false);
+                assertColWidths(await createTransformerAsync(6).ConfigureAwait(false), new[] { 52f, 40f, 52f, 40f, 52f, 90f }, "6K 2P");
+
+                // 7K 1P / 2P
+                setSpConfig("1P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/7")?.Value,
+                    Is.EqualTo(-398.72f).Within(0.01f), "7K 1P offset");
+                assertColWidths(await createTransformerAsync(7).ConfigureAwait(false), new[] { 52f, 40f, 52f, 40f, 52f, 40f, 52f }, "7K 1P");
+
+                setSpConfig("2P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/7")?.Value,
+                    Is.EqualTo(398.72f).Within(0.01f), "7K 2P offset");
+                assertColWidths(await createTransformerAsync(7).ConfigureAwait(false), new[] { 52f, 40f, 52f, 40f, 52f, 40f, 52f }, "7K 2P");
+
+                // 5K cover textures
+                Assert.That(skin.GetTexture("iidx/cover/5key_ac"), Is.Not.Null, "iidx/cover/5key_ac must load");
+                Assert.That(skin.GetTexture("iidx/cover/5key_wide"), Is.Not.Null, "iidx/cover/5key_wide must load");
+
+                // 10K DP
+                setSpConfig("1P", "Arcade", false);
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/10"), Is.Null, "10K DP offset must be null");
+                ISkin t10k = await createTransformerAsync(10).ConfigureAwait(false);
+                assertColWidths(t10k, new[] { 52f, 40f, 52f, 40f, 52f, 52f, 40f, 52f, 40f, 52f }, "10K DP");
+                Assert.That(getColRight(t10k, 4) + getColLeft(t10k, 5), Is.EqualTo(330f * 0.64f).Within(0.01f), "10K DP center gap");
+
+                // 12K DP
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/12"), Is.Null, "12K DP offset must be null");
+                ISkin t12k = await createTransformerAsync(12).ConfigureAwait(false);
+                assertColWidths(t12k, new[] { 90f, 52f, 40f, 52f, 40f, 52f, 52f, 40f, 52f, 40f, 52f, 90f }, "12K DP");
+                Assert.That(getColRight(t12k, 5) + getColLeft(t12k, 6), Is.EqualTo(330f * 0.64f).Within(0.01f), "12K DP center gap");
+
+                // 14K DP
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/14"), Is.Null, "14K DP offset must be null");
+                ISkin t14k = await createTransformerAsync(14).ConfigureAwait(false);
+                assertColWidths(t14k, new[] { 52f, 40f, 52f, 40f, 52f, 40f, 52f, 52f, 40f, 52f, 40f, 52f, 40f, 52f }, "14K DP");
+                Assert.That(getColRight(t14k, 6) + getColLeft(t14k, 7), Is.EqualTo(138f * 0.64f).Within(0.01f), "14K DP center gap");
+
+                // 16K DP
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/16"), Is.Null, "16K DP offset must be null");
+                ISkin t16k = await createTransformerAsync(16).ConfigureAwait(false);
+                assertColWidths(t16k, new[] { 90f, 52f, 40f, 52f, 40f, 52f, 40f, 52f, 52f, 40f, 52f, 40f, 52f, 40f, 52f, 90f }, "16K DP");
+                Assert.That(getColRight(t16k, 7) + getColLeft(t16k, 8), Is.EqualTo(138f * 0.64f).Within(0.01f), "16K DP center gap");
+
+                // 9K & 18K bypass
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/9"), Is.Null, "9K offset must be null");
+                Assert.That(skin.GetConfig<string, float>("ez/gameplay/stage_offset_x_px/18"), Is.Null, "18K offset must be null");
+                ISkin t9k = await createTransformerAsync(9).ConfigureAwait(false);
+                ISkin t18k = await createTransformerAsync(18).ConfigureAwait(false);
+                Assert.That(t9k.GetDrawableComponent(new ManiaSkinComponentLookup(ManiaSkinComponents.StageBackground)), Is.Null, "9K must bypass StageBackground");
+                Assert.That(t18k.GetDrawableComponent(new ManiaSkinComponentLookup(ManiaSkinComponents.StageBackground)), Is.Null, "18K must bypass StageBackground");
+            }
+            finally
+            {
+                skin?.Dispose();
+
                 if (configExisted && originalConfigBytes != null)
                     File.WriteAllBytes(configPath, originalConfigBytes);
                 else if (!configExisted && File.Exists(configPath))
