@@ -198,11 +198,12 @@ namespace osu.Game.EzOsuGame.Input
         private void recordAxis(JoystickDeviceAxis axis, bool dispatchToScheduler)
         {
             string deviceKey = ResolveDeviceKey(axis);
-            registerDeviceIdentity(deviceKey, axis.Guid, axis.Name);
+            if (!namesByDevice.ContainsKey(deviceKey))
+                registerDeviceIdentity(deviceKey, axis.Guid, axis.Name);
 
             valuesByDevice[(deviceKey, axis.AxisIndex)] = axis.Value;
 
-            if (dispatchToScheduler)
+            if (dispatchToScheduler && AxisMoved != null)
             {
                 var captured = axis;
                 scheduler?.Add(() => AxisMoved?.Invoke(captured), false);
@@ -212,7 +213,8 @@ namespace osu.Game.EzOsuGame.Input
         private void onDeviceButtonChanged(JoystickDeviceButton button)
         {
             string deviceKey = ResolveDeviceKey(button);
-            registerDeviceIdentity(deviceKey, button.Guid, button.Name);
+            if (!namesByDevice.ContainsKey(deviceKey))
+                registerDeviceIdentity(deviceKey, button.Guid, button.Name);
             pendingButtonEvents.Enqueue(button);
         }
 
