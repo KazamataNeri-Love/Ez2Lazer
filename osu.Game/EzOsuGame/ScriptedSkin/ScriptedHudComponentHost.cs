@@ -604,6 +604,16 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     HudAlpha.Value,
                     HudVisible.Value,
                     props));
+
+                // Re-query descriptor size after applying props (e.g. switching Mascot/QPro image)
+                // so the editor selection box always hugs the real aspect-fitted image.
+                if (ScriptedHudComponentRegistry.TryGetDescriptor(id, out var updatedDesc)
+                    && updatedDesc.DefaultSize.X > 1f
+                    && updatedDesc.DefaultSize.Y > 1f
+                    && (Math.Abs(Size.X - updatedDesc.DefaultSize.X) > 0.5f || Math.Abs(Size.Y - updatedDesc.DefaultSize.Y) > 0.5f))
+                {
+                    Size = updatedDesc.DefaultSize;
+                }
             }
         }
 
