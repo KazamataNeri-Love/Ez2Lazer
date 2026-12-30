@@ -103,12 +103,60 @@ namespace osu.Game.Skinning
         {
             try
             {
-                return scriptedSkin.GetDrawableComponent(lookup);
+                Drawable? drawable = scriptedSkin.GetDrawableComponent(lookup);
+
+                if (drawable is IScriptedHudProvider provider
+                    && lookup is GlobalSkinnableContainerLookup { Lookup: GlobalSkinnableContainers.SongSelect }
+                    && LayoutInfos.TryGetValue(GlobalSkinnableContainers.SongSelect, out var layout))
+                {
+                    applySavedScriptedHudHosts(provider, layout);
+                }
+
+                return drawable;
             }
             catch (Exception ex)
             {
                 Logger.Log($"Error in scripted skin GetDrawableComponent: {ex.Message}", LoggingTarget.Runtime, LogLevel.Error);
                 return null;
+            }
+        }
+
+        private static void applySavedScriptedHudHosts(IScriptedHudProvider provider, SkinLayoutInfo layout)
+        {
+            foreach (var info in layout.AllDrawables)
+            {
+                if (info.Type != typeof(ScriptedHudComponentHost))
+                    continue;
+
+                if (!info.Settings.TryGetValue("component_id", out object? rawId) || rawId is not string id || string.IsNullOrWhiteSpace(id))
+                    continue;
+
+                float alpha = 1f;
+                if (info.Settings.TryGetValue("hud_alpha", out object? rawAlpha) && rawAlpha != null)
+                {
+                    try { alpha = Math.Clamp(Convert.ToSingle(rawAlpha), 0.05f, 1f); }
+                    catch { }
+                }
+
+                bool visible = true;
+                if (info.Settings.TryGetValue("hud_visible", out object? rawVisible) && rawVisible is bool b)
+                    visible = b;
+
+                string customProps = info.Settings.TryGetValue("custom_props_json", out object? rawProps) && rawProps is string p ? p : string.Empty;
+
+                try
+                {
+                    provider.ApplyHudHostTransform(id.Trim(), new ScriptedHudComponentTransform(
+                        info.Position,
+                        info.Scale,
+                        info.Rotation,
+                        alpha,
+                        visible,
+                        customProps));
+                }
+                catch
+                {
+                }
             }
         }
 

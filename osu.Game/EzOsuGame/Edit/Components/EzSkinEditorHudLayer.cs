@@ -378,7 +378,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (dirtySkinId != Guid.Empty && skin.SkinInfo.Value.ID != dirtySkinId)
                 return false;
 
-            if (!skin.SkinInfo.IsManaged && !legacySkinFolder(skin))
+            if (!skin.SkinInfo.IsManaged && !legacySkinFolder(skin) && !scriptedSkin(skin))
                 return false;
 
             bool saved = skins.Save(skin);
@@ -549,6 +549,22 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (descriptors.Count == 0)
                 return;
 
+            var savedById = new Dictionary<string, SerialisedDrawableInfo>(StringComparer.OrdinalIgnoreCase);
+            if (skins.CurrentSkin.Value is Skin activeSkin
+                && activeSkin.LayoutInfos.TryGetValue(GlobalSkinnableContainers.SongSelect, out var songSelectLayout))
+            {
+                foreach (var info in songSelectLayout.AllDrawables)
+                {
+                    if (info.Type == typeof(ScriptedHudComponentHost)
+                        && info.Settings.TryGetValue("component_id", out object? rawId)
+                        && rawId is string id
+                        && !string.IsNullOrWhiteSpace(id))
+                    {
+                        savedById[id.Trim()] = info;
+                    }
+                }
+            }
+
             var existingIds = new HashSet<string>(
                 target.Components.OfType<ScriptedHudComponentHost>()
                       .Select(h => h.ComponentId.Value?.Trim() ?? string.Empty)
@@ -562,7 +578,17 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 if (existingIds.Contains(descriptor.Id))
                     continue;
 
-                var host = new ScriptedHudComponentHost(descriptor);
+                ScriptedHudComponentHost host;
+                if (savedById.TryGetValue(descriptor.Id, out var savedInfo)
+                    && savedInfo.CreateInstance() is ScriptedHudComponentHost restored)
+                {
+                    host = restored;
+                }
+                else
+                {
+                    host = new ScriptedHudComponentHost(descriptor);
+                }
+
                 if (EzSkinEditorContainerPlacement.TryPlace(target, host, applyDefaults: false))
                 {
                     existingIds.Add(descriptor.Id);
@@ -770,6 +796,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         private static bool legacySkinFolder(Skin skin) =>
             EzLegacySkinFolders.TryGetDirectory(skin.SkinInfo.Value, out _);
+
+        private static bool scriptedSkin(Skin skin) =>
+            skin is ScriptedSkinWrapper || ScriptedSkinSupport.IsScriptedSkin(skin.SkinInfo);
 
         /// <summary>
         /// The container currently being edited (the active layer's only target), or null when the
