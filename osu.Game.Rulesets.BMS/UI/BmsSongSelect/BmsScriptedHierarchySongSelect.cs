@@ -66,9 +66,6 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         private BmsFilterDatabaseSync? filterSync;
         private CancellationTokenSource? screenWorkCts;
 
-        [Cached(typeof(IBmsLampScheme))]
-        private readonly IBmsLampScheme lampScheme = new Lr2LampScheme();
-
         [Cached]
         private readonly BmsLampStore lampStore;
 
@@ -113,7 +110,7 @@ namespace osu.Game.Rulesets.BMS.UI.BmsSongSelect
         public BmsScriptedHierarchySongSelect(bool dlbgClosedByCaller = false)
         {
             pendingInitialDlbgClosedByCaller = dlbgClosedByCaller;
-            lampStore = new BmsLampStore(lampScheme);
+            lampStore = new BmsLampStore();
             FooterContent.Value = ScreenFooterContent.None;
         }
 
