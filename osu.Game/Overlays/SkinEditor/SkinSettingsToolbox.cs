@@ -10,6 +10,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Effects;
 using osu.Game.EzOsuGame.Edit.Components;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Localisation;
 using osu.Game.Overlays.Settings;
 using osu.Game.Screens.Edit;
@@ -39,7 +40,9 @@ namespace osu.Game.Overlays.SkinEditor
         private SkinHudCommonSettings? commonSettings;
 
         public SkinSettingsToolbox(Drawable component)
-            : base(SkinEditorStrings.Settings(component.GetType().Name))
+            : base(SkinEditorStrings.Settings(component is ScriptedHudComponentHost host && !string.IsNullOrWhiteSpace(host.DisplayName.Value)
+                ? host.DisplayName.Value
+                : component.GetType().Name))
         {
             this.component = component;
 
@@ -75,6 +78,9 @@ namespace osu.Game.Overlays.SkinEditor
             Content.Clear(disposeChildren: true);
 
             var controls = component.CreateSettingsControls().ToArray();
+            Drawable[] dynamicControls = component is ScriptedHudComponentHost scriptedHost
+                ? scriptedHost.CreateDynamicPropertyControls().ToArray()
+                : [];
             Drawable[] positionControls = [];
 
             commonSettings = SkinHudCommonSettings.TryCreate(component);
@@ -93,10 +99,11 @@ namespace osu.Game.Overlays.SkinEditor
                 createDeleteAction()))?.ToArray() ?? [];
 
             Content.AddRange(extensionControls);
+            Content.AddRange(dynamicControls);
             Content.AddRange(controls);
 
             // track any changes to update undo states.
-            foreach (var c in controls.Concat(positionControls).Concat(extensionControls).OfType<ISettingsItem>())
+            foreach (var c in controls.Concat(dynamicControls).Concat(positionControls).Concat(extensionControls).OfType<ISettingsItem>())
             {
                 // TODO: SettingChanged is called too often for cases like SettingsTextBox and SettingsSlider.
                 // We will want to expose a SettingCommitted or similar to make this work better.

@@ -14,6 +14,7 @@ using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Layout;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
+using osu.Game.Overlays.Settings;
 using osu.Game.Skinning;
 using osuTK;
 using osuTK.Graphics;
@@ -43,6 +44,17 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         string CustomPropsJson);
 
     /// <summary>
+    /// Describes a dynamic configurable property exposed by a scripted HUD component inside the Ez HUD editor.
+    /// When <see cref="Options"/> is non-empty, the editor renders a native dropdown instead of a text box.
+    /// </summary>
+    public readonly record struct ScriptedHudPropertyDescriptor(
+        string Key,
+        string Label,
+        string Description,
+        string DefaultValue,
+        IReadOnlyList<string>? Options = null);
+
+    /// <summary>
     /// Optional interface implemented by scripted skin components (<c>.csx</c>) so their internal HUD regions
     /// can be discovered, moved, scaled, rotated, hidden, and configured in the built-in Ez HUD editor
     /// with stable cross-restart JSON persistence.
@@ -54,6 +66,9 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         void ApplyHudHostTransform(string componentId, ScriptedHudComponentTransform transform);
 
         void ResetHudHostTransform(string componentId);
+
+        IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId)
+            => Array.Empty<ScriptedHudPropertyDescriptor>();
     }
 
     /// <summary>
@@ -442,6 +457,104 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         /// Immediately pushes current transform and properties to the active <see cref="IScriptedHudProvider"/>.
         /// </summary>
         public void SyncToProvider() => pushTransformIfChanged(force: true);
+
+        /// <summary>
+        /// Builds native editor controls (dropdowns / text boxes) declared by the active <see cref="IScriptedHudProvider"/>
+        /// for this HUD component, reading and persisting values through <see cref="CustomPropsJson"/>.
+        /// </summary>
+        public IEnumerable<Drawable> CreateDynamicPropertyControls()
+        {
+            string id = ComponentId.Value?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(id))
+                yield break;
+
+            if (!ScriptedHudComponentRegistry.TryGetActiveProvider(id, out var provider) || provider == null)
+                yield break;
+
+            IReadOnlyList<ScriptedHudPropertyDescriptor> props;
+            try
+            {
+                props = provider.GetHudComponentProperties(id);
+            }
+            catch
+            {
+                yield break;
+            }
+
+            if (props.Count == 0)
+                yield break;
+
+            var currentValues = parseCustomPropsDict(CustomPropsJson.Value);
+
+            for (int i = 0; i < props.Count; i++)
+            {
+                var prop = props[i];
+                if (string.IsNullOrWhiteSpace(prop.Key))
+                    continue;
+
+                string initial = currentValues.TryGetValue(prop.Key, out string? existing) && existing != null
+                    ? existing
+                    : (prop.DefaultValue ?? string.Empty);
+
+                string capturedKey = prop.Key;
+
+                if (prop.Options is { Count: > 0 } options)
+                {
+                    var items = options.Where(o => o != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (!items.Any(o => string.Equals(o, initial, StringComparison.OrdinalIgnoreCase)) && items.Count > 0)
+                        initial = items[0];
+
+                    var bindable = new Bindable<string>(initial);
+                    bindable.BindValueChanged(e => updateCustomPropValue(capturedKey, e.NewValue ?? string.Empty));
+
+                    yield return new SettingsDropdown<string>
+                    {
+                        LabelText = prop.Label,
+                        TooltipText = prop.Description,
+                        Items = items,
+                        Current = bindable,
+                    };
+                }
+                else
+                {
+                    var bindable = new Bindable<string>(initial);
+                    bindable.BindValueChanged(e => updateCustomPropValue(capturedKey, e.NewValue ?? string.Empty));
+
+                    yield return new SettingsTextBox
+                    {
+                        LabelText = prop.Label,
+                        TooltipText = prop.Description,
+                        Current = bindable,
+                    };
+                }
+            }
+        }
+
+        private static Dictionary<string, string> parseCustomPropsDict(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                return parsed != null
+                    ? new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        private void updateCustomPropValue(string key, string value)
+        {
+            var dict = parseCustomPropsDict(CustomPropsJson.Value);
+            dict[key] = value;
+            CustomPropsJson.Value = System.Text.Json.JsonSerializer.Serialize(dict);
+            pushTransformIfChanged(force: true);
+        }
 
         private void pushTransformIfChanged(bool force)
         {
