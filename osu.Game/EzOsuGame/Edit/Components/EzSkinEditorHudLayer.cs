@@ -209,6 +209,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         public void DetachLiveTargets()
         {
+            ScriptedHudComponentHost.EditorVisualsVisible = false;
             resetDiscardPersistSuppression();
             clearAwaitingLoadTarget();
             Apply(scene, null, null, layer);

@@ -370,11 +370,17 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             pushTransformIfChanged(force: true);
         }
 
+        private bool lastVisualsShown;
+
+        private bool shouldShowVisuals =>
+            IsLibraryPreview || (EditorVisualsVisible && EzSkinEditorHostScope.Active != EzSkinEditorHostScope.Host.None);
+
         private void onEditorVisualsChanged() => Schedule(updateVisualVisibility);
 
         private void updateVisualVisibility()
         {
-            bool show = IsLibraryPreview || EditorVisualsVisible;
+            bool show = shouldShowVisuals;
+            lastVisualsShown = show;
             if (outlineBox != null)
                 outlineBox.Alpha = show ? (lastProvider != null ? 0.22f : 0.45f) : 0f;
             if (labelText != null)
@@ -386,7 +392,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             base.Update();
 
             if (!IsLibraryPreview)
+            {
+                if (shouldShowVisuals != lastVisualsShown)
+                    updateVisualVisibility();
                 pushTransformIfChanged(force: false);
+            }
         }
 
         private void onRegistryChanged()
