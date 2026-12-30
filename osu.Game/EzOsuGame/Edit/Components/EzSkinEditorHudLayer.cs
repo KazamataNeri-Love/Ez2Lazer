@@ -12,6 +12,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
 using osu.Framework.Threading;
 using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Edit;
@@ -252,12 +253,18 @@ namespace osu.Game.EzOsuGame.Edit.Components
             // 显示由 HUD layer 开关决定，交互由场景 + 开关共同决定；两者互不代管。
             if (!LayerVisible.Value)
             {
+                ScriptedHudComponentHost.EditorVisualsVisible = false;
                 ActiveTargetChanged?.Invoke();
                 return;
             }
 
+            ScriptedHudComponentHost.EditorVisualsVisible = scene == EzEditorSceneType.SongSelectHud;
+
             foreach (var target in enumerateBlueprintTargets())
             {
+                if (scene == EzEditorSceneType.SongSelectHud)
+                    ensureScriptedHudProxiesPlaced(target);
+
                 GlobalSkinnableContainerLookup? lookup = (target as SkinnableContainer)?.Lookup ?? ActiveTarget?.Lookup;
 
                 if (lookup != null)
@@ -530,6 +537,45 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             foreach (var target in EnumerateTargets())
                 persistTarget(target);
+        }
+
+        private void ensureScriptedHudProxiesPlaced(ISerialisableDrawableContainer target)
+        {
+            bool hasProvider = target.Components.OfType<IScriptedHudProvider>().Any(p => p.GetEditableHudComponents().Count > 0);
+            if (!hasProvider)
+                return;
+
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            if (descriptors.Count == 0)
+                return;
+
+            var existingIds = new HashSet<string>(
+                target.Components.OfType<ScriptedHudComponentHost>()
+                      .Select(h => h.ComponentId.Value?.Trim() ?? string.Empty)
+                      .Where(id => id.Length > 0),
+                StringComparer.OrdinalIgnoreCase);
+
+            bool addedAny = false;
+            for (int i = 0; i < descriptors.Count; i++)
+            {
+                var descriptor = descriptors[i];
+                if (existingIds.Contains(descriptor.Id))
+                    continue;
+
+                var host = new ScriptedHudComponentHost(descriptor);
+                if (EzSkinEditorContainerPlacement.TryPlace(target, host, applyDefaults: false))
+                {
+                    existingIds.Add(descriptor.Id);
+                    addedAny = true;
+                }
+                else
+                {
+                    host.Dispose();
+                }
+            }
+
+            if (addedAny && target is SkinnableContainer container)
+                persistTarget(container);
         }
 
         public void DeleteComponent(ISerialisableDrawable component)
@@ -885,6 +931,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             base.Dispose(isDisposing);
 
+            ScriptedHudComponentHost.EditorVisualsVisible = false;
             disposeChangeHandler();
             clearAwaitingLoadTarget();
             resetDiscardPersistSuppression();

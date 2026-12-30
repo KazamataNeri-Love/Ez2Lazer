@@ -7,6 +7,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Linq;
 using osu.Framework.Bindables;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets.Edit;
 using osu.Game.Screens.Edit.Compose.Components;
@@ -100,6 +101,11 @@ namespace osu.Game.EzOsuGame.Edit.Components
         protected override void AddBlueprintFor(ISerialisableDrawable item)
         {
             if (!item.CanBeSelected)
+                return;
+
+            // When a scripted skin exposes granular HUD regions, hide the giant whole-screen box
+            // so clicks select individual regions (mascot, radar, song list, footer, etc.).
+            if (item is IScriptedHudProvider provider && provider.GetEditableHudComponents().Count > 0)
                 return;
 
             base.AddBlueprintFor(item);

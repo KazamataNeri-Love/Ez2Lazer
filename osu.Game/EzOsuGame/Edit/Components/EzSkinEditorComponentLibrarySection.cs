@@ -126,6 +126,14 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             int placeableCount = 0;
 
+            if (!rulesetScoped
+                && sceneBar.CurrentScene.Value == EzEditorSceneType.SongSelectHud
+                && family == EzHudComponentFamily.Ez
+                && hudLayer != null)
+            {
+                placeableCount += addScriptedHudComponents(list);
+            }
+
             foreach (var type in availableTypes(target))
             {
                 if (EzHudComponentFamilyResolver.Resolve(type) != family)
@@ -136,14 +144,6 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
                 if (attemptAddComponent(list, type))
                     placeableCount++;
-            }
-
-            if (!rulesetScoped
-                && sceneBar.CurrentScene.Value == EzEditorSceneType.SongSelectHud
-                && family == EzHudComponentFamily.Ez
-                && hudLayer != null)
-            {
-                placeableCount += addScriptedHudComponents(list);
             }
 
             if (placeableCount == 0)

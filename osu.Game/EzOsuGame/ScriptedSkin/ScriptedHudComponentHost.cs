@@ -275,6 +275,22 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         [SettingSource("Custom Props (JSON)", "Optional key-value JSON passed through to the scripted HUD component.")]
         public Bindable<string> CustomPropsJson { get; } = new Bindable<string>(string.Empty);
 
+        public static bool EditorVisualsVisible
+        {
+            get => editor_visuals_visible;
+            set
+            {
+                if (editor_visuals_visible == value)
+                    return;
+
+                editor_visuals_visible = value;
+                EditorVisualsChanged?.Invoke();
+            }
+        }
+
+        private static bool editor_visuals_visible;
+        public static event Action? EditorVisualsChanged;
+
         public bool IsLibraryPreview { get; internal set; }
 
         private Box outlineBox = null!;
@@ -341,14 +357,28 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             HudAlpha.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
             HudVisible.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
             CustomPropsJson.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
+            updateVisualVisibility();
         }
 
         protected override void LoadComplete()
         {
             base.LoadComplete();
             ScriptedHudComponentRegistry.Changed += onRegistryChanged;
+            EditorVisualsChanged += onEditorVisualsChanged;
             updateLabel();
+            updateVisualVisibility();
             pushTransformIfChanged(force: true);
+        }
+
+        private void onEditorVisualsChanged() => Schedule(updateVisualVisibility);
+
+        private void updateVisualVisibility()
+        {
+            bool show = IsLibraryPreview || EditorVisualsVisible;
+            if (outlineBox != null)
+                outlineBox.Alpha = show ? (lastProvider != null ? 0.22f : 0.45f) : 0f;
+            if (labelText != null)
+                labelText.Alpha = show ? 1f : 0f;
         }
 
         protected override void Update()
@@ -440,8 +470,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             lastProps = props;
             hasPushed = true;
 
-            if (outlineBox != null)
-                outlineBox.Alpha = provider != null ? 0.16f : 0.45f;
+            updateVisualVisibility();
 
             if (provider != null)
             {
@@ -458,6 +487,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         protected override void Dispose(bool isDisposing)
         {
             ScriptedHudComponentRegistry.Changed -= onRegistryChanged;
+            EditorVisualsChanged -= onEditorVisualsChanged;
 
             if (isDisposing && !IsLibraryPreview && !string.IsNullOrWhiteSpace(ComponentId.Value))
                 ScriptedHudComponentRegistry.NotifyReset(ComponentId.Value.Trim());
