@@ -1400,6 +1400,9 @@ namespace osu.Game.Screens.Select
             if (EzSkinEditorActiveState.Active)
                 return;
 
+            if ((useEzBackground.Value ? CurrentBackgroundScreen is BackgroundScreenDefault : CurrentBackgroundScreen is BackgroundScreenBeatmap) && CurrentBackgroundScreen.IsCurrentScreen())
+                return;
+
             RefreshBackground();
         }
 
