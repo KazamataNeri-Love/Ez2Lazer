@@ -472,7 +472,7 @@ namespace osu.Game.Tests.NonVisual
             {
                 for (int level = 1; level <= 12; level++)
                 {
-                    string relativePath = $"select/mselect/list_{difficulty.Prefix}{level}.png";
+                    string relativePath = $"select/hud/song_list/list_{difficulty.Prefix}{level}.png";
                     Assert.That(File.Exists(Path.Combine(skin_directory, relativePath)), Is.True, relativePath);
                     skin.Textures[relativePath] = texture;
                 }
