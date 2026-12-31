@@ -13,6 +13,7 @@ using osu.Framework.Utils;
 using osu.Framework.Input.Events;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Rulesets.Edit;
 using osu.Game.Screens.Edit.Compose.Components;
 using osu.Game.Skinning;
@@ -82,7 +83,7 @@ namespace osu.Game.Overlays.SkinEditor
                         },
                         label = new OsuSpriteText
                         {
-                            Text = Item.GetType().Name,
+                            Text = Item is ScriptedHudComponentHost ? string.Empty : Item.GetType().Name,
                             Font = OsuFont.Default.With(size: 10, weight: FontWeight.Bold),
                             Alpha = 0,
                             Anchor = Anchor.BottomRight,

@@ -2,18 +2,21 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using osu.Framework.Audio.Sample;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Logging;
+using osu.Framework.Testing;
 using osu.Game.Audio;
 using osu.Game.Extensions;
 using osu.Framework.IO.Stores;
 using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.IO;
 using osu.Game.Rulesets;
+using osuTK;
 
 namespace osu.Game.Skinning
 {
@@ -105,11 +108,14 @@ namespace osu.Game.Skinning
             {
                 Drawable? drawable = scriptedSkin.GetDrawableComponent(lookup);
 
-                if (drawable is IScriptedHudProvider provider
-                    && lookup is GlobalSkinnableContainerLookup { Lookup: GlobalSkinnableContainers.SongSelect }
+                if (lookup is GlobalSkinnableContainerLookup { Lookup: GlobalSkinnableContainers.SongSelect }
                     && LayoutInfos.TryGetValue(GlobalSkinnableContainers.SongSelect, out var layout))
                 {
-                    applySavedScriptedHudHosts(provider, layout);
+                    IScriptedHudProvider? provider = drawable is IScriptedHudProvider direct
+                        ? direct
+                        : drawable?.ChildrenOfType<IScriptedHudProvider>().FirstOrDefault();
+                    if (provider != null)
+                        applySavedScriptedHudHosts(provider, layout);
                 }
 
                 return drawable;
@@ -144,6 +150,20 @@ namespace osu.Game.Skinning
 
                 string customProps = info.Settings.TryGetValue("custom_props_json", out object? rawProps) && rawProps is string p ? p : string.Empty;
 
+                float normalizedOffsetX = 0f;
+                if (info.Settings.TryGetValue("normalized_offset_x", out object? rawNormalizedX) && rawNormalizedX != null)
+                {
+                    try { normalizedOffsetX = Convert.ToSingle(rawNormalizedX); }
+                    catch { }
+                }
+
+                float normalizedOffsetY = 0f;
+                if (info.Settings.TryGetValue("normalized_offset_y", out object? rawNormalizedY) && rawNormalizedY != null)
+                {
+                    try { normalizedOffsetY = Convert.ToSingle(rawNormalizedY); }
+                    catch { }
+                }
+
                 try
                 {
                     provider.ApplyHudHostTransform(id.Trim(), new ScriptedHudComponentTransform(
@@ -153,7 +173,8 @@ namespace osu.Game.Skinning
                         alpha,
                         visible,
                         customProps,
-                        info.Origin));
+                        info.Origin,
+                        new Vector2(normalizedOffsetX, normalizedOffsetY)));
                 }
                 catch
                 {

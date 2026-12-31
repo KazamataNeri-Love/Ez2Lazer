@@ -657,6 +657,9 @@ namespace osu.Game.EzOsuGame.Edit
             float reservedWidth = Workspace?.IsLoaded == true ? Workspace.SidebarReservedWidth.Value : 0;
 
             scalingContainer.SetCustomRect(EzSkinEditorSceneSizing.ComputeSceneRect(DrawSize, toolbarHeight, leftRailWidth, reservedWidth), true);
+
+            if (Workspace?.IsLoaded == true)
+                Workspace.NotifySceneSizingChanged();
         }
 
         private bool tryUseBeatmapForActiveRuleset()

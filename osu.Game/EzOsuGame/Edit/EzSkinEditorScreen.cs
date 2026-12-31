@@ -987,6 +987,8 @@ namespace osu.Game.EzOsuGame.Edit
         /// </summary>
         public void SetSceneAvailable(EzEditorSceneType scene, bool available) => sceneSelector.SetSceneVisible(scene, available);
 
+        internal void NotifySceneSizingChanged() => hudLayer.BeginScriptedHudResync();
+
         private void ensureSkinSpecificSceneVisibility()
         {
             // 左栏 SkinSpecific 为占位壳，按钮已隐藏；专用设置在 Appearance 侧栏「皮肤专用」栏。
