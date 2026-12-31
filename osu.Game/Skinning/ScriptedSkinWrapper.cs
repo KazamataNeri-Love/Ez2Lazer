@@ -16,7 +16,6 @@ using osu.Framework.IO.Stores;
 using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.IO;
 using osu.Game.Rulesets;
-using osuTK;
 
 namespace osu.Game.Skinning
 {
@@ -134,50 +133,20 @@ namespace osu.Game.Skinning
                 if (info.Type != typeof(ScriptedHudComponentHost))
                     continue;
 
-                if (!info.Settings.TryGetValue("component_id", out object? rawId) || rawId is not string id || string.IsNullOrWhiteSpace(id))
+                if (info.CreateInstance() is not ScriptedHudComponentHost host)
                     continue;
 
-                float alpha = 1f;
-                if (info.Settings.TryGetValue("hud_alpha", out object? rawAlpha) && rawAlpha != null)
-                {
-                    try { alpha = Math.Clamp(Convert.ToSingle(rawAlpha), 0.05f, 1f); }
-                    catch { }
-                }
-
-                bool visible = true;
-                if (info.Settings.TryGetValue("hud_visible", out object? rawVisible) && rawVisible is bool b)
-                    visible = b;
-
-                string customProps = info.Settings.TryGetValue("custom_props_json", out object? rawProps) && rawProps is string p ? p : string.Empty;
-
-                float normalizedOffsetX = 0f;
-                if (info.Settings.TryGetValue("normalized_offset_x", out object? rawNormalizedX) && rawNormalizedX != null)
-                {
-                    try { normalizedOffsetX = Convert.ToSingle(rawNormalizedX); }
-                    catch { }
-                }
-
-                float normalizedOffsetY = 0f;
-                if (info.Settings.TryGetValue("normalized_offset_y", out object? rawNormalizedY) && rawNormalizedY != null)
-                {
-                    try { normalizedOffsetY = Convert.ToSingle(rawNormalizedY); }
-                    catch { }
-                }
-
+                host.SkipProviderResetOnDispose = true;
                 try
                 {
-                    provider.ApplyHudHostTransform(id.Trim(), new ScriptedHudComponentTransform(
-                        info.Position,
-                        info.Scale,
-                        info.Rotation,
-                        alpha,
-                        visible,
-                        customProps,
-                        info.Origin,
-                        new Vector2(normalizedOffsetX, normalizedOffsetY)));
+                    host.ApplyToProvider(provider);
                 }
                 catch
                 {
+                }
+                finally
+                {
+                    host.Dispose();
                 }
             }
         }

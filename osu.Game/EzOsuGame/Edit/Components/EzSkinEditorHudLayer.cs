@@ -617,10 +617,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
                 if (EzSkinEditorContainerPlacement.TryPlace(target, host, applyDefaults: false))
                 {
-                    bool normalizedOffsetIsZero = Math.Abs(host.NormalizedOffsetX.Value) < 1e-6f
-                                                  && Math.Abs(host.NormalizedOffsetY.Value) < 1e-6f;
-
-                    if (!restoredFromLayout || normalizedOffsetIsZero)
+                    if (!restoredFromLayout)
                         autoManagedScriptedHosts[host] = host.Position;
 
                     existingIds.Add(descriptor.Id);
@@ -678,9 +675,6 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     string id = host.ComponentId.Value?.Trim() ?? string.Empty;
                     if (!descriptorById.TryGetValue(id, out var descriptor))
                         continue;
-
-                    host.NormalizedOffsetX.Value = 0f;
-                    host.NormalizedOffsetY.Value = 0f;
 
                     if (host.Position != descriptor.DefaultPosition)
                         host.Position = descriptor.DefaultPosition;

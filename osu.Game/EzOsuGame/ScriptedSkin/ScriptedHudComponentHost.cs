@@ -42,8 +42,13 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         float Alpha,
         bool Visible,
         string CustomPropsJson,
-        Anchor Origin = Anchor.TopLeft,
-        Vector2? NormalizedOffset = null);
+        Anchor Origin = Anchor.TopLeft)
+    {
+        /// <summary>
+        /// Legacy compatibility value. New hosts should persist only <see cref="Position"/>.
+        /// </summary>
+        public Vector2? NormalizedOffset { get; init; }
+    }
 
     /// <summary>
     /// Describes a dynamic configurable property exposed by a scripted HUD component inside the Ez HUD editor.
@@ -295,13 +300,9 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         [SettingSource(custom_props_label, custom_props_description, HideFromControls = true)]
         public Bindable<string> CustomPropsJson { get; } = new Bindable<string>(string.Empty);
 
-        [SettingSource("Normalized Offset X", "Internal normalized horizontal layout offset relative to the provider descriptor.", HideFromControls = true)]
-        public BindableFloat NormalizedOffsetX { get; } = new BindableFloat();
-
-        [SettingSource("Normalized Offset Y", "Internal normalized vertical layout offset relative to the provider descriptor.", HideFromControls = true)]
-        public BindableFloat NormalizedOffsetY { get; } = new BindableFloat();
-
         public bool IsLibraryPreview { get; internal set; }
+
+        internal bool SkipProviderResetOnDispose { get; set; }
 
         private OsuSpriteText? labelText;
 
@@ -345,16 +346,6 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         internal void ApplyDescriptorGeometry(ScriptedHudComponentDescriptor descriptor)
         {
             Size = descriptor.DefaultSize;
-            Position = descriptor.DefaultPosition + new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value) * descriptor.DefaultSize;
-        }
-
-        private void captureNormalizedOffset(ScriptedHudComponentDescriptor descriptor)
-        {
-            if (descriptor.DefaultSize.X <= 0.01f || descriptor.DefaultSize.Y <= 0.01f)
-                return;
-
-            NormalizedOffsetX.Value = (Position.X - descriptor.DefaultPosition.X) / descriptor.DefaultSize.X;
-            NormalizedOffsetY.Value = (Position.Y - descriptor.DefaultPosition.Y) / descriptor.DefaultSize.Y;
         }
 
         [BackgroundDependencyLoader]
@@ -446,6 +437,18 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         /// Immediately pushes current transform and properties to the active <see cref="IScriptedHudProvider"/>.
         /// </summary>
         public void SyncToProvider() => pushTransformIfChanged(force: true);
+
+        internal void ApplyToProvider(IScriptedHudProvider provider)
+        {
+            string id = ComponentId.Value?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(id))
+                return;
+
+            provider.ApplyHudHostTransform(id, createTransform());
+        }
+
+        private ScriptedHudComponentTransform createTransform()
+            => new ScriptedHudComponentTransform(Position, Scale, Rotation, HudAlpha.Value, HudVisible.Value, CustomPropsJson.Value ?? string.Empty, Origin);
 
         /// <summary>
         /// Exposes provider-declared properties through the standard settings-control pipeline.
@@ -566,24 +569,9 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             lastProps = props;
             hasPushed = true;
 
-            Vector2? normalizedOffset = null;
-            if (ScriptedHudComponentRegistry.TryGetDescriptor(id, out var currentDescriptor))
-            {
-                captureNormalizedOffset(currentDescriptor);
-                normalizedOffset = new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value);
-            }
-
             if (provider != null)
             {
-                provider.ApplyHudHostTransform(id, new ScriptedHudComponentTransform(
-                    Position,
-                    Scale,
-                    Rotation,
-                    HudAlpha.Value,
-                    HudVisible.Value,
-                    props,
-                    Origin,
-                    normalizedOffset));
+                provider.ApplyHudHostTransform(id, createTransform());
 
                 // Re-query descriptor size after applying props (e.g. switching Mascot/QPro image)
                 // so the editor selection box always hugs the real aspect-fitted image.
@@ -593,7 +581,6 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     && (Math.Abs(Size.X - updatedDesc.DefaultSize.X) > 0.5f || Math.Abs(Size.Y - updatedDesc.DefaultSize.Y) > 0.5f))
                 {
                     Size = updatedDesc.DefaultSize;
-                    captureNormalizedOffset(updatedDesc);
                 }
             }
         }
@@ -602,7 +589,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         {
             ScriptedHudComponentRegistry.Changed -= onRegistryChanged;
 
-            if (isDisposing && !IsLibraryPreview && !string.IsNullOrWhiteSpace(ComponentId.Value))
+            if (isDisposing && !IsLibraryPreview && !SkipProviderResetOnDispose && !string.IsNullOrWhiteSpace(ComponentId.Value))
                 ScriptedHudComponentRegistry.NotifyReset(ComponentId.Value.Trim());
 
             base.Dispose(isDisposing);

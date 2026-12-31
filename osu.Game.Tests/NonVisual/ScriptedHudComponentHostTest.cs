@@ -108,7 +108,7 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(restored.HudVisible.Value, Is.False);
             Assert.That(restored.CustomPropsJson.Value, Is.EqualTo("{\"mascot\":\"miku\"}"));
 
-            restored.SyncToProvider();
+            restored.ApplyToProvider(providerB);
             Assert.That(providerB.Applied.TryGetValue("mascot", out var applied), Is.True);
             Assert.That(applied.Position, Is.EqualTo(new Vector2(120, 95)));
             Assert.That(applied.Scale, Is.EqualTo(new Vector2(1.25f, 1.25f)));
