@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 using NUnit.Framework;
 using osu.Framework.Allocation;
@@ -23,6 +24,7 @@ namespace osu.Game.Tests.NonVisual
         {
             public readonly Dictionary<string, ScriptedHudComponentTransform> Applied = new Dictionary<string, ScriptedHudComponentTransform>(StringComparer.OrdinalIgnoreCase);
             public readonly List<string> ResetIds = new List<string>();
+            public readonly Dictionary<string, IReadOnlyList<ScriptedHudPropertyDescriptor>> Properties = new Dictionary<string, IReadOnlyList<ScriptedHudPropertyDescriptor>>(StringComparer.OrdinalIgnoreCase);
             private readonly IReadOnlyList<ScriptedHudComponentDescriptor> descriptors;
 
             public FakeScriptedHudProvider(params ScriptedHudComponentDescriptor[] descriptors)
@@ -37,6 +39,9 @@ namespace osu.Game.Tests.NonVisual
 
             public void ResetHudHostTransform(string componentId)
                 => ResetIds.Add(componentId);
+
+            public IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId)
+                => Properties.TryGetValue(componentId, out var properties) ? properties : Array.Empty<ScriptedHudPropertyDescriptor>();
         }
 
         [TearDown]
@@ -115,6 +120,59 @@ namespace osu.Game.Tests.NonVisual
 
             original.Dispose();
             restored.Dispose();
+        }
+
+        [Test]
+        public void TestRuntimeSettingsExposeProviderPropertiesAndPersistToJson()
+        {
+            var descriptor = new ScriptedHudComponentDescriptor(
+                "mascot",
+                "Mascot & QPro",
+                new Vector2(0, 78),
+                new Vector2(546, 869),
+                GlobalSkinnableContainers.SongSelect);
+
+            var provider = new FakeScriptedHudProvider(descriptor);
+            provider.Properties["mascot"] = new[]
+            {
+                new ScriptedHudPropertyDescriptor("character", "Character", "Choose a character", "01", new[] { "01", "02", "Off" }),
+            };
+            ScriptedHudComponentRegistry.Register(provider);
+
+            var host = new ScriptedHudComponentHost(descriptor);
+            var settings = host.GetRuntimeSettings().ToArray();
+
+            Assert.That(settings, Has.Length.EqualTo(1));
+            Assert.That(settings[0].Label.ToString(), Is.EqualTo("Character"));
+            Assert.That(settings[0].Options, Is.EqualTo(new[] { "01", "02", "Off" }));
+
+            settings[0].Current.Value = "Off";
+
+            Assert.That(host.CustomPropsJson.Value, Does.Contain("\"character\":\"Off\""));
+            Assert.That(provider.Applied.TryGetValue("mascot", out var applied), Is.True);
+            Assert.That(applied.CustomPropsJson, Does.Contain("\"character\":\"Off\""));
+
+            host.Dispose();
+        }
+
+        [Test]
+        public void TestRuntimeSettingsFallBackToRawJsonWithoutProviderProperties()
+        {
+            var descriptor = new ScriptedHudComponentDescriptor(
+                "custom",
+                "Custom",
+                Vector2.Zero,
+                new Vector2(120, 48),
+                GlobalSkinnableContainers.SongSelect);
+
+            var host = new ScriptedHudComponentHost(descriptor);
+            var settings = host.GetRuntimeSettings().ToArray();
+
+            Assert.That(settings, Has.Length.EqualTo(1));
+            Assert.That(settings[0].Current, Is.SameAs(host.CustomPropsJson));
+            Assert.That(settings[0].Options, Is.Null);
+
+            host.Dispose();
         }
     }
 }

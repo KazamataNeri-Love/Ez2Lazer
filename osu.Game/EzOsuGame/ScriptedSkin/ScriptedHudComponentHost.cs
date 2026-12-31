@@ -42,7 +42,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         float Alpha,
         bool Visible,
         string CustomPropsJson,
-        Anchor Origin = Anchor.TopLeft);
+        Anchor Origin = Anchor.TopLeft,
+        Vector2? NormalizedOffset = null);
 
     /// <summary>
     /// Describes a dynamic configurable property exposed by a scripted HUD component inside the Ez HUD editor.
@@ -265,8 +266,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
     /// fully serialisable across game restarts and script recompilations.
     /// </summary>
     [EzHudComponentFamily(EzHudComponentFamily.Ez)]
-    public partial class ScriptedHudComponentHost : CompositeDrawable, ISerialisableDrawable, IEzSceneHudComponent
+    public partial class ScriptedHudComponentHost : CompositeDrawable, ISerialisableDrawable, IEzSceneHudComponent, IRuntimeSettingSource
     {
+        private const string custom_props_label = "Custom Props (JSON)";
+        private const string custom_props_description = "Optional key-value JSON passed through to the scripted HUD component.";
+
         public bool UsesFixedAnchor { get; set; } = true;
 
         public GlobalSkinnableContainers LayoutTarget => GlobalSkinnableContainers.SongSelect;
@@ -288,29 +292,18 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         [SettingSource("HUD Visible", "Whether the linked scripted HUD component is shown.")]
         public BindableBool HudVisible { get; } = new BindableBool(true);
 
-        [SettingSource("Custom Props (JSON)", "Optional key-value JSON passed through to the scripted HUD component.")]
+        [SettingSource(custom_props_label, custom_props_description, HideFromControls = true)]
         public Bindable<string> CustomPropsJson { get; } = new Bindable<string>(string.Empty);
 
-        public static bool EditorVisualsVisible
-        {
-            get => editor_visuals_visible;
-            set
-            {
-                if (editor_visuals_visible == value)
-                    return;
+        [SettingSource("Normalized Offset X", "Internal normalized horizontal layout offset relative to the provider descriptor.", HideFromControls = true)]
+        public BindableFloat NormalizedOffsetX { get; } = new BindableFloat();
 
-                editor_visuals_visible = value;
-                EditorVisualsChanged?.Invoke();
-            }
-        }
-
-        private static bool editor_visuals_visible;
-        public static event Action? EditorVisualsChanged;
+        [SettingSource("Normalized Offset Y", "Internal normalized vertical layout offset relative to the provider descriptor.", HideFromControls = true)]
+        public BindableFloat NormalizedOffsetY { get; } = new BindableFloat();
 
         public bool IsLibraryPreview { get; internal set; }
 
-        private Box outlineBox = null!;
-        private OsuSpriteText labelText = null!;
+        private OsuSpriteText? labelText;
 
         private Vector2 lastPosition;
         private Vector2 lastScale;
@@ -349,59 +342,57 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                                   .All(other => !string.Equals(other.ComponentId.Value?.Trim(), id, StringComparison.OrdinalIgnoreCase));
         }
 
+        internal void ApplyDescriptorGeometry(ScriptedHudComponentDescriptor descriptor)
+        {
+            Size = descriptor.DefaultSize;
+            Position = descriptor.DefaultPosition + new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value) * descriptor.DefaultSize;
+        }
+
+        private void captureNormalizedOffset(ScriptedHudComponentDescriptor descriptor)
+        {
+            if (descriptor.DefaultSize.X <= 0.01f || descriptor.DefaultSize.Y <= 0.01f)
+                return;
+
+            NormalizedOffsetX.Value = (Position.X - descriptor.DefaultPosition.X) / descriptor.DefaultSize.X;
+            NormalizedOffsetY.Value = (Position.Y - descriptor.DefaultPosition.Y) / descriptor.DefaultSize.Y;
+        }
+
         [BackgroundDependencyLoader]
         private void load()
         {
-            InternalChildren = new Drawable[]
+            if (IsLibraryPreview)
             {
-                outlineBox = new Box
+                InternalChildren = new Drawable[]
                 {
-                    RelativeSizeAxes = Axes.Both,
-                    Colour = new Color4(90, 225, 255, 42),
-                },
-                labelText = new OsuSpriteText
-                {
-                    Anchor = Anchor.Centre,
-                    Origin = Anchor.Centre,
-                    Font = OsuFont.GetFont(size: 16, weight: FontWeight.Bold),
-                    Colour = Color4.White,
-                    Text = resolveLabel(),
-                },
-            };
+                    new Box
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Colour = new Color4(90, 225, 255, 42),
+                    },
+                    labelText = new OsuSpriteText
+                    {
+                        Anchor = Anchor.Centre,
+                        Origin = Anchor.Centre,
+                        Font = OsuFont.GetFont(size: 16, weight: FontWeight.Bold),
+                        Colour = Color4.White,
+                        Text = resolveLabel(),
+                    },
+                };
+            }
 
             ComponentId.BindValueChanged(onComponentIdChanged, false);
             DisplayName.BindValueChanged(_ => updateLabel(), false);
             HudAlpha.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
             HudVisible.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
             CustomPropsJson.BindValueChanged(_ => pushTransformIfChanged(force: true), false);
-            updateVisualVisibility();
         }
 
         protected override void LoadComplete()
         {
             base.LoadComplete();
             ScriptedHudComponentRegistry.Changed += onRegistryChanged;
-            EditorVisualsChanged += onEditorVisualsChanged;
             updateLabel();
-            updateVisualVisibility();
             pushTransformIfChanged(force: true);
-        }
-
-        private bool lastVisualsShown;
-
-        private bool shouldShowVisuals =>
-            IsLibraryPreview || (EditorVisualsVisible && EzSkinEditorHostScope.Active != EzSkinEditorHostScope.Host.None);
-
-        private void onEditorVisualsChanged() => Schedule(updateVisualVisibility);
-
-        private void updateVisualVisibility()
-        {
-            bool show = shouldShowVisuals;
-            lastVisualsShown = show;
-            if (outlineBox != null)
-                outlineBox.Alpha = show ? (lastProvider != null ? 0.22f : 0.45f) : 0f;
-            if (labelText != null)
-                labelText.Alpha = show ? 1f : 0f;
         }
 
         protected override void Update()
@@ -409,11 +400,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             base.Update();
 
             if (!IsLibraryPreview)
-            {
-                if (shouldShowVisuals != lastVisualsShown)
-                    updateVisualVisibility();
                 pushTransformIfChanged(force: false);
-            }
         }
 
         private void onRegistryChanged()
@@ -461,75 +448,57 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         public void SyncToProvider() => pushTransformIfChanged(force: true);
 
         /// <summary>
-        /// Builds native editor controls (dropdowns / text boxes) declared by the active <see cref="IScriptedHudProvider"/>
-        /// for this HUD component, reading and persisting values through <see cref="CustomPropsJson"/>.
+        /// Exposes provider-declared properties through the standard settings-control pipeline.
+        /// When the provider declares no structured properties, falls back to editing the raw JSON.
         /// </summary>
-        public IEnumerable<Drawable> CreateDynamicPropertyControls()
+        public IEnumerable<RuntimeSetting> GetRuntimeSettings()
         {
             string id = ComponentId.Value?.Trim() ?? string.Empty;
-            if (string.IsNullOrEmpty(id))
-                yield break;
 
-            if (!ScriptedHudComponentRegistry.TryGetActiveProvider(id, out var provider) || provider == null)
-                yield break;
-
-            IReadOnlyList<ScriptedHudPropertyDescriptor> props;
-            try
+            if (!string.IsNullOrEmpty(id)
+                && ScriptedHudComponentRegistry.TryGetActiveProvider(id, out var provider)
+                && provider != null)
             {
-                props = provider.GetHudComponentProperties(id);
-            }
-            catch
-            {
-                yield break;
-            }
-
-            if (props.Count == 0)
-                yield break;
-
-            var currentValues = parseCustomPropsDict(CustomPropsJson.Value);
-
-            for (int i = 0; i < props.Count; i++)
-            {
-                var prop = props[i];
-                if (string.IsNullOrWhiteSpace(prop.Key))
-                    continue;
-
-                string initial = currentValues.TryGetValue(prop.Key, out string? existing) && existing != null
-                    ? existing
-                    : (prop.DefaultValue ?? string.Empty);
-
-                string capturedKey = prop.Key;
-
-                if (prop.Options is { Count: > 0 } options)
+                IReadOnlyList<ScriptedHudPropertyDescriptor> props;
+                try
                 {
-                    var items = options.Where(o => o != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                    if (!items.Any(o => string.Equals(o, initial, StringComparison.OrdinalIgnoreCase)) && items.Count > 0)
-                        initial = items[0];
+                    props = provider.GetHudComponentProperties(id);
+                }
+                catch
+                {
+                    props = Array.Empty<ScriptedHudPropertyDescriptor>();
+                }
 
+                var currentValues = parseCustomPropsDict(CustomPropsJson.Value);
+                bool emittedAny = false;
+
+                for (int i = 0; i < props.Count; i++)
+                {
+                    var prop = props[i];
+                    if (string.IsNullOrWhiteSpace(prop.Key))
+                        continue;
+
+                    string initial = currentValues.TryGetValue(prop.Key, out string? existing) && existing != null
+                        ? existing
+                        : (prop.DefaultValue ?? string.Empty);
+
+                    IReadOnlyList<string>? options = null;
+                    if (prop.Options is { Count: > 0 } sourceOptions)
+                        options = SettingSourceExtensions.BuildDropdownItems(sourceOptions, ref initial);
+
+                    string capturedKey = prop.Key;
                     var bindable = new Bindable<string>(initial);
                     bindable.BindValueChanged(e => updateCustomPropValue(capturedKey, e.NewValue ?? string.Empty));
 
-                    yield return new SettingsDropdown<string>
-                    {
-                        LabelText = prop.Label,
-                        TooltipText = prop.Description,
-                        Items = items,
-                        Current = bindable,
-                    };
+                    emittedAny = true;
+                    yield return new RuntimeSetting(prop.Label, prop.Description, bindable, options);
                 }
-                else
-                {
-                    var bindable = new Bindable<string>(initial);
-                    bindable.BindValueChanged(e => updateCustomPropValue(capturedKey, e.NewValue ?? string.Empty));
 
-                    yield return new SettingsTextBox
-                    {
-                        LabelText = prop.Label,
-                        TooltipText = prop.Description,
-                        Current = bindable,
-                    };
-                }
+                if (emittedAny)
+                    yield break;
             }
+
+            yield return new RuntimeSetting(custom_props_label, custom_props_description, CustomPropsJson);
         }
 
         private static Dictionary<string, string> parseCustomPropsDict(string? json)
@@ -597,7 +566,12 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             lastProps = props;
             hasPushed = true;
 
-            updateVisualVisibility();
+            Vector2? normalizedOffset = null;
+            if (ScriptedHudComponentRegistry.TryGetDescriptor(id, out var currentDescriptor))
+            {
+                captureNormalizedOffset(currentDescriptor);
+                normalizedOffset = new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value);
+            }
 
             if (provider != null)
             {
@@ -608,7 +582,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     HudAlpha.Value,
                     HudVisible.Value,
                     props,
-                    Origin));
+                    Origin,
+                    normalizedOffset));
 
                 // Re-query descriptor size after applying props (e.g. switching Mascot/QPro image)
                 // so the editor selection box always hugs the real aspect-fitted image.
@@ -618,6 +593,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     && (Math.Abs(Size.X - updatedDesc.DefaultSize.X) > 0.5f || Math.Abs(Size.Y - updatedDesc.DefaultSize.Y) > 0.5f))
                 {
                     Size = updatedDesc.DefaultSize;
+                    captureNormalizedOffset(updatedDesc);
                 }
             }
         }
@@ -625,7 +601,6 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         protected override void Dispose(bool isDisposing)
         {
             ScriptedHudComponentRegistry.Changed -= onRegistryChanged;
-            EditorVisualsChanged -= onEditorVisualsChanged;
 
             if (isDisposing && !IsLibraryPreview && !string.IsNullOrWhiteSpace(ComponentId.Value))
                 ScriptedHudComponentRegistry.NotifyReset(ComponentId.Value.Trim());

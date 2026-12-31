@@ -78,9 +78,6 @@ namespace osu.Game.Overlays.SkinEditor
             Content.Clear(disposeChildren: true);
 
             var controls = component.CreateSettingsControls().ToArray();
-            Drawable[] dynamicControls = component is ScriptedHudComponentHost scriptedHost
-                ? scriptedHost.CreateDynamicPropertyControls().ToArray()
-                : [];
             Drawable[] positionControls = [];
 
             commonSettings = SkinHudCommonSettings.TryCreate(component);
@@ -99,11 +96,10 @@ namespace osu.Game.Overlays.SkinEditor
                 createDeleteAction()))?.ToArray() ?? [];
 
             Content.AddRange(extensionControls);
-            Content.AddRange(dynamicControls);
             Content.AddRange(controls);
 
             // track any changes to update undo states.
-            foreach (var c in controls.Concat(dynamicControls).Concat(positionControls).Concat(extensionControls).OfType<ISettingsItem>())
+            foreach (var c in controls.Concat(positionControls).Concat(extensionControls).OfType<ISettingsItem>())
             {
                 // TODO: SettingChanged is called too often for cases like SettingsTextBox and SettingsSlider.
                 // We will want to expose a SettingCommitted or similar to make this work better.

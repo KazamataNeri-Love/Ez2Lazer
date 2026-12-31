@@ -45,6 +45,12 @@ namespace osu.Game.Configuration
         /// </remarks>
         public Type? SettingControlType { get; set; }
 
+        /// <summary>
+        /// Whether to omit this setting from automatically generated settings controls.
+        /// The setting is still serialised with the drawable.
+        /// </summary>
+        public bool HideFromControls { get; set; }
+
         public SettingSourceAttribute(Type declaringType, string label, string? description = null)
         {
             Label = getLocalisableStringFromMember(label) ?? string.Empty;
@@ -108,6 +114,19 @@ namespace osu.Game.Configuration
         }
     }
 
+    /// <summary>
+    /// A settings entry whose metadata is supplied at runtime rather than through <see cref="SettingSourceAttribute"/>.
+    /// </summary>
+    public readonly record struct RuntimeSetting(LocalisableString Label, LocalisableString Description, Bindable<string> Current, IReadOnlyList<string>? Options = null);
+
+    /// <summary>
+    /// Implemented by objects which contribute runtime-defined settings to <see cref="SettingSourceExtensions.CreateSettingsControls"/>.
+    /// </summary>
+    public interface IRuntimeSettingSource
+    {
+        IEnumerable<RuntimeSetting> GetRuntimeSettings();
+    }
+
     public static partial class SettingSourceExtensions
     {
         public static IEnumerable<Drawable> CreateSettingsControls(this object obj)
@@ -119,6 +138,10 @@ namespace osu.Game.Configuration
 
                 var attr = entry.Attribute;
                 var property = entry.Property;
+
+                if (attr.HideFromControls)
+                    continue;
+
                 object value = property.GetValue(entry.Target)!;
 
                 if (attr.SettingControlType != null)
@@ -219,6 +242,60 @@ namespace osu.Game.Configuration
                         throw new InvalidOperationException($"{nameof(SettingSourceAttribute)} was attached to an unsupported type ({value})");
                 }
             }
+
+            if (obj is IRuntimeSettingSource runtimeSource)
+            {
+                foreach (var setting in runtimeSource.GetRuntimeSettings())
+                {
+                    if (setting.Options is { Count: > 0 })
+                    {
+                        yield return new SettingsDropdown<string>
+                        {
+                            LabelText = setting.Label,
+                            TooltipText = setting.Description,
+                            Items = setting.Options,
+                            Current = setting.Current,
+                        };
+                    }
+                    else
+                    {
+                        yield return new SettingsTextBox
+                        {
+                            LabelText = setting.Label,
+                            TooltipText = setting.Description,
+                            Current = setting.Current,
+                        };
+                    }
+                }
+            }
+        }
+
+        internal static List<string> BuildDropdownItems(IReadOnlyList<string>? sourceOptions, ref string currentValue)
+        {
+            string target = currentValue;
+            var items = sourceOptions != null
+                ? sourceOptions.Where(o => o != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                : new List<string>();
+
+            int existing = items.FindIndex(i => string.Equals(i, target, StringComparison.OrdinalIgnoreCase));
+
+            if (existing >= 0)
+            {
+                currentValue = items[existing];
+                return items;
+            }
+
+            if (!string.IsNullOrEmpty(currentValue))
+            {
+                items.Insert(0, currentValue);
+                return items;
+            }
+
+            if (items.Count == 0)
+                items.Add(string.Empty);
+
+            currentValue = items[0];
+            return items;
         }
 
         private static readonly ConcurrentDictionary<Type, (SettingSourceAttribute, PropertyInfo)[]> property_info_cache = new ConcurrentDictionary<Type, (SettingSourceAttribute, PropertyInfo)[]>();
