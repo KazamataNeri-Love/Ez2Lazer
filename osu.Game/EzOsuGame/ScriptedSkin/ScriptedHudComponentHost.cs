@@ -41,7 +41,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         float Rotation,
         float Alpha,
         bool Visible,
-        string CustomPropsJson);
+        string CustomPropsJson,
+        Anchor Origin = Anchor.TopLeft);
 
     /// <summary>
     /// Describes a dynamic configurable property exposed by a scripted HUD component inside the Ez HUD editor.
@@ -316,6 +317,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         private float lastRotation;
         private float lastAlpha;
         private bool lastVisible;
+        private Anchor lastOrigin;
         private string lastProps = string.Empty;
         private string lastComponentId = string.Empty;
         private IScriptedHudProvider? lastProvider;
@@ -578,6 +580,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                            || Rotation != lastRotation
                            || HudAlpha.Value != lastAlpha
                            || HudVisible.Value != lastVisible
+                           || Origin != lastOrigin
                            || !string.Equals(lastProps, props, StringComparison.Ordinal);
 
             if (!changed)
@@ -590,6 +593,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             lastRotation = Rotation;
             lastAlpha = HudAlpha.Value;
             lastVisible = HudVisible.Value;
+            lastOrigin = Origin;
             lastProps = props;
             hasPushed = true;
 
@@ -603,7 +607,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     Rotation,
                     HudAlpha.Value,
                     HudVisible.Value,
-                    props));
+                    props,
+                    Origin));
 
                 // Re-query descriptor size after applying props (e.g. switching Mascot/QPro image)
                 // so the editor selection box always hugs the real aspect-fitted image.

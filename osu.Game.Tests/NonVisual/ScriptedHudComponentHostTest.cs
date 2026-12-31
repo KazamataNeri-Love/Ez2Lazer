@@ -63,12 +63,13 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(discovered[0].Id, Is.EqualTo("mascot"));
             Assert.That(discovered[0].DisplayName, Is.EqualTo("Mascot & QPro"));
 
-            // Place host proxy and edit position / scale / rotation / alpha / visibility / custom props.
+            // Place host proxy and edit position / scale / rotation / origin / alpha / visibility / custom props.
             var original = new ScriptedHudComponentHost(descriptor)
             {
                 Position = new Vector2(120, 95),
                 Scale = new Vector2(1.25f, 1.25f),
                 Rotation = 12.5f,
+                Origin = Anchor.BottomCentre,
             };
             original.HudAlpha.Value = 0.65f;
             original.HudVisible.Value = false;
@@ -97,6 +98,7 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(restored.Position, Is.EqualTo(new Vector2(120, 95)));
             Assert.That(restored.Scale, Is.EqualTo(new Vector2(1.25f, 1.25f)));
             Assert.That(restored.Rotation, Is.EqualTo(12.5f));
+            Assert.That(restored.Origin, Is.EqualTo(Anchor.BottomCentre));
             Assert.That(restored.HudAlpha.Value, Is.EqualTo(0.65f).Within(0.001f));
             Assert.That(restored.HudVisible.Value, Is.False);
             Assert.That(restored.CustomPropsJson.Value, Is.EqualTo("{\"mascot\":\"miku\"}"));
@@ -106,6 +108,7 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(applied.Position, Is.EqualTo(new Vector2(120, 95)));
             Assert.That(applied.Scale, Is.EqualTo(new Vector2(1.25f, 1.25f)));
             Assert.That(applied.Rotation, Is.EqualTo(12.5f));
+            Assert.That(applied.Origin, Is.EqualTo(Anchor.BottomCentre));
             Assert.That(applied.Alpha, Is.EqualTo(0.65f).Within(0.001f));
             Assert.That(applied.Visible, Is.False);
             Assert.That(applied.CustomPropsJson, Is.EqualTo("{\"mascot\":\"miku\"}"));

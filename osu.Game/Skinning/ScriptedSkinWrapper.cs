@@ -152,7 +152,8 @@ namespace osu.Game.Skinning
                         info.Rotation,
                         alpha,
                         visible,
-                        customProps));
+                        customProps,
+                        info.Origin));
                 }
                 catch
                 {
