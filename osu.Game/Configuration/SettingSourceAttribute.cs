@@ -117,7 +117,7 @@ namespace osu.Game.Configuration
     /// <summary>
     /// A settings entry whose metadata is supplied at runtime rather than through <see cref="SettingSourceAttribute"/>.
     /// </summary>
-    public readonly record struct RuntimeSetting(LocalisableString Label, LocalisableString Description, Bindable<string> Current, IReadOnlyList<string>? Options = null);
+    public readonly record struct RuntimeSetting(LocalisableString Label, LocalisableString Description, object Current, IReadOnlyList<string>? Options = null);
 
     /// <summary>
     /// Implemented by objects which contribute runtime-defined settings to <see cref="SettingSourceExtensions.CreateSettingsControls"/>.
@@ -144,129 +144,106 @@ namespace osu.Game.Configuration
 
                 object value = property.GetValue(entry.Target)!;
 
-                if (attr.SettingControlType != null)
-                {
-                    var controlType = attr.SettingControlType;
-                    if (controlType.EnumerateBaseTypes().All(t => !t.IsGenericType || t.GetGenericTypeDefinition() != typeof(SettingsItem<>)))
-                        throw new InvalidOperationException($"{nameof(SettingSourceAttribute)} had an unsupported custom control type ({controlType.ReadableName()})");
-
-                    var control = (Drawable)Activator.CreateInstance(controlType)!;
-                    controlType.GetProperty(nameof(SettingsItem<>.SettingSourceObject))?.SetValue(control, entry.Target);
-                    controlType.GetProperty(nameof(SettingsItem<>.LabelText))?.SetValue(control, attr.Label);
-                    controlType.GetProperty(nameof(SettingsItem<>.TooltipText))?.SetValue(control, attr.Description);
-                    controlType.GetProperty(nameof(SettingsItem<>.Current))?.SetValue(control, value);
-
-                    yield return control;
-
-                    continue;
-                }
-
-                switch (value)
-                {
-                    case BindableNumber<float> bNumber:
-                        yield return new SettingsSlider<float>
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bNumber,
-                            KeyboardStep = bNumber.Precision,
-                        };
-
-                        break;
-
-                    case BindableNumber<double> bNumber:
-                        yield return new SettingsSlider<double>
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bNumber,
-                            KeyboardStep = (float)bNumber.Precision,
-                        };
-
-                        break;
-
-                    case BindableNumber<int> bNumber:
-                        yield return new SettingsSlider<int>
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bNumber,
-                            KeyboardStep = bNumber.Precision,
-                        };
-
-                        break;
-
-                    case Bindable<bool> bBool:
-                        yield return new SettingsCheckbox
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bBool
-                        };
-
-                        break;
-
-                    case Bindable<string> bString:
-                        yield return new SettingsTextBox
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bString
-                        };
-
-                        break;
-
-                    case BindableColour4 bColour:
-                        yield return new SettingsColour
-                        {
-                            LabelText = attr.Label,
-                            TooltipText = attr.Description,
-                            Current = bColour
-                        };
-
-                        break;
-
-                    case IBindable bindable:
-                        var dropdownType = typeof(ModSettingsEnumDropdown<>).MakeGenericType(bindable.GetType().GetGenericArguments()[0]);
-                        var dropdown = (Drawable)Activator.CreateInstance(dropdownType)!;
-
-                        dropdownType.GetProperty(nameof(SettingsDropdown<>.LabelText))?.SetValue(dropdown, attr.Label);
-                        dropdownType.GetProperty(nameof(SettingsDropdown<>.TooltipText))?.SetValue(dropdown, attr.Description);
-                        dropdownType.GetProperty(nameof(SettingsDropdown<>.Current))?.SetValue(dropdown, bindable);
-
-                        yield return dropdown;
-
-                        break;
-
-                    default:
-                        throw new InvalidOperationException($"{nameof(SettingSourceAttribute)} was attached to an unsupported type ({value})");
-                }
+                yield return createSettingsControl(attr, value, entry.Target, settingOptions: null);
             }
 
             if (obj is IRuntimeSettingSource runtimeSource)
             {
                 foreach (var setting in runtimeSource.GetRuntimeSettings())
+                    yield return createSettingsControl(new SettingSourceAttribute(setting.Label.ToString(), setting.Description.ToString()), setting.Current, obj, setting.Options);
+            }
+        }
+
+        private static Drawable createSettingsControl(SettingSourceAttribute attr, object value, object settingSourceObject, IReadOnlyList<string>? settingOptions)
+        {
+            if (attr.SettingControlType != null)
+            {
+                var controlType = attr.SettingControlType;
+                if (controlType.EnumerateBaseTypes().All(t => !t.IsGenericType || t.GetGenericTypeDefinition() != typeof(SettingsItem<>)))
+                    throw new InvalidOperationException($"{nameof(SettingSourceAttribute)} had an unsupported custom control type ({controlType.ReadableName()})");
+
+                var control = (Drawable)Activator.CreateInstance(controlType)!;
+                controlType.GetProperty(nameof(SettingsItem<>.SettingSourceObject))?.SetValue(control, settingSourceObject);
+                controlType.GetProperty(nameof(SettingsItem<>.LabelText))?.SetValue(control, attr.Label);
+                controlType.GetProperty(nameof(SettingsItem<>.TooltipText))?.SetValue(control, attr.Description);
+                controlType.GetProperty(nameof(SettingsItem<>.Current))?.SetValue(control, value);
+                return control;
+            }
+
+            if (settingOptions is { Count: > 0 } && value is Bindable<string> stringBindable)
+            {
+                return new SettingsDropdown<string>
                 {
-                    if (setting.Options is { Count: > 0 })
+                    LabelText = attr.Label,
+                    TooltipText = attr.Description,
+                    Items = settingOptions,
+                    Current = stringBindable,
+                };
+            }
+
+            switch (value)
+            {
+                case BindableNumber<float> bNumber:
+                    return new SettingsSlider<float>
                     {
-                        yield return new SettingsDropdown<string>
-                        {
-                            LabelText = setting.Label,
-                            TooltipText = setting.Description,
-                            Items = setting.Options,
-                            Current = setting.Current,
-                        };
-                    }
-                    else
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bNumber,
+                        KeyboardStep = bNumber.Precision,
+                    };
+
+                case BindableNumber<double> bNumber:
+                    return new SettingsSlider<double>
                     {
-                        yield return new SettingsTextBox
-                        {
-                            LabelText = setting.Label,
-                            TooltipText = setting.Description,
-                            Current = setting.Current,
-                        };
-                    }
-                }
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bNumber,
+                        KeyboardStep = (float)bNumber.Precision,
+                    };
+
+                case BindableNumber<int> bNumber:
+                    return new SettingsSlider<int>
+                    {
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bNumber,
+                        KeyboardStep = bNumber.Precision,
+                    };
+
+                case Bindable<bool> bBool:
+                    return new SettingsCheckbox
+                    {
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bBool
+                    };
+
+                case Bindable<string> bString:
+                    return new SettingsTextBox
+                    {
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bString
+                    };
+
+                case BindableColour4 bColour:
+                    return new SettingsColour
+                    {
+                        LabelText = attr.Label,
+                        TooltipText = attr.Description,
+                        Current = bColour
+                    };
+
+                case IBindable bindable:
+                    var dropdownType = typeof(ModSettingsEnumDropdown<>).MakeGenericType(bindable.GetType().GetGenericArguments()[0]);
+                    var dropdown = (Drawable)Activator.CreateInstance(dropdownType)!;
+                    dropdownType.GetProperty(nameof(SettingsDropdown<>.LabelText))?.SetValue(dropdown, attr.Label);
+                    dropdownType.GetProperty(nameof(SettingsDropdown<>.TooltipText))?.SetValue(dropdown, attr.Description);
+                    dropdownType.GetProperty(nameof(SettingsDropdown<>.Current))?.SetValue(dropdown, bindable);
+                    return dropdown;
+
+                default:
+                    throw new InvalidOperationException($"{nameof(SettingSourceAttribute)} was attached to an unsupported type ({value})");
             }
         }
 

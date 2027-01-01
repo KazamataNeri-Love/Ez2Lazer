@@ -16,11 +16,19 @@ using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Overlays.Settings;
 using osu.Game.Skinning;
+using osu.Game.Utils;
 using osuTK;
 using osuTK.Graphics;
 
 namespace osu.Game.EzOsuGame.ScriptedSkin
 {
+    public enum ScriptedHudLayoutSource
+    {
+        Any,
+        Ez,
+        Skin,
+    }
+
     /// <summary>
     /// Describes an editable HUD region exposed by a scripted skin (<c>.csx</c>) to the Ez HUD editor.
     /// </summary>
@@ -29,7 +37,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         string DisplayName,
         Vector2 DefaultPosition,
         Vector2 DefaultSize,
-        GlobalSkinnableContainers Target = GlobalSkinnableContainers.SongSelect);
+        GlobalSkinnableContainers Target = GlobalSkinnableContainers.SongSelect,
+        string? RulesetShortName = null,
+        string? LayoutFile = null,
+        ScriptedHudLayoutSource Source = ScriptedHudLayoutSource.Any);
 
     /// <summary>
     /// Live transform and property snapshot pushed from a <see cref="ScriptedHudComponentHost"/>
@@ -42,8 +53,13 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         float Alpha,
         bool Visible,
         string CustomPropsJson,
-        Anchor Origin = Anchor.TopLeft,
-        Vector2? NormalizedOffset = null);
+        Anchor Origin = Anchor.TopLeft)
+    {
+        /// <summary>
+        /// Legacy compatibility value. New hosts should persist only <see cref="Position"/>.
+        /// </summary>
+        public Vector2? NormalizedOffset { get; init; }
+    }
 
     /// <summary>
     /// Describes a dynamic configurable property exposed by a scripted HUD component inside the Ez HUD editor.
@@ -53,7 +69,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         string Key,
         string Label,
         string Description,
-        string DefaultValue,
+        object DefaultValue,
         IReadOnlyList<string>? Options = null);
 
     /// <summary>
@@ -65,11 +81,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
     {
         IReadOnlyList<ScriptedHudComponentDescriptor> GetEditableHudComponents();
 
-        void ApplyHudHostTransform(string componentId, ScriptedHudComponentTransform transform);
+        void ApplyHudHostTransform(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source, ScriptedHudComponentTransform transform);
 
-        void ResetHudHostTransform(string componentId);
+        void ResetHudHostTransform(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source);
 
-        IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId)
+        IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source)
             => Array.Empty<ScriptedHudPropertyDescriptor>();
     }
 
@@ -125,7 +141,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                 Changed?.Invoke();
         }
 
-        public static IReadOnlyList<ScriptedHudComponentDescriptor> GetDescriptors(GlobalSkinnableContainers target)
+        public static IReadOnlyList<ScriptedHudComponentDescriptor> GetDescriptors(GlobalSkinnableContainerLookup lookup, string? layoutFile = null, ScriptedHudLayoutSource source = ScriptedHudLayoutSource.Any)
         {
             var result = new List<ScriptedHudComponentDescriptor>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -147,7 +163,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     for (int j = 0; j < list.Count; j++)
                     {
                         var desc = list[j];
-                        if (desc.Target != target || string.IsNullOrWhiteSpace(desc.Id))
+                        if (!matches(desc, lookup, layoutFile, source) || string.IsNullOrWhiteSpace(desc.Id))
                             continue;
 
                         if (seen.Add(desc.Id))
@@ -159,7 +175,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             return result;
         }
 
-        public static bool TryGetDescriptor(string componentId, out ScriptedHudComponentDescriptor descriptor)
+        public static bool TryGetDescriptor(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source, out ScriptedHudComponentDescriptor descriptor)
         {
             if (string.IsNullOrWhiteSpace(componentId))
             {
@@ -183,7 +199,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
 
                     for (int j = 0; j < list.Count; j++)
                     {
-                        if (string.Equals(list[j].Id, componentId, StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(list[j].Id, componentId, StringComparison.OrdinalIgnoreCase)
+                            && matches(list[j], target, rulesetShortName, layoutFile, source))
                         {
                             descriptor = list[j];
                             return true;
@@ -196,7 +213,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             return false;
         }
 
-        public static bool TryGetActiveProvider(string componentId, out IScriptedHudProvider? provider)
+        public static bool TryGetActiveProvider(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source, out IScriptedHudProvider? provider)
         {
             if (string.IsNullOrWhiteSpace(componentId))
             {
@@ -214,7 +231,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                         var list = candidate.GetEditableHudComponents();
                         for (int j = 0; j < list.Count; j++)
                         {
-                            if (string.Equals(list[j].Id, componentId, StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(list[j].Id, componentId, StringComparison.OrdinalIgnoreCase)
+                                && matches(list[j], target, rulesetShortName, layoutFile, source))
                             {
                                 provider = candidate;
                                 return true;
@@ -231,13 +249,13 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             return false;
         }
 
-        internal static void NotifyTransform(string componentId, ScriptedHudComponentTransform transform)
+        internal static void NotifyTransform(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source, ScriptedHudComponentTransform transform)
         {
-            if (TryGetActiveProvider(componentId, out var provider) && provider != null)
+            if (TryGetActiveProvider(componentId, target, rulesetShortName, layoutFile, source, out var provider) && provider != null)
             {
                 try
                 {
-                    provider.ApplyHudHostTransform(componentId, transform);
+                    provider.ApplyHudHostTransform(componentId, target, rulesetShortName, layoutFile, source, transform);
                 }
                 catch
                 {
@@ -245,18 +263,51 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             }
         }
 
-        internal static void NotifyReset(string componentId)
+        internal static void NotifyReset(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source)
         {
-            if (TryGetActiveProvider(componentId, out var provider) && provider != null)
+            if (TryGetActiveProvider(componentId, target, rulesetShortName, layoutFile, source, out var provider) && provider != null)
             {
                 try
                 {
-                    provider.ResetHudHostTransform(componentId);
+                    provider.ResetHudHostTransform(componentId, target, rulesetShortName, layoutFile, source);
                 }
                 catch
                 {
                 }
             }
+        }
+
+        private static bool matches(ScriptedHudComponentDescriptor descriptor, GlobalSkinnableContainerLookup lookup, string? layoutFile, ScriptedHudLayoutSource source)
+            => matches(descriptor, lookup.Lookup, lookup.Ruleset?.ShortName, layoutFile, source);
+
+        private static bool matches(ScriptedHudComponentDescriptor descriptor, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source)
+            => descriptor.Target == target
+               && string.Equals(normaliseRuleset(descriptor.RulesetShortName), normaliseRuleset(rulesetShortName), StringComparison.OrdinalIgnoreCase)
+               && string.Equals(normaliseLayoutFile(descriptor.LayoutFile, target), normaliseLayoutFile(layoutFile, target), StringComparison.OrdinalIgnoreCase)
+               && (descriptor.Source == ScriptedHudLayoutSource.Any || descriptor.Source == source);
+
+        private static string? normaliseRuleset(string? shortName)
+            => string.IsNullOrWhiteSpace(shortName) ? null : shortName.Trim();
+
+        private static string? normaliseLayoutFile(string? layoutFile, GlobalSkinnableContainers target)
+        {
+            if (string.IsNullOrWhiteSpace(layoutFile))
+                return null;
+
+            string file = layoutFile.Trim();
+            string? defaultFile = target switch
+            {
+                GlobalSkinnableContainers.SongSelect => EzLayoutFiles.SONG_SELECT,
+                GlobalSkinnableContainers.MainHUDComponents => EzLayoutFiles.MAIN_HUD,
+                GlobalSkinnableContainers.Playfield => EzLayoutFiles.PLAYFIELD,
+                GlobalSkinnableContainers.Background => EzLayoutFiles.BACKGROUND,
+                GlobalSkinnableContainers.Results => EzLayoutFiles.RESULTS,
+                GlobalSkinnableContainers.MusicPlayer => EzLayoutFiles.MUSIC_PLAYER,
+                GlobalSkinnableContainers.GlobalBackground => EzLayoutFiles.GLOBAL_BACKGROUND,
+                _ => null,
+            };
+
+            return string.Equals(file, defaultFile, StringComparison.OrdinalIgnoreCase) ? null : file;
         }
     }
 
@@ -273,12 +324,24 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
 
         public bool UsesFixedAnchor { get; set; } = true;
 
-        public GlobalSkinnableContainers LayoutTarget => GlobalSkinnableContainers.SongSelect;
+        public GlobalSkinnableContainers LayoutTarget => Target.Value;
 
-        [SettingSource("Component ID", "Scripted HUD component identifier exposed by the active .csx skin.")]
+        [SettingSource("Layout Target", "Native skin layout target containing this scripted HUD component.", HideFromControls = true)]
+        public Bindable<GlobalSkinnableContainers> Target { get; } = new Bindable<GlobalSkinnableContainers>(GlobalSkinnableContainers.SongSelect);
+
+        [SettingSource("Ruleset Scope", "Optional ruleset scope for this scripted HUD component.", HideFromControls = true)]
+        public Bindable<string> RulesetShortName { get; } = new Bindable<string>(string.Empty);
+
+        [SettingSource("Layout File", "Optional custom native layout file containing this component.", HideFromControls = true)]
+        public Bindable<string> LayoutFile { get; } = new Bindable<string>(string.Empty);
+
+        [SettingSource("Layout Source", "Native layout store containing this component.", HideFromControls = true)]
+        public Bindable<ScriptedHudLayoutSource> LayoutSource { get; } = new Bindable<ScriptedHudLayoutSource>(ScriptedHudLayoutSource.Any);
+
+        [SettingSource("Component ID", "Scripted HUD component identifier exposed by the active .csx skin.", HideFromControls = true)]
         public Bindable<string> ComponentId { get; } = new Bindable<string>(string.Empty);
 
-        [SettingSource("Display Name", "Optional label shown for this scripted HUD proxy.")]
+        [SettingSource("Display Name", "Optional label shown for this scripted HUD proxy.", HideFromControls = true)]
         public Bindable<string> DisplayName { get; } = new Bindable<string>(string.Empty);
 
         [SettingSource("HUD Alpha", "Opacity applied to the linked scripted HUD component.")]
@@ -295,13 +358,9 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         [SettingSource(custom_props_label, custom_props_description, HideFromControls = true)]
         public Bindable<string> CustomPropsJson { get; } = new Bindable<string>(string.Empty);
 
-        [SettingSource("Normalized Offset X", "Internal normalized horizontal layout offset relative to the provider descriptor.", HideFromControls = true)]
-        public BindableFloat NormalizedOffsetX { get; } = new BindableFloat();
-
-        [SettingSource("Normalized Offset Y", "Internal normalized vertical layout offset relative to the provider descriptor.", HideFromControls = true)]
-        public BindableFloat NormalizedOffsetY { get; } = new BindableFloat();
-
         public bool IsLibraryPreview { get; internal set; }
+
+        internal bool SkipProviderResetOnDispose { get; set; }
 
         private OsuSpriteText? labelText;
 
@@ -313,6 +372,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         private Anchor lastOrigin;
         private string lastProps = string.Empty;
         private string lastComponentId = string.Empty;
+        private GlobalSkinnableContainers lastTarget;
+        private string lastRulesetShortName = string.Empty;
+        private string lastLayoutFile = string.Empty;
+        private ScriptedHudLayoutSource lastLayoutSource;
         private IScriptedHudProvider? lastProvider;
         private bool hasPushed;
 
@@ -326,6 +389,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         {
             ComponentId.Value = descriptor.Id;
             DisplayName.Value = descriptor.DisplayName;
+            Target.Value = descriptor.Target;
+            RulesetShortName.Value = descriptor.RulesetShortName ?? string.Empty;
+            LayoutFile.Value = descriptor.LayoutFile ?? string.Empty;
+            LayoutSource.Value = descriptor.Source;
             Position = descriptor.DefaultPosition;
             Size = descriptor.DefaultSize;
             Anchor = Anchor.TopLeft;
@@ -345,16 +412,6 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         internal void ApplyDescriptorGeometry(ScriptedHudComponentDescriptor descriptor)
         {
             Size = descriptor.DefaultSize;
-            Position = descriptor.DefaultPosition + new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value) * descriptor.DefaultSize;
-        }
-
-        private void captureNormalizedOffset(ScriptedHudComponentDescriptor descriptor)
-        {
-            if (descriptor.DefaultSize.X <= 0.01f || descriptor.DefaultSize.Y <= 0.01f)
-                return;
-
-            NormalizedOffsetX.Value = (Position.X - descriptor.DefaultPosition.X) / descriptor.DefaultSize.X;
-            NormalizedOffsetY.Value = (Position.Y - descriptor.DefaultPosition.Y) / descriptor.DefaultSize.Y;
         }
 
         [BackgroundDependencyLoader]
@@ -416,7 +473,7 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             if (!IsLibraryPreview && !string.IsNullOrEmpty(lastComponentId)
                 && !string.Equals(lastComponentId, e.NewValue, StringComparison.OrdinalIgnoreCase))
             {
-                ScriptedHudComponentRegistry.NotifyReset(lastComponentId);
+                ScriptedHudComponentRegistry.NotifyReset(lastComponentId, lastTarget, lastRulesetShortName, lastLayoutFile, lastLayoutSource);
             }
 
             updateLabel();
@@ -447,6 +504,18 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         /// </summary>
         public void SyncToProvider() => pushTransformIfChanged(force: true);
 
+        internal void ApplyToProvider(IScriptedHudProvider provider)
+        {
+            string id = ComponentId.Value?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(id))
+                return;
+
+            provider.ApplyHudHostTransform(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value, createTransform());
+        }
+
+        private ScriptedHudComponentTransform createTransform()
+            => new ScriptedHudComponentTransform(Position, Scale, Rotation, HudAlpha.Value, HudVisible.Value, CustomPropsJson.Value ?? string.Empty, Origin);
+
         /// <summary>
         /// Exposes provider-declared properties through the standard settings-control pipeline.
         /// When the provider declares no structured properties, falls back to editing the raw JSON.
@@ -456,13 +525,13 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             string id = ComponentId.Value?.Trim() ?? string.Empty;
 
             if (!string.IsNullOrEmpty(id)
-                && ScriptedHudComponentRegistry.TryGetActiveProvider(id, out var provider)
+                && ScriptedHudComponentRegistry.TryGetActiveProvider(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value, out var provider)
                 && provider != null)
             {
                 IReadOnlyList<ScriptedHudPropertyDescriptor> props;
                 try
                 {
-                    props = provider.GetHudComponentProperties(id);
+                    props = provider.GetHudComponentProperties(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value);
                 }
                 catch
                 {
@@ -478,17 +547,20 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                     if (string.IsNullOrWhiteSpace(prop.Key))
                         continue;
 
-                    string initial = currentValues.TryGetValue(prop.Key, out string? existing) && existing != null
-                        ? existing
-                        : (prop.DefaultValue ?? string.Empty);
-
-                    IReadOnlyList<string>? options = null;
-                    if (prop.Options is { Count: > 0 } sourceOptions)
-                        options = SettingSourceExtensions.BuildDropdownItems(sourceOptions, ref initial);
+                    object initial = currentValues.TryGetValue(prop.Key, out string? existing) && existing != null
+                        ? coerceRuntimeSettingValue(existing, prop.DefaultValue)
+                        : prop.DefaultValue;
+                    IReadOnlyList<string>? options = prop.Options;
+                    if (options is { Count: > 0 } sourceOptions && initial is string current)
+                    {
+                        List<string> normalizedOptions = SettingSourceExtensions.BuildDropdownItems(sourceOptions, ref current);
+                        initial = current;
+                        options = normalizedOptions;
+                    }
 
                     string capturedKey = prop.Key;
-                    var bindable = new Bindable<string>(initial);
-                    bindable.BindValueChanged(e => updateCustomPropValue(capturedKey, e.NewValue ?? string.Empty));
+                    IBindable bindable = createRuntimeBindable(initial);
+                    bindRuntimeBindable(bindable, () => updateCustomPropValue(capturedKey, bindable));
 
                     emittedAny = true;
                     yield return new RuntimeSetting(prop.Label, prop.Description, bindable, options);
@@ -499,6 +571,64 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             }
 
             yield return new RuntimeSetting(custom_props_label, custom_props_description, CustomPropsJson);
+        }
+
+        private static IBindable createRuntimeBindable(object value)
+        {
+            return value switch
+            {
+                float f => new BindableFloat(f),
+                double d => new BindableDouble(d),
+                int i => new BindableInt(i),
+                bool b => new BindableBool(b),
+                Colour4 colour => new BindableColour4(colour),
+                _ => new Bindable<string>(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty),
+            };
+        }
+
+        private static object coerceRuntimeSettingValue(string value, object defaultValue)
+        {
+            try
+            {
+                return defaultValue switch
+                {
+                    float => float.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+                    double => double.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+                    int => int.Parse(value, System.Globalization.CultureInfo.InvariantCulture),
+                    bool => bool.Parse(value),
+                    Colour4 => Colour4.FromHex(value),
+                    _ => value,
+                };
+            }
+            catch
+            {
+                return defaultValue;
+            }
+        }
+
+        private static void bindRuntimeBindable(IBindable bindable, Action changed)
+        {
+            switch (bindable)
+            {
+                case BindableNumber<float> f:
+                    f.BindValueChanged(_ => changed());
+                    break;
+                case BindableNumber<double> d:
+                    d.BindValueChanged(_ => changed());
+                    break;
+                case BindableNumber<int> i:
+                    i.BindValueChanged(_ => changed());
+                    break;
+                case BindableColour4 colour:
+                    colour.BindValueChanged(_ => changed());
+                    break;
+                case Bindable<bool> b:
+                    b.BindValueChanged(_ => changed());
+                    break;
+                case Bindable<string> s:
+                    s.BindValueChanged(_ => changed());
+                    break;
+            }
         }
 
         private static Dictionary<string, string> parseCustomPropsDict(string? json)
@@ -519,10 +649,13 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             }
         }
 
-        private void updateCustomPropValue(string key, string value)
+        private void updateCustomPropValue(string key, IBindable bindable)
         {
             var dict = parseCustomPropsDict(CustomPropsJson.Value);
-            dict[key] = value;
+            object value = BindableValueAccessor.GetValue(bindable);
+            dict[key] = value is Colour4 colour
+                ? colour.ToHex()
+                : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
             CustomPropsJson.Value = System.Text.Json.JsonSerializer.Serialize(dict);
             pushTransformIfChanged(force: true);
         }
@@ -536,13 +669,17 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             if (string.IsNullOrEmpty(id))
                 return;
 
-            ScriptedHudComponentRegistry.TryGetActiveProvider(id, out var provider);
+            ScriptedHudComponentRegistry.TryGetActiveProvider(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value, out var provider);
             bool providerChanged = !ReferenceEquals(provider, lastProvider);
 
             string props = CustomPropsJson.Value ?? string.Empty;
             bool changed = force
                            || !hasPushed
                            || providerChanged
+                           || Target.Value != lastTarget
+                           || !string.Equals(RulesetShortName.Value, lastRulesetShortName, StringComparison.OrdinalIgnoreCase)
+                           || !string.Equals(LayoutFile.Value, lastLayoutFile, StringComparison.OrdinalIgnoreCase)
+                           || LayoutSource.Value != lastLayoutSource
                            || !string.Equals(lastComponentId, id, StringComparison.OrdinalIgnoreCase)
                            || Position != lastPosition
                            || Scale != lastScale
@@ -556,6 +693,10 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
                 return;
 
             lastComponentId = id;
+            lastTarget = Target.Value;
+            lastRulesetShortName = RulesetShortName.Value ?? string.Empty;
+            lastLayoutFile = LayoutFile.Value ?? string.Empty;
+            lastLayoutSource = LayoutSource.Value;
             lastProvider = provider;
             lastPosition = Position;
             lastScale = Scale;
@@ -566,34 +707,18 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
             lastProps = props;
             hasPushed = true;
 
-            Vector2? normalizedOffset = null;
-            if (ScriptedHudComponentRegistry.TryGetDescriptor(id, out var currentDescriptor))
-            {
-                captureNormalizedOffset(currentDescriptor);
-                normalizedOffset = new Vector2(NormalizedOffsetX.Value, NormalizedOffsetY.Value);
-            }
-
             if (provider != null)
             {
-                provider.ApplyHudHostTransform(id, new ScriptedHudComponentTransform(
-                    Position,
-                    Scale,
-                    Rotation,
-                    HudAlpha.Value,
-                    HudVisible.Value,
-                    props,
-                    Origin,
-                    normalizedOffset));
+                provider.ApplyHudHostTransform(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value, createTransform());
 
                 // Re-query descriptor size after applying props (e.g. switching Mascot/QPro image)
                 // so the editor selection box always hugs the real aspect-fitted image.
-                if (ScriptedHudComponentRegistry.TryGetDescriptor(id, out var updatedDesc)
+                if (ScriptedHudComponentRegistry.TryGetDescriptor(id, Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value, out var updatedDesc)
                     && updatedDesc.DefaultSize.X > 1f
                     && updatedDesc.DefaultSize.Y > 1f
                     && (Math.Abs(Size.X - updatedDesc.DefaultSize.X) > 0.5f || Math.Abs(Size.Y - updatedDesc.DefaultSize.Y) > 0.5f))
                 {
                     Size = updatedDesc.DefaultSize;
-                    captureNormalizedOffset(updatedDesc);
                 }
             }
         }
@@ -602,8 +727,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         {
             ScriptedHudComponentRegistry.Changed -= onRegistryChanged;
 
-            if (isDisposing && !IsLibraryPreview && !string.IsNullOrWhiteSpace(ComponentId.Value))
-                ScriptedHudComponentRegistry.NotifyReset(ComponentId.Value.Trim());
+            if (isDisposing && !IsLibraryPreview && !SkipProviderResetOnDispose && !string.IsNullOrWhiteSpace(ComponentId.Value))
+                ScriptedHudComponentRegistry.NotifyReset(ComponentId.Value.Trim(), Target.Value, RulesetShortName.Value, LayoutFile.Value, LayoutSource.Value);
 
             base.Dispose(isDisposing);
         }
