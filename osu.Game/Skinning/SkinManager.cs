@@ -81,6 +81,26 @@ namespace osu.Game.Skinning
 
         public readonly Bindable<Skin> CurrentSkin = new Bindable<Skin>();
 
+        /// <summary>
+        /// Whether <see cref="CurrentSkin"/> is the skin selected by <see cref="CurrentSkinInfo"/>.
+        /// Scripted skins load asynchronously and may briefly expose a fallback instance.
+        /// </summary>
+        public bool IsCurrentSkinReady
+        {
+            get
+            {
+                Skin current = CurrentSkin.Value;
+
+                if (current == null)
+                    return false;
+
+                if (!CurrentSkinInfo.Value.PerformRead(isScriptedSkin))
+                    return true;
+
+                return current is ScriptedSkinWrapper && current.SkinInfo.Value.ID == CurrentSkinInfo.Value.ID;
+            }
+        }
+
         public readonly Bindable<Live<SkinInfo>> CurrentSkinInfo = new Bindable<Live<SkinInfo>>(ArgonSkin.CreateInfo().ToLiveUnmanaged());
 
         private readonly SkinImporter skinImporter;
@@ -234,6 +254,10 @@ namespace osu.Game.Skinning
             EzLegacySkinFolders.BindRoot(storage);
             RefreshLegacySkinCatalog();
             startLegacyFolderWatch();
+
+            // Config restore runs before LoadComplete, so the directory catalog must already be queryable.
+            if (ScriptedSkinsEnabled)
+                BeginScriptedSkinCatalogRefresh();
         }
 
         /// <summary>
@@ -395,6 +419,7 @@ namespace osu.Game.Skinning
             lock (scriptedCatalogLock)
                 scriptedSkinCatalog = scanScriptedSkinDirectories();
 
+            ensureCurrentScriptedSkinStillAvailable();
             scheduler.Add(() => ScriptedSkinsCatalogUpdated?.Invoke());
         }
 
@@ -455,7 +480,10 @@ namespace osu.Game.Skinning
             string scriptPath = getScriptPath(skinInfo);
 
             if (string.IsNullOrEmpty(scriptPath))
+            {
+                fallbackFromUnavailableScriptedSkin(skinInfo.ID);
                 return trianglesSkin;
+            }
 
             beginScriptedSkinLoad(skinInfo, scriptPath);
             return getScriptedSkinLoadingFallback();
@@ -500,6 +528,8 @@ namespace osu.Game.Skinning
 
                 if (task.Exception != null)
                     Logger.Log($"Failed to load scripted skin '{skinInfo.Name}': {task.Exception.GetBaseException().Message}", LoggingTarget.Runtime, LogLevel.Error);
+
+                fallbackFromUnavailableScriptedSkin(skinInfo.ID);
             }, TaskScheduler.Default);
         }
 
@@ -971,6 +1001,15 @@ namespace osu.Game.Skinning
                 }
             }
 
+            lock (scriptedCatalogLock)
+            {
+                foreach (Live<SkinInfo> skin in scriptedSkinCatalog)
+                {
+                    if (skin.PerformRead(predicate))
+                        return skin;
+                }
+            }
+
             return null;
         }
 
@@ -1297,6 +1336,32 @@ namespace osu.Game.Skinning
                 scheduler.Add(BeginScriptedSkinCatalogRefresh);
 
             return reloaded;
+        }
+
+        private void ensureCurrentScriptedSkinStillAvailable()
+        {
+            var current = CurrentSkinInfo.Value;
+
+            if (!current.PerformRead(ScriptedSkinSupport.IsScriptedSkin))
+                return;
+
+            Guid currentId = current.ID;
+            bool present;
+
+            lock (scriptedCatalogLock)
+                present = scriptedSkinCatalog.Any(s => s.ID == currentId);
+
+            if (!present)
+                fallbackFromUnavailableScriptedSkin(currentId);
+        }
+
+        private void fallbackFromUnavailableScriptedSkin(Guid skinId)
+        {
+            scheduler.Add(() =>
+            {
+                if (CurrentSkinInfo.Value.ID == skinId)
+                    CurrentSkinInfo.Value = trianglesSkin.SkinInfo;
+            });
         }
 
         private static string findPrimaryScriptPath(string scriptDirectory) => ScriptedSkinSupport.FindPrimaryScriptPath(scriptDirectory);

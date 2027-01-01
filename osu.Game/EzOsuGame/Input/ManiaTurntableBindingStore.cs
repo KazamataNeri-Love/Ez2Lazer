@@ -26,7 +26,7 @@ namespace osu.Game.EzOsuGame.Input
         public JoystickButton Button { get; }
         public string DeviceName { get; }
 
-        public bool IsEmpty => string.IsNullOrEmpty(DeviceKey) || Button == 0;
+        public bool IsEmpty => string.IsNullOrEmpty(DeviceKey);
 
         public ControllerButtonBinding(string deviceKey, JoystickButton button, string deviceName = "")
         {
@@ -112,7 +112,8 @@ namespace osu.Game.EzOsuGame.Input
 
         public override bool Equals(object? obj) => obj is ControllerButtonBinding other && Equals(other);
 
-        public override int GetHashCode() => HashCode.Combine(DeviceKey.ToLowerInvariant(), (int)Button);
+        public override int GetHashCode() =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(DeviceKey ?? string.Empty), (int)Button);
     }
 
     /// <summary>

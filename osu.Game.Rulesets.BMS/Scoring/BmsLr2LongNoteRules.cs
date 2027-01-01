@@ -1,6 +1,8 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using osu.Game.EzOsuGame.Configuration;
+using osu.Game.Rulesets.BMS.Configuration;
 using osu.Game.Rulesets.BMS.Objects;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Rulesets.Scoring;
@@ -11,6 +13,11 @@ namespace osu.Game.Rulesets.BMS.Scoring
     /// Outcome of evaluating a key press against an LR2 long note head.
     /// </summary>
     public readonly record struct BmsLr2LongNoteHeadOutcome(bool StartsHold, HitResult HeadResult, bool IsEmptyPoor);
+
+    /// <summary>
+    /// Outcome of evaluating a key press against a CN / HCN head.
+    /// </summary>
+    public readonly record struct BmsChargeHeadOutcome(bool ConsumesHead, bool StartsHold, HitResult HeadResult, bool IsEmptyPoor);
 
     /// <summary>
     /// LR2 classic long-note (<c>LNTYPE_LONGNOTE</c>) judgement and scoring semantics,
@@ -39,13 +46,9 @@ namespace osu.Game.Rulesets.BMS.Scoring
             if (result == HitResult.Meh && headTimeOffset < 0)
                 return new BmsLr2LongNoteHeadOutcome(StartsHold: true, HeadResult: HitResult.Meh, IsEmptyPoor: false);
 
-            // Early press outside BAD but inside empty-POOR recognition window emits KPOOR without consuming the LN.
-            if (headTimeOffset < 0)
-            {
-                double emptyPoorEarly = headWindows.WindowFor(HitResult.Poor, isEarly: true);
-                if (Math.Abs(headTimeOffset) < emptyPoorEarly)
-                    return new BmsLr2LongNoteHeadOutcome(StartsHold: false, HeadResult: HitResult.Poor, IsEmptyPoor: true);
-            }
+            // Early press outside BAD but inside empty-POOR recognition window emits empty POOR without consuming the LN.
+            if (isEarlyEmptyPoor(headWindows, headTimeOffset))
+                return new BmsLr2LongNoteHeadOutcome(StartsHold: false, HeadResult: HitResult.Poor, IsEmptyPoor: true);
 
             return new BmsLr2LongNoteHeadOutcome(StartsHold: false, HeadResult: HitResult.None, IsEmptyPoor: false);
         }
@@ -71,6 +74,52 @@ namespace osu.Game.Rulesets.BMS.Scoring
             return WorseOf(normaliseHeadResult(headResult), releaseResult);
         }
 
+        /// <summary>
+        /// Evaluates a key press on a CN / HCN head under LR2 or IIDX semantics.
+        /// Under IIDX, a head BAD consumes the head and breaks combo without enabling normal tail judgement.
+        /// Under LR2, early BAD starts the hold while late BAD is ignored.
+        /// </summary>
+        public static BmsChargeHeadOutcome EvaluateChargeHeadPress(BmsHitWindows headWindows, double headTimeOffset, BmsPlayMode playMode)
+        {
+            HitResult result = headWindows.ResultFor(headTimeOffset);
+
+            if (result is HitResult.Perfect or HitResult.Great or HitResult.Good)
+                return new BmsChargeHeadOutcome(ConsumesHead: true, StartsHold: true, HeadResult: result, IsEmptyPoor: false);
+
+            if (result == HitResult.Meh)
+            {
+                if (playMode == BmsPlayMode.IIDX)
+                    return new BmsChargeHeadOutcome(ConsumesHead: true, StartsHold: false, HeadResult: HitResult.Meh, IsEmptyPoor: false);
+
+                if (headTimeOffset < 0)
+                    return new BmsChargeHeadOutcome(ConsumesHead: true, StartsHold: true, HeadResult: HitResult.Meh, IsEmptyPoor: false);
+
+                return new BmsChargeHeadOutcome(ConsumesHead: false, StartsHold: false, HeadResult: HitResult.None, IsEmptyPoor: false);
+            }
+
+            if (isEarlyEmptyPoor(headWindows, headTimeOffset))
+                return new BmsChargeHeadOutcome(ConsumesHead: false, StartsHold: false, HeadResult: HitResult.Poor, IsEmptyPoor: true);
+
+            return new BmsChargeHeadOutcome(ConsumesHead: false, StartsHold: false, HeadResult: HitResult.None, IsEmptyPoor: false);
+        }
+
+        /// <summary>
+        /// Evaluates an independent CN / HCN tail release judgement (not merged with head).
+        /// Inside the good release window upgrades to Perfect; inside BAD settles as Meh; earlier settles as Miss (POOR).
+        /// </summary>
+        public static HitResult EvaluateChargeTailRelease(BmsHitWindows tailWindows, double releaseTimeOffset)
+        {
+            HitResult releaseResult = tailWindows.ResultFor(releaseTimeOffset);
+
+            if (releaseResult is HitResult.Perfect or HitResult.Great or HitResult.Good)
+                return HitResult.Perfect;
+
+            if (releaseResult == HitResult.Meh)
+                return HitResult.Meh;
+
+            return HitResult.Miss;
+        }
+
         public static HitResult EvaluateHeadMiss() => HitResult.Miss;
 
         public static HitResult WorseOf(HitResult a, HitResult b) => severity(a) >= severity(b) ? a : b;
@@ -90,6 +139,18 @@ namespace osu.Game.Rulesets.BMS.Scoring
 
         public static bool CountsAsBp(HitResult result) => result is HitResult.Meh or HitResult.Miss or HitResult.Poor;
 
+        private static bool isEarlyEmptyPoor(BmsHitWindows headWindows, double headTimeOffset)
+        {
+            if (headTimeOffset >= 0)
+                return false;
+
+            if (headWindows.ActiveJudgeMode == EzEnumJudgeMode.IIDX_HD)
+                return BmsArcadeJudgeWindowProvider.IsEarlyEmptyPoor(headWindows.LaneKind, headTimeOffset, headWindows.TotalMultiplier);
+
+            double emptyPoorEarly = headWindows.WindowFor(HitResult.Poor, isEarly: true);
+            return Math.Abs(headTimeOffset) < emptyPoorEarly;
+        }
+
         private static HitResult normaliseHeadResult(HitResult headResult)
             => headResult is HitResult.Perfect or HitResult.Great or HitResult.Good or HitResult.Meh
                 ? headResult
@@ -101,7 +162,6 @@ namespace osu.Game.Rulesets.BMS.Scoring
             HitResult.Great => 1,
             HitResult.Good or HitResult.Ok => 2,
             HitResult.Meh => 3,
-            HitResult.Miss => 4,
             _ => 4,
         };
     }

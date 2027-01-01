@@ -21,6 +21,11 @@ namespace osu.Game.Rulesets.BMS.Objects
         public double Duration { get; set; }
 
         /// <summary>
+        /// Explicit chart long-note type (0 = unspecified / use player setting, 1 = LN, 2 = CN, 3 = HCN).
+        /// </summary>
+        public int ExplicitLnMode { get; set; }
+
+        /// <summary>
         /// The head of the hold note.
         /// </summary>
         public BMSHoldNoteHead? Head { get; private set; }
@@ -43,6 +48,8 @@ namespace osu.Game.Rulesets.BMS.Objects
             {
                 StartTime = StartTime,
                 Column = Column,
+                IsScratch = IsScratch,
+                IsDoublePlay = IsDoublePlay,
                 Samples = Samples,
                 Lr2JudgePercent = Lr2JudgePercent,
             });
@@ -51,6 +58,8 @@ namespace osu.Game.Rulesets.BMS.Objects
             {
                 StartTime = StartTime,
                 Column = Column,
+                IsScratch = IsScratch,
+                IsDoublePlay = IsDoublePlay,
                 Duration = Duration,
             });
 
@@ -58,6 +67,8 @@ namespace osu.Game.Rulesets.BMS.Objects
             {
                 StartTime = EndTime,
                 Column = Column,
+                IsScratch = IsScratch,
+                IsDoublePlay = IsDoublePlay,
                 Lr2JudgePercent = Lr2JudgePercent,
             });
         }
@@ -88,6 +99,11 @@ namespace osu.Game.Rulesets.BMS.Objects
         }
 
         public double Duration { get; set; }
+
+        /// <summary>
+        /// Explicit chart long-note type (0 = unspecified / use player setting, 1 = LN, 2 = CN, 3 = HCN).
+        /// </summary>
+        public int ExplicitLnMode { get; set; }
 
         public override Judgement CreateJudgement() => new IgnoreJudgement();
 

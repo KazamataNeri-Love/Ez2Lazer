@@ -52,7 +52,7 @@ namespace osu.Game.EzOsuGame.Input
 
         private Bindable<string> scratchAxisL = null!;
         private Bindable<string> scratchAxisR = null!;
-        private ManiaTurntableBindingStore turntableBindings = null!;
+        private ManiaTurntableBindingStore? turntableBindings;
 
         public static string ResolveDeviceKey(JoystickDeviceAxis axis) =>
             !string.IsNullOrEmpty(axis.DeviceKey) ? axis.DeviceKey
@@ -100,9 +100,14 @@ namespace osu.Game.EzOsuGame.Input
         /// </summary>
         private void updateContinuousAxes()
         {
+            ManiaTurntableBindingStore? currentTurntableBindings = turntableBindings;
+
+            if (currentTurntableBindings == null)
+                return;
+
             var sources = new[] { scratchAxisL.Value, scratchAxisR.Value }
                           .Select(ScratchAxisBinding.Parse)
-                          .Concat(turntableBindings.GetAllAxisBindings())
+                          .Concat(currentTurntableBindings.GetAllAxisBindings())
                           .Where(isValidAxis)
                           .Select(b => (JoystickAxisSource)b.AxisIndex)
                           .Distinct();
@@ -118,8 +123,8 @@ namespace osu.Game.EzOsuGame.Input
                 joystickHandler.DeviceButtonChanged -= onDeviceButtonChanged;
             }
 
-            if (isDisposing && turntableBindings != null)
-                turntableBindings.BindingsChanged -= updateContinuousAxes;
+            if (isDisposing && turntableBindings is { } currentTurntableBindings)
+                currentTurntableBindings.BindingsChanged -= updateContinuousAxes;
 
             base.Dispose(isDisposing);
         }
@@ -192,6 +197,32 @@ namespace osu.Game.EzOsuGame.Input
         internal void RegisterSampleForTesting(JoystickDeviceAxis axis) => recordAxis(axis, dispatchToScheduler: false);
 
         internal void EnqueueButtonForTesting(JoystickDeviceButton button) => onDeviceButtonChanged(button);
+
+        internal void DisconnectDeviceForTesting(string deviceKey) => onDeviceDisconnected(deviceKey);
+
+        private void onDeviceDisconnected(string deviceKey)
+        {
+            if (string.IsNullOrEmpty(deviceKey))
+                return;
+
+            namesByDevice.TryRemove(deviceKey, out _);
+
+            foreach (var entry in valuesByDevice)
+            {
+                if (string.Equals(entry.Key.deviceKey, deviceKey, StringComparison.OrdinalIgnoreCase))
+                    valuesByDevice.TryRemove(entry.Key, out _);
+            }
+
+            string baseGuid = JoystickDeviceIdentity.ExtractBaseGuid(deviceKey);
+
+            if (!string.IsNullOrEmpty(baseGuid) && devicesByBaseGuid.TryGetValue(baseGuid, out var set))
+            {
+                set.TryRemove(deviceKey, out _);
+
+                if (set.IsEmpty)
+                    devicesByBaseGuid.TryRemove(baseGuid, out _);
+            }
+        }
 
         private void onDeviceAxisChanged(JoystickDeviceAxis axis) => recordAxis(axis, dispatchToScheduler: true);
 

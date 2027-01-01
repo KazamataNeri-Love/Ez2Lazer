@@ -42,7 +42,6 @@ using osu.Game.Database;
 using osu.Game.EzOsuGame.Analysis;
 using osu.Game.EzOsuGame.Background.Pixiv;
 using osu.Game.EzOsuGame.Configuration;
-using osu.Game.EzOsuGame.Courses.Screens;
 using osu.Game.EzOsuGame.Edit;
 using osu.Game.EzOsuGame.Input;
 using osu.Game.EzOsuGame.Layout;
@@ -944,8 +943,8 @@ namespace osu.Game
             // which may not match the score, and thus crash.
             IEnumerable<Type> validScreens =
                 Beatmap.Value.BeatmapInfo.Equals(databasedBeatmap) && Ruleset.Value.Equals(databasedScore.ScoreInfo.Ruleset)
-                    ? new[] { typeof(SongSelect), typeof(DailyChallenge), typeof(CourseTrackResultsScreen), typeof(CourseResultsScreen), typeof(CourseHistoryScreen) }
-                    : new[] { typeof(CourseTrackResultsScreen), typeof(CourseResultsScreen), typeof(CourseHistoryScreen) };
+                    ? new[] { typeof(SongSelect), typeof(DailyChallenge) }
+                    : Array.Empty<Type>();
 
             PerformFromScreen(screen =>
             {

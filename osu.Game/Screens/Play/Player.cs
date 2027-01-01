@@ -34,6 +34,7 @@ using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.LocalProfile;
 using osu.Game.EzOsuGame.Performance;
 using osu.Game.EzOsuGame.Scoring;
+using osu.Game.EzOsuGame.WarmUp;
 using osu.Game.EzOsuGame.Scoring.Bonus;
 using osu.Game.EzOsuGame.Screens.Play;
 using osu.Game.EzOsuGame.Screens.Rotation;
@@ -77,6 +78,16 @@ namespace osu.Game.Screens.Play
         /// Raised after <see cref="StartGameplay"/> is called.
         /// </summary>
         public event Action OnGameplayStarted;
+
+        /// <summary>
+        /// Safety timeout for the first-present clock barrier. Gameplay still starts even if a draw never arrives.
+        /// </summary>
+        internal const double GAMEPLAY_PRESENT_TIMEOUT = 2000;
+
+        private bool gameplayStartPending;
+        private int gameplayPresentFrames;
+        private double gameplayPresentWaitStart;
+        private bool restoreAlwaysPresentAfterStart;
 
         public override bool AllowUserExit => false; // handled by HoldForMenuButton
 
@@ -425,7 +436,7 @@ namespace osu.Game.Screens.Play
             bool aspireBeatmap = gameplayMods.Any(m => m.Acronym == "ASP");
 
             // [Ez] 冻结当前全局游玩环境（JudgeMode 等）；必须先于 ApplyBeatmap 的全谱模拟。
-            ScoreProcessor.ApplyEzGameplayEnvironment(aspireBeatmap);
+            ApplyEzScoreProcessorEnvironment(aspireBeatmap);
             ScoreProcessor.Mods.Value = gameplayMods;
             ScoreProcessor.ApplyBeatmap(playableBeatmap);
 
@@ -445,12 +456,11 @@ namespace osu.Game.Screens.Play
             HealthProcessor = gameplayMods.OfType<IApplicableHealthProcessor>().FirstOrDefault()?.CreateHealthProcessor(playableBeatmap.HitObjects[0].StartTime);
             HealthProcessor ??= ruleset.CreateHealthProcessor(playableBeatmap.HitObjects[0].StartTime);
             // [Ez] 与 ScoreProcessor 同源：冻结当前全局游玩环境（血量模式等）；必须先于 ApplyBeatmap。
-            HealthProcessor.ApplyEzGameplayEnvironment();
+            ApplyEzHealthProcessorEnvironment();
 
-            // [Ez] 环境快照覆盖上一步刚读入的全局血量档（Mania 钉血槽模式）；仍须先于 ApplyBeatmap。
+            // [Ez] 环境快照覆盖默认环境（Mania 钉血槽模式）；仍须先于 ApplyBeatmap。
             if (ezEnvironmentSnapshot != null && HealthProcessor is IEzGameplaySnapshotConsumer snapshotHealthConsumer)
                 snapshotHealthConsumer.ApplyEzGameplayEnvironmentSnapshot(ezEnvironmentSnapshot);
-
             HealthProcessor.ApplyBeatmap(playableBeatmap);
 
             dependencies.CacheAs(HealthProcessor);
@@ -1811,11 +1821,77 @@ namespace osu.Game.Screens.Play
 
             GameplayClockContainer.FadeInFromZero(750, Easing.OutQuint);
 
-            StartGameplay();
-            OnGameplayStarted?.Invoke();
+            // Seek to the intro start immediately so skip overlays see the correct time,
+            // but keep the clock and track paused until the first present completes.
+            GameplayClockContainer.Reset();
+
+            restoreAlwaysPresentAfterStart = !AlwaysPresent;
+            AlwaysPresent = true;
+            gameplayStartPending = true;
+            gameplayPresentFrames = 0;
+            gameplayPresentWaitStart = Time.Current;
 
             // [Ez] 探针名单与落盘时机都归 EzDiagnosticSession；这里只交代本局的开场事实。
             EzOsuGame.Diagnostics.EzDiagnosticSession.Begin($"beatmap={Beatmap.Value?.BeatmapInfo?.ToString() ?? "?"}");
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+            tryStartGameplayAfterPresentation();
+        }
+
+        private void tryStartGameplayAfterPresentation()
+        {
+            if (!gameplayStartPending || !LoadedBeatmapSuccessfully)
+                return;
+
+            bool timedOut = Time.Current - gameplayPresentWaitStart >= GAMEPLAY_PRESENT_TIMEOUT;
+
+            // Covered players must not start the clock in the background. Timeout may still
+            // drop the forced AlwaysPresent so a suspended screen does not keep updating forever.
+            if (!this.IsCurrentScreen())
+            {
+                if (timedOut)
+                    restoreAlwaysPresentAfterBarrier();
+
+                return;
+            }
+
+            if (restoreAlwaysPresentAfterStart)
+                AlwaysPresent = true;
+
+            gameplayPresentFrames++;
+
+            bool presented = gameplayPresentFrames >= 2;
+            bool uploadsReady = EzDrawableTextureUploads.AllComplete(this);
+            bool uploadWaitExpired = Time.Current - gameplayPresentWaitStart >= 400;
+
+            if (!timedOut && (!presented || (!uploadsReady && !uploadWaitExpired)))
+                return;
+
+            completeGameplayStartBarrier();
+        }
+
+        private void completeGameplayStartBarrier()
+        {
+            gameplayStartPending = false;
+            restoreAlwaysPresentAfterBarrier();
+
+            StartGameplay();
+            OnGameplayStarted?.Invoke();
+        }
+
+        private void restoreAlwaysPresentAfterBarrier()
+        {
+            if (restoreAlwaysPresentAfterStart)
+                AlwaysPresent = false;
+        }
+
+        private void releaseGameplayStartBarrier()
+        {
+            gameplayStartPending = false;
+            restoreAlwaysPresentAfterBarrier();
         }
 
         /// <summary>
@@ -1824,10 +1900,9 @@ namespace osu.Game.Screens.Play
         /// </summary>
         protected virtual void StartGameplay()
         {
-            if (GameplayClockContainer.IsRunning)
-                Logger.Error(new InvalidOperationException($"{nameof(StartGameplay)} should not be called when the gameplay clock is already running"), "Clock failure");
-
-            GameplayClockContainer.Reset(startClock: true);
+            // Tests and resume flows may start the clock while the first-present barrier is still waiting.
+            if (!GameplayClockContainer.IsRunning)
+                GameplayClockContainer.Start();
 
             if (Configuration.AutomaticallySkipIntro)
                 SkipIntroOverlay.SkipWhenReady();
@@ -1838,6 +1913,10 @@ namespace osu.Game.Screens.Play
             Debug.Assert(!ValidForResume);
 
             scriptedOutroSkipHandler?.Deactivate();
+
+            // Keep the barrier pending, but do not leave a covered player permanently present.
+            if (gameplayStartPending)
+                restoreAlwaysPresentAfterBarrier();
             screenSuspension?.RemoveAndDisposeImmediately();
 
             // If these are not disposed, audio volume dimming can get stuck.
@@ -1888,7 +1967,13 @@ namespace osu.Game.Screens.Play
             fadeOut();
             scaledBackgroundContainer?.DetachBackgroundScreen();
 
-            return base.OnExiting(e);
+            bool exitCancelled = base.OnExiting(e);
+
+            // Only drop the barrier after the exit actually proceeds. A cancelled exit must keep waiting.
+            if (!exitCancelled)
+                releaseGameplayStartBarrier();
+
+            return exitCancelled;
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
@@ -1897,6 +1982,20 @@ namespace osu.Game.Screens.Play
 
             ApplyToBackground(b => scaledBackgroundContainer.AttachBackgroundScreen(b, BackdropSource));
         }
+
+        /// <summary>
+        /// Applies the frozen gameplay environment to <see cref="ScoreProcessor"/> before <see cref="JudgementProcessor.ApplyBeatmap"/>.
+        /// Subclasses (such as Course gameplay) may override this to inject a fixed definition snapshot.
+        /// </summary>
+        protected virtual void ApplyEzScoreProcessorEnvironment(bool forceStableClassic) =>
+            ScoreProcessor.ApplyEzGameplayEnvironment(forceStableClassic);
+
+        /// <summary>
+        /// Applies the frozen gameplay environment and initial health to <see cref="HealthProcessor"/> before <see cref="JudgementProcessor.ApplyBeatmap"/>.
+        /// Subclasses (such as Course gameplay) may override this to inject a fixed definition snapshot and carryover health.
+        /// </summary>
+        protected virtual void ApplyEzHealthProcessorEnvironment() =>
+            HealthProcessor.ApplyEzGameplayEnvironment();
 
         /// <summary>
         /// Creates the player's <see cref="Scoring.Score"/>.

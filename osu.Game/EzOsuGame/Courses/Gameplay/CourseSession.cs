@@ -3,106 +3,333 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using osu.Game.EzOsuGame.Courses.Models;
-using osu.Game.EzOsuGame.Scoring;
-using osu.Game.Rulesets.Mods;
 
 namespace osu.Game.EzOsuGame.Courses.Gameplay
 {
     /// <summary>
-    /// 一次独立 Course 运行的会话状态枚举；流转只经 <see cref="CourseCoordinator"/>。
+    /// Immutable launch parameters passed into a single track of a Course/Dan run.
     /// </summary>
-    public enum CourseSessionState
+    public sealed class CourseTrackLaunchContext
     {
-        /// <summary>无活跃会话。</summary>
-        Idle,
+        public Guid RunId { get; init; }
 
-        /// <summary>会话已建立（环境 / Mod 已冻结），在卡片舞台等待开曲。</summary>
-        StageReady,
+        public Guid DefinitionId { get; init; }
 
-        /// <summary>已请求开局某一曲，正在准备。</summary>
-        Preparing,
+        public int TrackOrder { get; init; }
 
-        /// <summary>正在加载 / 推入该曲的 <see cref="CoursePlayer"/>。</summary>
-        LoadingTrack,
+        public CourseTrackEntry Track { get; init; } = new CourseTrackEntry();
 
-        /// <summary>该曲局内游玩中。</summary>
-        PlayingTrack,
+        public double StartHealth { get; init; } = 1.0;
 
-        /// <summary>单曲通关，单曲结算页展示中。</summary>
-        TrackResults,
+        public CourseEnvironmentSnapshot FrozenEnvironment { get; init; } = new CourseEnvironmentSnapshot();
 
-        /// <summary>全曲通关，聚合成绩已落盘，总成绩页展示中。</summary>
-        CourseCleared,
-
-        /// <summary>中途 Fail（血量归零），会话结束。</summary>
-        CourseFailed,
-
-        /// <summary>任意路径主动退出，会话中止。</summary>
-        Aborted,
+        /// <summary>Retry is unconditionally disabled during Course/Dan runs.</summary>
+        public bool AllowRestart => false;
     }
 
     /// <summary>
-    /// 独立 Course 的活跃运行态：持有卡组定义、冻结的游玩环境 / Mod 快照、曲目进度、
-    /// 跨曲继承的余血与已收集的单曲明细。所有可变状态只由 <see cref="CourseCoordinator"/> 推进。
+    /// Single-track gameplay outcome reported back to <see cref="CourseSession"/> when a track finishes or fails.
+    /// </summary>
+    public sealed class CourseTrackCompletionInput
+    {
+        public Guid? ScoreId { get; init; }
+
+        public string ScoreHash { get; init; } = string.Empty;
+
+        public double EndHealth { get; init; }
+
+        public bool Failed { get; init; }
+
+        public double? Accuracy { get; init; }
+
+        public int? MaxCombo { get; init; }
+
+        public string EvidenceJson { get; init; } = string.Empty;
+    }
+
+    /// <summary>
+    /// Pure gameplay state machine for a single sequential Course or Dan run.
+    /// Manages ordered multi-track progression (with no track-count cap), cross-track health carryover,
+    /// frozen environment snapshots, intermission gating, and terminal health-carryover reset.
     /// </summary>
     public sealed class CourseSession
     {
-        private readonly HashSet<int> completedTrackIndexes = new HashSet<int>();
-        private readonly List<CourseTrackResult> trackResults = new List<CourseTrackResult>();
-
-        public CourseSession(CourseDefinition definition, GameplayEnvironment frozenEnvironment, IReadOnlyList<Mod> frozenMods)
+        private static readonly JsonSerializerOptions json_options = new JsonSerializerOptions
         {
-            Definition = definition ?? throw new ArgumentNullException(nameof(definition));
-            FrozenEnvironment = frozenEnvironment ?? throw new ArgumentNullException(nameof(frozenEnvironment));
-            FrozenMods = frozenMods ?? throw new ArgumentNullException(nameof(frozenMods));
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        };
 
-            State = CourseSessionState.StageReady;
-            CarriedHealth = 1.0;
-        }
+        private readonly List<CourseRunTrackRecord> completedTracks = new List<CourseRunTrackRecord>();
+        private double? activeTrackStartHealth;
 
-        /// <summary>本会话的卡组定义。</summary>
+        public Guid RunId { get; }
+
         public CourseDefinition Definition { get; }
 
-        /// <summary>建卡组时的内容哈希（通关成绩与卡组版本对齐用）。</summary>
-        public string ContentHash => Definition.ContentHash;
+        public CourseEnvironmentSnapshot FrozenEnvironment { get; }
 
-        /// <summary>开局前冻结的游玩环境快照，经 <c>Player.EzGameplayEnvironmentSnapshot</c> Seam 注入局内。</summary>
-        public GameplayEnvironment FrozenEnvironment { get; }
+        public string FrozenEnvironmentJson { get; }
 
-        /// <summary>开局前冻结的 Mod 列表（深拷贝，与外部请求隔离）。</summary>
-        public IReadOnlyList<Mod> FrozenMods { get; }
+        public CourseRunStatus Status { get; private set; } = CourseRunStatus.InProgress;
 
-        /// <summary>当前状态机状态；仅 <see cref="CourseCoordinator"/> 可推进。</summary>
-        public CourseSessionState State { get; internal set; }
+        public int CurrentTrackIndex { get; private set; }
 
-        /// <summary>当前曲目索引（0 起序；结算返回推进到下一曲）。</summary>
-        public int CurrentTrackIndex { get; internal set; }
+        public double InitialHealth { get; }
 
-        /// <summary>已通关曲目的索引集合。</summary>
-        public IReadOnlyCollection<int> CompletedTrackIndexes => completedTrackIndexes;
+        public double CurrentHealth { get; private set; }
 
-        /// <summary>跨曲继承的余血（上一曲 <see cref="CourseTrackResult.EndHealth"/>；收尾路径归位 1.0）。</summary>
-        public double CarriedHealth { get; internal set; }
+        /// <summary>
+        /// Active carryover health while the run is <see cref="CourseRunStatus.InProgress"/>;
+        /// always <see langword="null"/> once the run is Cleared, Failed, Aborted, or Invalid so normal play never inherits residual health.
+        /// </summary>
+        public double? ActiveCarryoverHealth => Status == CourseRunStatus.InProgress ? CurrentHealth : null;
 
-        /// <summary>已收集的单曲明细（按完成顺序追加）。</summary>
-        public IReadOnlyList<CourseTrackResult> TrackResults => trackResults;
+        public long StartedAtMs { get; }
 
-        /// <summary>当前曲目的卡组条目；索引越界时返回 <see langword="null"/>（正常流转内恒有值）。</summary>
-        public CourseTrackEntry? CurrentTrackEntry =>
-            CurrentTrackIndex >= 0 && CurrentTrackIndex < Definition.Tracks.Count
-                ? Definition.Tracks[CurrentTrackIndex]
-                : null;
+        public long? CompletedAtMs { get; private set; }
 
-        /// <summary>全部曲目是否都已通关。</summary>
-        public bool IsAllTracksCompleted => completedTrackIndexes.Count >= Definition.Tracks.Count;
+        public double? OverallAccuracy { get; private set; }
 
-        /// <summary>收录一首通关单曲的明细，并把跨曲余血推进到该曲末余血；仅 <see cref="CourseCoordinator"/> 调用。</summary>
-        internal void AddTrackResult(CourseTrackResult result)
+        public string AchievedGrade { get; private set; } = string.Empty;
+
+        public string InvalidReason { get; private set; } = string.Empty;
+
+        public CourseIntermissionController? ActiveIntermission { get; private set; }
+
+        public bool IsWaitingForIntermission => ActiveIntermission != null && !ActiveIntermission.HasResolved;
+
+        public IReadOnlyList<CourseRunTrackRecord> CompletedTracks => completedTracks;
+
+        public CourseSession(CourseDefinition definition, long? startedAtMs = null, Guid? runId = null)
         {
-            trackResults.Add(result);
-            completedTrackIndexes.Add(result.Order - 1);
-            CarriedHealth = result.EndHealth;
+            ArgumentNullException.ThrowIfNull(definition);
+
+            if (definition.Id == Guid.Empty)
+                throw new ArgumentException("CourseDefinition.Id must be non-empty.", nameof(definition));
+
+            if (definition.Tracks == null || definition.Tracks.Count == 0)
+                throw new ArgumentException("CourseDefinition must contain at least one track.", nameof(definition));
+
+            RunId = runId.HasValue && runId.Value != Guid.Empty ? runId.Value : Guid.NewGuid();
+            Definition = definition;
+            StartedAtMs = startedAtMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            FrozenEnvironment = cloneEnvironment(definition.Environment, definition.RuleVersion);
+            FrozenEnvironmentJson = JsonSerializer.Serialize(FrozenEnvironment, json_options);
+
+            if (double.IsNaN(FrozenEnvironment.InitialHealth) || double.IsInfinity(FrozenEnvironment.InitialHealth) || FrozenEnvironment.InitialHealth <= 0)
+                throw new ArgumentOutOfRangeException(nameof(definition), FrozenEnvironment.InitialHealth, "InitialHealth must be a finite positive value.");
+
+            InitialHealth = Math.Clamp(FrozenEnvironment.InitialHealth, 0.0, 1.0);
+            CurrentHealth = InitialHealth;
+            CurrentTrackIndex = 0;
+        }
+
+        /// <summary>
+        /// Begins the current track, capturing its <see cref="CourseTrackLaunchContext.StartHealth"/>
+        /// and returning the frozen launch parameters.
+        /// </summary>
+        public CourseTrackLaunchContext BeginCurrentTrack()
+        {
+            if (Status != CourseRunStatus.InProgress)
+                throw new InvalidOperationException($"Cannot begin a track when session status is {Status}.");
+
+            if (IsWaitingForIntermission)
+                throw new InvalidOperationException("Cannot begin the next track while intermission has not yet advanced.");
+
+            if (CurrentTrackIndex < 0 || CurrentTrackIndex >= Definition.Tracks.Count)
+                throw new InvalidOperationException($"Track index {CurrentTrackIndex} is out of range.");
+
+            var track = Definition.Tracks[CurrentTrackIndex];
+            activeTrackStartHealth = CurrentHealth;
+
+            return new CourseTrackLaunchContext
+            {
+                RunId = RunId,
+                DefinitionId = Definition.Id,
+                TrackOrder = CurrentTrackIndex,
+                Track = track,
+                StartHealth = activeTrackStartHealth.Value,
+                FrozenEnvironment = FrozenEnvironment,
+            };
+        }
+
+        /// <summary>
+        /// Records completion of the current track, capturing exact StartHealth and EndHealth evidence,
+        /// updating carryover health, and transitioning to intermission or a terminal state.
+        /// </summary>
+        public CourseRunTrackRecord CompleteCurrentTrack(CourseTrackCompletionInput input, long? nowMs = null)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+
+            if (Status != CourseRunStatus.InProgress)
+                throw new InvalidOperationException($"Cannot complete a track when session status is {Status}.");
+
+            if (IsWaitingForIntermission)
+                throw new InvalidOperationException("Cannot complete a track while waiting for intermission to advance.");
+
+            if (double.IsNaN(input.EndHealth) || double.IsInfinity(input.EndHealth))
+                throw new ArgumentOutOfRangeException(nameof(input), input.EndHealth, "EndHealth must be a finite value.");
+
+            var trackEntry = Definition.Tracks[CurrentTrackIndex];
+            double startHealth = activeTrackStartHealth ?? CurrentHealth;
+            double endHealth = Math.Clamp(input.EndHealth, 0.0, 1.0);
+            activeTrackStartHealth = null;
+
+            bool failed = input.Failed || endHealth <= 0;
+
+            var record = new CourseRunTrackRecord
+            {
+                RunId = RunId,
+                TrackOrder = CurrentTrackIndex,
+                BeatmapMd5 = trackEntry.BeatmapMd5,
+                BeatmapId = trackEntry.BeatmapId,
+                RulesetShortName = trackEntry.RulesetShortName,
+                ScoreId = input.ScoreId,
+                ScoreHash = input.ScoreHash,
+                StartHealth = startHealth,
+                EndHealth = endHealth,
+                Status = failed ? CourseTrackEvaluationStatus.Failed : CourseTrackEvaluationStatus.Passed,
+                Accuracy = input.Accuracy,
+                MaxCombo = input.MaxCombo,
+                EnvironmentJson = FrozenEnvironmentJson,
+                EvidenceJson = input.EvidenceJson,
+            };
+
+            completedTracks.Add(record);
+            CurrentHealth = endHealth;
+            OverallAccuracy = computeOverallAccuracy();
+
+            long timestamp = nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            if (failed)
+            {
+                Status = CourseRunStatus.Failed;
+                CompletedAtMs = timestamp;
+                ActiveIntermission = null;
+                return record;
+            }
+
+            if (CurrentTrackIndex >= Definition.Tracks.Count - 1)
+            {
+                Status = CourseRunStatus.Cleared;
+                CompletedAtMs = timestamp;
+                ActiveIntermission = null;
+                return record;
+            }
+
+            // Prepare intermission with single-advance lock before moving to the next track.
+            var controller = new CourseIntermissionController(
+                Definition.IntermissionPolicy,
+                Definition.IntermissionCountdownSeconds);
+
+            controller.Advanced += () =>
+            {
+                if (Status == CourseRunStatus.InProgress)
+                    CurrentTrackIndex++;
+            };
+            controller.Aborted += () => Abort();
+
+            ActiveIntermission = controller;
+            return record;
+        }
+
+        /// <summary>
+        /// Aborts an in-progress run, preserving all already-completed single-track records
+        /// and clearing active carryover health.
+        /// </summary>
+        public bool Abort(long? nowMs = null)
+        {
+            if (Status != CourseRunStatus.InProgress)
+                return false;
+
+            activeTrackStartHealth = null;
+            Status = CourseRunStatus.Aborted;
+            CompletedAtMs = nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            OverallAccuracy = computeOverallAccuracy();
+
+            var intermission = ActiveIntermission;
+            ActiveIntermission = null;
+            intermission?.TryAbort();
+            return true;
+        }
+
+        /// <summary>
+        /// Applies external Dan evaluation outcomes (track evaluation statuses, final run status, grade, invalid reason)
+        /// back onto the session before persistence.
+        /// </summary>
+        internal void ApplyEvaluationOutcome(
+            CourseRunStatus evaluatedStatus,
+            string achievedGrade,
+            string invalidReason,
+            IReadOnlyList<CourseRunTrackRecord>? updatedTracks = null)
+        {
+            if (updatedTracks != null && updatedTracks.Count == completedTracks.Count)
+            {
+                completedTracks.Clear();
+                completedTracks.AddRange(updatedTracks);
+            }
+
+            Status = evaluatedStatus;
+            AchievedGrade = achievedGrade;
+            InvalidReason = invalidReason;
+        }
+
+        public CourseRunRecord ToRunRecord() => new CourseRunRecord
+        {
+            RunId = RunId,
+            DefinitionId = Definition.Id,
+            DefinitionContentVersion = Definition.ContentVersion,
+            RuleVersion = Definition.RuleVersion,
+            Status = Status,
+            StartedAtMs = StartedAtMs,
+            CompletedAtMs = CompletedAtMs,
+            CurrentTrackIndex = CurrentTrackIndex,
+            InitialHealth = InitialHealth,
+            FinalHealth = CurrentHealth,
+            OverallAccuracy = OverallAccuracy,
+            AchievedGrade = AchievedGrade,
+            EnvironmentJson = FrozenEnvironmentJson,
+            InvalidReason = InvalidReason,
+            Tracks = completedTracks.ToArray(),
+        };
+
+        private double? computeOverallAccuracy()
+        {
+            var accuracies = completedTracks
+                .Where(t => t.Accuracy.HasValue)
+                .Select(t => t.Accuracy!.Value)
+                .ToList();
+
+            return accuracies.Count == 0 ? null : accuracies.Average();
+        }
+
+        private static CourseEnvironmentSnapshot cloneEnvironment(CourseEnvironmentSnapshot? source, int fallbackRuleVersion)
+        {
+            if (source == null)
+            {
+                return new CourseEnvironmentSnapshot
+                {
+                    InitialHealth = 1.0,
+                    Rate = 1.0,
+                    RuleVersion = Math.Max(1, fallbackRuleVersion),
+                };
+            }
+
+            return new CourseEnvironmentSnapshot
+            {
+                HitMode = source.HitMode,
+                HealthMode = source.HealthMode,
+                InitialHealth = source.InitialHealth,
+                TimingOffsetMs = source.TimingOffsetMs,
+                Rate = source.Rate,
+                AllowedModAcronyms = source.AllowedModAcronyms.ToArray(),
+                RuleVersion = Math.Max(1, source.RuleVersion),
+                ExtraJson = source.ExtraJson,
+            };
         }
     }
 }

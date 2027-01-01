@@ -600,5 +600,15 @@ namespace osu.Game.EzOsuGame.Localization
 
         public static readonly LocalisableString HEALTH_THEME_LABEL = new EzLocalizationManager.EzLocalisableString("血量主题", "Health Theme");
         public static readonly LocalisableString HEALTH_THEME_DESCRIPTION = new EzLocalizationManager.EzLocalisableString("选择血量数字的主题字形", "Select the theme glyphs for health digits.");
+        public static readonly LocalisableString CHART_PREVIEW_UNAVAILABLE = new EzLocalizationManager.EzLocalisableString("谱面预览不可用", "Chart preview unavailable");
+
+        public static readonly LocalisableString CHART_PREVIEW_MODE = new EzLocalizationManager.EzLocalisableString("预览模式", "Preview Mode");
+        public static readonly LocalisableString CHART_PREVIEW_MODE_TOOLTIP = new EzLocalizationManager.EzLocalisableString("选择全谱网格或横向滚动预览。", "Select full-map grid or horizontal scroll preview.");
+
+        public static readonly LocalisableString CHART_PREVIEW_DENSITY = new EzLocalizationManager.EzLocalisableString("预览密度", "Preview Density");
+        public static readonly LocalisableString CHART_PREVIEW_DENSITY_TOOLTIP = new EzLocalizationManager.EzLocalisableString("调整静态谱面预览的小节缩放密度。", "Adjust measure scaling density for the static chart preview.");
+
+        public static readonly LocalisableString CHART_PREVIEW_BACKGROUND_OPACITY = new EzLocalizationManager.EzLocalisableString("背景不透明度", "Background Opacity");
+        public static readonly LocalisableString CHART_PREVIEW_BACKGROUND_OPACITY_TOOLTIP = new EzLocalizationManager.EzLocalisableString("调整谱面预览面板背景的不透明度。", "Adjust opacity of the chart preview panel background.");
     }
 }

@@ -165,8 +165,11 @@ namespace osu.Game.Tests.EzOsuGame.Scoring
             const double miss_window = 80;
 
             var beatmap = new Beatmap();
-            var note = new Note { StartTime = 1000 };
-            note.HitWindows = new FixedMissWindows(miss_window);
+            var note = new Note
+            {
+                StartTime = 1000,
+                HitWindows = new FixedMissWindows(miss_window),
+            };
             beatmap.Difficulty.CircleSize = 4;
             beatmap.HitObjects.Add(note);
 
@@ -201,8 +204,11 @@ namespace osu.Game.Tests.EzOsuGame.Scoring
             const double rate = 1.5;
 
             var beatmap = new Beatmap();
-            var note = new Note { StartTime = 1000 };
-            note.HitWindows = new FixedMissWindows(miss_window);
+            var note = new Note
+            {
+                StartTime = 1000,
+                HitWindows = new FixedMissWindows(miss_window),
+            };
             beatmap.Difficulty.CircleSize = 4;
             beatmap.HitObjects.Add(note);
 

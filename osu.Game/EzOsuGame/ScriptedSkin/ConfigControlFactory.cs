@@ -112,7 +112,8 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
 
         private static OsuCheckbox createCheckbox(ConfigMetadata metadata, Action<object?> onValueChanged)
         {
-            bool value = metadata.CurrentValue is bool cur ? cur
+            bool value = metadata.CurrentValue is bool cur
+                ? cur
                 : metadata.DefaultValue is bool def && def;
 
             var bindable = new BindableBool(value);
@@ -190,10 +191,11 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         private static Container createColorPicker(ConfigMetadata metadata, Action<object?> onValueChanged)
         {
             // 简化的颜色选择器（实际项目中可能需要更复杂的实现）
-            string hexValue = metadata.CurrentValue is Color4 curColor ? ((Colour4)curColor).ToHex()
+            string hexValue = metadata.CurrentValue is Color4 curColor
+                ? ((Colour4)curColor).ToHex()
                 : metadata.CurrentValue as string
-                ?? metadata.DefaultValue as string
-                ?? "#FFFFFFFF";
+                  ?? metadata.DefaultValue as string
+                  ?? "#FFFFFFFF";
 
             try
             {

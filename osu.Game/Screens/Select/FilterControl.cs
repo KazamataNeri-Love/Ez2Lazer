@@ -73,7 +73,7 @@ namespace osu.Game.Screens.Select
         private GroupModeDropdown groupDropdown = null!;
         private SkillAxisDropdown groupAxisDropdown = null!;
         private GridContainer skillAxisRow = null!;
-        private EzKeyModeSelector csSelector = null!;
+        private readonly EzKeyModeSelector csSelector = new EzKeyModeSelector();
         private ShearedKSPreviewButton ksPreviewButton = null!;
         private ShearedToggleButton ezAnalysisFilterButton = null!;
         private ShearedToggleButton storyboardVideoFilterButton = null!;
@@ -111,8 +111,7 @@ namespace osu.Game.Screens.Select
             {
                 keyModeFilterOverride = value;
 
-                if (csSelector != null)
-                    csSelector.ApplyOverride(value);
+                csSelector.ApplyOverride(value);
 
                 if (IsLoaded)
                     updateCriteria();
@@ -438,10 +437,7 @@ namespace osu.Game.Screens.Select
                                     {
                                         new[]
                                         {
-                                            csSelector = new EzKeyModeSelector
-                                            {
-                                                RelativeSizeAxes = Axes.X,
-                                            },
+                                            csSelector,
                                             Empty(),
                                             ezAnalysisFilterButton = new ShearedToggleButton
                                             {

@@ -574,6 +574,12 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
         public IReadOnlyList<BmsFolderSummary> GetChildFolderPage(string parentPath, string? afterFolderPath, int limit)
             => indexRepository.GetChildFolders(parentPath, afterFolderPath, limit);
 
+        /// <summary>
+        /// Loads the folders and charts below <paramref name="parentPath"/> in a constant number of queries.
+        /// </summary>
+        public BmsFolderSubtreeSnapshot GetFolderSubtree(string parentPath, IReadOnlyCollection<int>? keyCounts)
+            => indexRepository.GetFolderSubtree(parentPath, keyCounts);
+
         public bool TryGetSourceReference(Guid beatmapId, out BMSSourceReference sourceReference)
             => indexRepository.TryGetSourceReference(beatmapId, out sourceReference);
 
@@ -620,7 +626,7 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
                     Artist = chart.Artist,
                     Genre = chart.Genre,
                     BannerPath = findImageFile(chart.FolderPath, "banner", "bn"),
-                    StageFilePath = chart.DeclaredStageFilePath ?? findImageFile(chart.FolderPath, "stagefile", "stage", "bg"),
+                    StageFilePath = findImageFile(chart.FolderPath, "stagefile", "stage", "bg"),
                     LastModified = Directory.GetLastWriteTime(chart.FolderPath),
                 };
 
@@ -732,42 +738,6 @@ namespace osu.Game.Rulesets.BMS.Beatmaps
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Resolves an image filename declared by the chart itself, accepting either a bare filename or a
-        /// subfolder-relative path. Returns <see langword="null"/> when nothing usable is declared, so the
-        /// caller can fall back to <see cref="findImageFile"/>.
-        /// </summary>
-        private static string? resolveDeclaredImageFile(string folderPath, string? declaredFile)
-        {
-            if (string.IsNullOrWhiteSpace(folderPath) || string.IsNullOrWhiteSpace(declaredFile))
-                return null;
-
-            string trimmed = declaredFile.Trim().Trim('"').Replace('\\', '/');
-
-            if (!isImageFile(trimmed))
-                return null;
-
-            if (File.Exists(Path.Combine(folderPath, trimmed)))
-                return trimmed;
-
-            string fileName = Path.GetFileName(trimmed);
-
-            if (!string.IsNullOrEmpty(fileName) && File.Exists(Path.Combine(folderPath, fileName)))
-                return fileName;
-
-            return null;
-        }
-
-        private static bool isImageFile(string path)
-        {
-            string extension = Path.GetExtension(path);
-
-            return extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
-                   || extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-                   || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
-                   || extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
         }
 
         private BMSChartCache? parseBmsFileForCache(string filePath, CancellationToken token)

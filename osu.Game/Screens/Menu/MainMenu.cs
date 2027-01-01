@@ -23,14 +23,16 @@ using osu.Framework.Threading;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
-using osu.Game.EzOsuGame.Layout;
-using osu.Game.EzOsuGame.Screens.Select;
-using osu.Game.EzOsuGame.ScriptedSkin;
+#if DEBUG
+using osu.Game.EzOsuGame.Courses.UI;
+#endif
 using osu.Game.EzOsuGame.Audio;
 using osu.Game.EzOsuGame.Configuration;
-using osu.Game.EzOsuGame.Courses.Screens;
 using osu.Game.EzOsuGame.Online;
 using osu.Game.EzOsuGame.Overlays;
+using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.EzOsuGame.Screens.Select;
 using osu.Game.EzOsuGame.Screens.Visualizer;
 using osu.Game.EzOsuGame.Skills.SSR;
 using osu.Game.EzOsuGame.Startup;
@@ -106,7 +108,6 @@ namespace osu.Game.Screens.Menu
         protected override bool PlayExitSound => false;
 
         private Bindable<double> holdDelay;
-        private Bindable<bool> loginDisplayed;
         private Bindable<bool> showMobileDisclaimer;
         private Bindable<bool> hideMainMenuOnlineBanner;
         private Bindable<bool> festiveTheming;
@@ -152,13 +153,17 @@ namespace osu.Game.Screens.Menu
         private IDisposable logoProxy;
 
         [Cached(typeof(IMainMenuThemeHost))]
-        private IMainMenuThemeHost cachedThemeHost => this;
+        private readonly IMainMenuThemeHost cachedThemeHost;
+
+        public MainMenu()
+        {
+            cachedThemeHost = this;
+        }
 
         [BackgroundDependencyLoader(true)]
         private void load(BeatmapListingOverlay beatmapListing, SettingsOverlay settings, OsuConfigManager config, SessionStatics statics, AudioManager audio, Ez2ConfigManager ezConfig)
         {
             holdDelay = config.GetBindable<double>(OsuSetting.UIHoldActivationDelay);
-            loginDisplayed = statics.GetBindable<bool>(Static.LoginOverlayDisplayed);
             showMobileDisclaimer = config.GetBindable<bool>(OsuSetting.ShowMobileDisclaimer);
             hideMainMenuOnlineBanner = ezConfig.GetBindable<bool>(Ez2Setting.HideMainMenuOnlineBanner);
             festiveTheming = config.GetBindable<bool>(OsuSetting.FestiveTheming);
@@ -199,7 +204,9 @@ namespace osu.Game.Screens.Menu
                             OnQuickPlay = loadQuickPlay,
                             OnRankedPlay = loadRankedPlay,
                             OnPlaylists = () => this.Push(new Playlists()),
+#if DEBUG
                             OnCourse = () => this.Push(new CourseSelectScreen()),
+#endif
                             OnDailyChallenge = room =>
                             {
                                 if (statics.Get<bool>(Static.DailyChallengeIntroPlayed))
@@ -393,7 +400,12 @@ namespace osu.Game.Screens.Menu
             Buttons.OnPlaylists?.Invoke();
         }
 
-        public void OpenCourseFromTheme() => Buttons.OnCourse?.Invoke();
+        public void OpenCourseFromTheme()
+        {
+#if DEBUG
+            Buttons.OnCourse?.Invoke();
+#endif
+        }
 
         public void OpenBeatmapEditorFromTheme() => Buttons.OnEditBeatmap?.Invoke();
 

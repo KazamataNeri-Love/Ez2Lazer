@@ -74,16 +74,13 @@ namespace osu.Game.EzOsuGame.Screens.Menu
         {
             base.LoadComplete();
 
-            if (style == null || solidColour == null || gradientTopColour == null || gradientBottomColour == null || blur == null || opacity == null || sunStripesStyle == null)
-                return;
-
-            style.BindValueChanged(_ => apply(), true);
-            sunStripesStyle.BindValueChanged(_ => apply());
-            solidColour.BindValueChanged(_ => apply());
-            gradientTopColour.BindValueChanged(_ => apply());
-            gradientBottomColour.BindValueChanged(_ => apply());
-            blur.BindValueChanged(_ => apply());
-            opacity.BindValueChanged(_ => apply());
+            style?.BindValueChanged(_ => apply(), true);
+            sunStripesStyle?.BindValueChanged(_ => apply());
+            solidColour?.BindValueChanged(_ => apply());
+            gradientTopColour?.BindValueChanged(_ => apply());
+            gradientBottomColour?.BindValueChanged(_ => apply());
+            blur?.BindValueChanged(_ => apply());
+            opacity?.BindValueChanged(_ => apply());
             globalMaterialMode?.BindValueChanged(_ => apply());
         }
 
@@ -110,29 +107,36 @@ namespace osu.Game.EzOsuGame.Screens.Menu
 
         private void apply()
         {
-            if (style == null || solidColour == null || gradientTopColour == null || gradientBottomColour == null || blur == null || sunStripesStyle == null)
+            Bindable<EzLogoBackdropStyle>? styleBindable = style;
+            Bindable<EzLogoSunStripesStyle>? sunStripesStyleBindable = sunStripesStyle;
+            Bindable<Colour4>? solidColourBindable = solidColour;
+            Bindable<Colour4>? gradientTopColourBindable = gradientTopColour;
+            Bindable<Colour4>? gradientBottomColourBindable = gradientBottomColour;
+            Bindable<double>? blurBindable = blur;
+            if (styleBindable == null || sunStripesStyleBindable == null || solidColourBindable == null || gradientTopColourBindable == null || gradientBottomColourBindable == null || blurBindable == null)
+                return;
                 return;
 
             // 亚克力风格是 logo 自己的设置。全局材质为默认（不干预）时据此保持亚克力，
             // 全局为亚克力/液态玻璃时由全局覆盖。其他底色样式不申请离屏捕获。
             material.OwnMode = EzMaterialUiMode.Acrylic;
-            material.BlurSigma = new Vector2((float)blur.Value);
+            material.BlurSigma = new Vector2((float)blurBindable.Value);
 
-            bool solidLook = style.Value == EzLogoBackdropStyle.Solid;
-            bool gradientLook = style.Value == EzLogoBackdropStyle.Gradient;
+            bool solidLook = styleBindable.Value == EzLogoBackdropStyle.Solid;
+            bool gradientLook = styleBindable.Value == EzLogoBackdropStyle.Gradient;
             ShowDecorations.Value = solidLook || gradientLook;
-            bool useStripes = (solidLook || gradientLook) && sunStripesStyle?.Value != EzLogoSunStripesStyle.Off;
+            bool useStripes = (solidLook || gradientLook) && sunStripesStyleBindable.Value != EzLogoSunStripesStyle.Off;
             sunStripes.Alpha = useStripes ? 1 : 0;
 
             if (solidLook)
             {
-                var colour = solidColour.Value;
+                var colour = solidColourBindable.Value;
                 fill.Colour = ColourInfo.GradientVertical(colour, colour.Darken(0.2f));
                 fill.Alpha = useStripes ? 0 : 1;
             }
             else if (gradientLook)
             {
-                fill.Colour = ColourInfo.GradientVertical(gradientTopColour.Value, gradientBottomColour.Value);
+                fill.Colour = ColourInfo.GradientVertical(gradientTopColourBindable.Value, gradientBottomColourBindable.Value);
                 fill.Alpha = useStripes ? 0 : 1;
             }
             else

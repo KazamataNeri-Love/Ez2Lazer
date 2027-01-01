@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Linq;
 using Newtonsoft.Json;
 using osu.Framework.Allocation;
@@ -51,6 +52,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
         public event Action? ActiveTargetChanged;
 
         /// <summary>
+        /// Raised when components are added to or removed from the active editing target,
+        /// so library sections can refresh component availability (e.g. single-instance components).
+        /// </summary>
+        public event Action? ActiveTargetComponentsChanged;
+
+        /// <summary>
         /// Undo/redo over the active layer's container, reusing the official
         /// <see cref="SkinEditorChangeHandler"/>. Recreated whenever the active target changes because a
         /// handler binds exactly one container. Null while there is no editable target.
@@ -97,6 +104,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private void raiseStateChange() => OnStateChange?.Invoke();
 
         private readonly BindableList<ISerialisableDrawable> selectedComponents = new BindableList<ISerialisableDrawable>();
+        private IBindableList<ISerialisableDrawable>? observedTargetComponents;
 
         /// <summary>
         /// Ez's own clipboard. The official one is cached inside the official editor overlay's tree,
@@ -157,6 +165,31 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             InternalChild = blueprintHost = new Container { RelativeSizeAxes = Axes.Both };
         }
+
+        private void bindObservedTargetComponents(IBindableList<ISerialisableDrawable>? components)
+        {
+            unbindObservedTargetComponents();
+
+            if (components == null)
+                return;
+
+            observedTargetComponents = components;
+            observedTargetComponents.CollectionChanged += onObservedTargetComponentsChanged;
+        }
+
+        private void unbindObservedTargetComponents()
+        {
+            if (observedTargetComponents == null)
+                return;
+
+            observedTargetComponents.CollectionChanged -= onObservedTargetComponentsChanged;
+            observedTargetComponents = null;
+        }
+
+        private void onObservedTargetComponentsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+            => Scheduler.AddOnce(raiseActiveTargetComponentsChanged);
+
+        private void raiseActiveTargetComponentsChanged() => ActiveTargetComponentsChanged?.Invoke();
 
         protected override void LoadComplete()
         {
@@ -275,6 +308,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             blueprintHost.Clear();
             selectedComponents.Clear();
+            unbindObservedTargetComponents();
 
             // 显示由 HUD layer 开关决定，交互由场景 + 开关共同决定；两者互不代管。
             if (!LayerVisible.Value)
@@ -295,6 +329,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             }
 
             rebuildChangeHandler();
+            bindObservedTargetComponents(ActiveComponentTarget?.Components);
             ActiveTargetChanged?.Invoke();
         }
 
@@ -369,6 +404,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             var kind = layoutLayer?.FlushPendingLayouts() ?? EzLayoutWriteKind.None;
 
+            if (CustomSongSelectContainer is { } customContainer
+                && customContainer.Store.FlushPending(customContainer.LayoutFile))
+            {
+                kind |= EzLayoutWriteKind.Theme;
+            }
+
             if (FlushSkinLayoutSave())
                 kind |= EzLayoutWriteKind.Skin;
 
@@ -431,7 +472,10 @@ namespace osu.Game.EzOsuGame.Edit.Components
             EzLayoutContainer[] containers = layoutLayer?.LayoutContainers.ToArray() ?? Array.Empty<EzLayoutContainer>();
 
             if (CustomSongSelectContainer is { } customContainer)
+            {
+                customContainer.Store.DiscardPending(customContainer.LayoutFile);
                 containers = containers.Append(customContainer).ToArray();
+            }
 
             foreach (var container in containers)
                 container.LoadFromStore();
@@ -529,16 +573,18 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (wanted == null)
                 yield break;
 
+            // A custom song select screen keeps its own song select HUD container, separate from the solo layout.
+            // It is the only song select HUD of that screen, so both the Ez layer and the skin layer edit it
+            // (persistence still goes to its own layout file, see persistTarget).
+            if (scene == EzEditorSceneType.SongSelectHud && CustomSongSelectContainer is { } customContainer)
+            {
+                yield return customContainer;
+
+                yield break;
+            }
+
             if (EzSkinEditorLayerOptions.UsesEzLayoutStore(layer))
             {
-                // A custom song select screen keeps its own song select HUD container, separate from the solo layout.
-                if (scene == EzEditorSceneType.SongSelectHud && CustomSongSelectContainer is { } customContainer)
-                {
-                    yield return customContainer;
-
-                    yield break;
-                }
-
                 if (layoutLayer == null)
                     yield break;
 
@@ -1064,6 +1110,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             base.Dispose(isDisposing);
 
             autoManagedScriptedHosts.Clear();
+            unbindObservedTargetComponents();
             disposeChangeHandler();
             clearAwaitingLoadTarget();
             resetDiscardPersistSuppression();

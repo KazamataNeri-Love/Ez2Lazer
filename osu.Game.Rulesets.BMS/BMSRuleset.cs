@@ -8,6 +8,7 @@ using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Localisation;
 using osu.Game.Beatmaps;
+using osu.Game.EzOsuGame.Analysis;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Configuration;
 using osu.Game.EzOsuGame.Extensions;
@@ -32,7 +33,9 @@ using osu.Game.Rulesets.Mania;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Mania.Difficulty;
 using osu.Game.Rulesets.Mania.Edit;
+using osu.Game.EzOsuGame.WarmUp;
 using osu.Game.Rulesets.Mania.EzMania.Helper;
+using osu.Game.Rulesets.Mania.EzMania.WarmUp;
 using osu.Game.Rulesets.Mania.Mods;
 using osu.Game.Rulesets.Mania.Objects;
 using osu.Game.Rulesets.Mania.Replays;
@@ -51,8 +54,19 @@ using osu.Game.Skinning;
 
 namespace osu.Game.Rulesets.BMS
 {
-    public class BMSRuleset : Ruleset, IRulesetSoloSongSelectFactory, IRulesetDedicatedSoloSongSelectFactory, IRulesetScriptedSongSelectHostFactory
+    public class BMSRuleset : Ruleset, IRulesetSoloSongSelectFactory, IRulesetDedicatedSoloSongSelectFactory, IRulesetScriptedSongSelectHostFactory, IEzAnalysisRuleset, IEzGameplayWarmUpSource
     {
+        public EzAnalysisSystem SupportedAnalysisSystems =>
+            EzAnalysisSystem.Official
+            | EzAnalysisSystem.SSR
+            | EzAnalysisSystem.PPP
+            | EzAnalysisSystem.KeyPattern;
+
+        public BMSRuleset()
+        {
+            EzRulesetAnalysisSupport.Register(this);
+        }
+
         static BMSRuleset()
         {
             BMSBeatmapDecoder.Register();
@@ -114,6 +128,20 @@ namespace osu.Game.Rulesets.BMS
         public override PerformanceCalculator CreatePerformanceCalculator() => new ManiaPerformanceCalculator();
 
         public override IBeatmapVerifier CreateBeatmapVerifier() => new ManiaBeatmapVerifier();
+
+        /// <summary>
+        /// BMS mania-compatibility and native routes both reuse mania skin components, so warm-up uses the mania tree
+        /// with this chart's column count.
+        /// </summary>
+        public virtual Drawable? CreateWarmUpDrawable(ISkin? skin, IBeatmapInfo? beatmapInfo, IReadOnlyList<Mod> mods)
+        {
+            if (skin == null || beatmapInfo == null)
+                return null;
+
+            int keyCount = Math.Max(1, (int)Math.Round(beatmapInfo.Difficulty.CircleSize));
+            var maniaRuleset = new ManiaRuleset();
+            return new ManiaGameplayWarmUpDrawable(maniaRuleset, skin, new ManiaBeatmap(new StageDefinition(keyCount)));
+        }
 
         public override ISkin? CreateSkinTransformer(ISkin skin, IBeatmap beatmap)
         {
