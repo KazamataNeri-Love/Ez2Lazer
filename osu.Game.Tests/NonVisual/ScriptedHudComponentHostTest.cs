@@ -9,11 +9,17 @@ using System.Linq;
 using Newtonsoft.Json;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Testing;
+using osu.Game.Configuration;
+using osu.Game.EzOsuGame.Layout;
 using osu.Game.EzOsuGame.ScriptedSkin;
+using osu.Game.Overlays.Settings;
+using osu.Game.Rulesets;
 using osu.Game.Skinning;
 using osuTK;
+using osuTK.Graphics;
 
 namespace osu.Game.Tests.NonVisual
 {
@@ -34,13 +40,13 @@ namespace osu.Game.Tests.NonVisual
 
             public IReadOnlyList<ScriptedHudComponentDescriptor> GetEditableHudComponents() => descriptors;
 
-            public void ApplyHudHostTransform(string componentId, ScriptedHudComponentTransform transform)
+            public void ApplyHudHostTransform(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source, ScriptedHudComponentTransform transform)
                 => Applied[componentId] = transform;
 
-            public void ResetHudHostTransform(string componentId)
+            public void ResetHudHostTransform(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source)
                 => ResetIds.Add(componentId);
 
-            public IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId)
+            public IReadOnlyList<ScriptedHudPropertyDescriptor> GetHudComponentProperties(string componentId, GlobalSkinnableContainers target, string? rulesetShortName, string? layoutFile, ScriptedHudLayoutSource source)
                 => Properties.TryGetValue(componentId, out var properties) ? properties : Array.Empty<ScriptedHudPropertyDescriptor>();
         }
 
@@ -63,7 +69,7 @@ namespace osu.Game.Tests.NonVisual
             var providerA = new FakeScriptedHudProvider(descriptor);
             ScriptedHudComponentRegistry.Register(providerA);
 
-            var discovered = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            var discovered = ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect));
             Assert.That(discovered, Has.Count.EqualTo(1));
             Assert.That(discovered[0].Id, Is.EqualTo("mascot"));
             Assert.That(discovered[0].DisplayName, Is.EqualTo("Mascot & QPro"));
@@ -136,21 +142,38 @@ namespace osu.Game.Tests.NonVisual
             provider.Properties["mascot"] = new[]
             {
                 new ScriptedHudPropertyDescriptor("character", "Character", "Choose a character", "01", new[] { "01", "02", "Off" }),
+                new ScriptedHudPropertyDescriptor("enabled", "Enabled", "Toggle display", true),
+                new ScriptedHudPropertyDescriptor("scale", "Scale", "Scale amount", 1.25f),
+                new ScriptedHudPropertyDescriptor("tint", "Tint", "Color tint", Colour4.White),
             };
             ScriptedHudComponentRegistry.Register(provider);
 
             var host = new ScriptedHudComponentHost(descriptor);
             var settings = host.GetRuntimeSettings().ToArray();
 
-            Assert.That(settings, Has.Length.EqualTo(1));
+            Assert.That(settings, Has.Length.EqualTo(4));
             Assert.That(settings[0].Label.ToString(), Is.EqualTo("Character"));
             Assert.That(settings[0].Options, Is.EqualTo(new[] { "01", "02", "Off" }));
 
-            settings[0].Current.Value = "Off";
+            ((Bindable<string>)settings[0].Current).Value = "Off";
+            ((Bindable<bool>)settings[1].Current).Value = false;
+            ((BindableFloat)settings[2].Current).Value = 1.5f;
+            ((BindableColour4)settings[3].Current).Value = Colour4.Red;
 
             Assert.That(host.CustomPropsJson.Value, Does.Contain("\"character\":\"Off\""));
+            Assert.That(host.CustomPropsJson.Value, Does.Contain("\"enabled\":\"False\""));
+            Assert.That(host.CustomPropsJson.Value, Does.Contain("\"scale\":\"1.5\""));
+            Assert.That(host.CustomPropsJson.Value, Does.Contain($"\"tint\":\"{Colour4.Red.ToHex()}\""));
             Assert.That(provider.Applied.TryGetValue("mascot", out var applied), Is.True);
             Assert.That(applied.CustomPropsJson, Does.Contain("\"character\":\"Off\""));
+
+            var controls = host.CreateSettingsControls().ToArray();
+            Assert.That(controls[0], Is.TypeOf<SettingsSlider<float>>());
+            Assert.That(controls[1], Is.TypeOf<SettingsCheckbox>());
+            Assert.That(controls[2], Is.TypeOf<SettingsDropdown<string>>());
+            Assert.That(controls[3], Is.TypeOf<SettingsCheckbox>());
+            Assert.That(controls[4], Is.TypeOf<SettingsSlider<float>>());
+            Assert.That(controls[5], Is.TypeOf<SettingsColour>());
 
             host.Dispose();
         }
@@ -173,6 +196,106 @@ namespace osu.Game.Tests.NonVisual
             Assert.That(settings[0].Options, Is.Null);
 
             host.Dispose();
+        }
+
+        [Test]
+        public void TestRegistrySeparatesTargetsRulesetsAndLayoutFiles()
+        {
+            var songSelect = new ScriptedHudComponentDescriptor(
+                "shared",
+                "Solo Select",
+                Vector2.Zero,
+                new Vector2(100, 40),
+                GlobalSkinnableContainers.SongSelect);
+            var customSelect = songSelect with { DisplayName = "Custom Select", LayoutFile = "SongSelect.Custom.json" };
+            var maniaResults = new ScriptedHudComponentDescriptor(
+                "shared",
+                "Mania Results",
+                Vector2.Zero,
+                new Vector2(100, 40),
+                GlobalSkinnableContainers.Results,
+                "mania");
+
+            var provider = new FakeScriptedHudProvider(songSelect, customSelect, maniaResults);
+            ScriptedHudComponentRegistry.Register(provider);
+
+            Assert.That(
+                ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect)),
+                Has.Count.EqualTo(1));
+            Assert.That(
+                ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect), EzLayoutFiles.SONG_SELECT),
+                Has.Count.EqualTo(1));
+            Assert.That(
+                ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect), "SongSelect.Custom.json"),
+                Has.Count.EqualTo(1));
+            Assert.That(
+                ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.Results, new RulesetInfo { ShortName = "mania" })),
+                Has.Count.EqualTo(1));
+            Assert.That(
+                ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.Results, new RulesetInfo { ShortName = "osu" })),
+                Is.Empty);
+        }
+
+        [Test]
+        public void TestRegistrySeparatesEzAndSkinLayoutSources()
+        {
+            var ezDescriptor = new ScriptedHudComponentDescriptor(
+                "shared",
+                "Ez Layout",
+                Vector2.Zero,
+                new Vector2(100, 40),
+                GlobalSkinnableContainers.SongSelect,
+                Source: ScriptedHudLayoutSource.Ez);
+            var skinDescriptor = ezDescriptor with { DisplayName = "Skin Layout", Source = ScriptedHudLayoutSource.Skin };
+            ScriptedHudComponentRegistry.Register(new FakeScriptedHudProvider(ezDescriptor, skinDescriptor));
+
+            var lookup = new GlobalSkinnableContainerLookup(GlobalSkinnableContainers.SongSelect);
+            Assert.That(ScriptedHudComponentRegistry.GetDescriptors(lookup, source: ScriptedHudLayoutSource.Ez).Single().DisplayName, Is.EqualTo("Ez Layout"));
+            Assert.That(ScriptedHudComponentRegistry.GetDescriptors(lookup, source: ScriptedHudLayoutSource.Skin).Single().DisplayName, Is.EqualTo("Skin Layout"));
+        }
+
+        [Test]
+        public void TestHostPersistsNativeLayoutScope()
+        {
+            var descriptor = new ScriptedHudComponentDescriptor(
+                "results",
+                "Results",
+                new Vector2(10, 20),
+                new Vector2(300, 100),
+                GlobalSkinnableContainers.Results,
+                "mania",
+                "Results.Custom.json");
+            var host = new ScriptedHudComponentHost(descriptor);
+
+            var restored = (ScriptedHudComponentHost)JsonConvert.DeserializeObject<SerialisedDrawableInfo>(
+                JsonConvert.SerializeObject(host.CreateSerialisedInfo()))!.CreateInstance();
+
+            Assert.That(restored.LayoutTarget, Is.EqualTo(GlobalSkinnableContainers.Results));
+            Assert.That(restored.RulesetShortName.Value, Is.EqualTo("mania"));
+            Assert.That(restored.LayoutFile.Value, Is.EqualTo("Results.Custom.json"));
+            host.Dispose();
+            restored.Dispose();
+        }
+
+        [Test]
+        public void TestRegistrySupportsEveryNativeLayoutTarget()
+        {
+            var descriptors = Enum.GetValues<GlobalSkinnableContainers>()
+                                  .Select(target => new ScriptedHudComponentDescriptor(
+                                      target.ToString(),
+                                      target.ToString(),
+                                      Vector2.Zero,
+                                      new Vector2(100, 40),
+                                      target))
+                                  .ToArray();
+            ScriptedHudComponentRegistry.Register(new FakeScriptedHudProvider(descriptors));
+
+            foreach (GlobalSkinnableContainers target in Enum.GetValues<GlobalSkinnableContainers>())
+            {
+                var found = ScriptedHudComponentRegistry.GetDescriptors(new GlobalSkinnableContainerLookup(target));
+                Assert.That(found, Has.Count.EqualTo(1), target.ToString());
+                Assert.That(found[0].Target, Is.EqualTo(target));
+            }
         }
     }
 }
