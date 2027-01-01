@@ -81,10 +81,14 @@ namespace osu.Game.EzOsuGame.ScriptedSkin
         /// <returns>Whether any file content changed.</returns>
         public static bool SaveLayoutToScriptDirectory(Skin skin, string scriptBasePath)
         {
-            if (!IsScriptedSkin(skin.SkinInfo.Value))
+            if (skin is not ScriptedSkinWrapper && !IsScriptedSkin(skin.SkinInfo.Value))
                 return false;
 
-            string? directory = GetScriptDirectory(skin.SkinInfo.Value, scriptBasePath);
+            string? directory = null;
+            if (skin is ScriptedSkinWrapper wrapper && !string.IsNullOrEmpty(wrapper.ScriptPath))
+                directory = Path.GetDirectoryName(wrapper.ScriptPath);
+
+            directory ??= GetScriptDirectory(skin.SkinInfo.Value, scriptBasePath);
 
             if (string.IsNullOrEmpty(directory))
             {

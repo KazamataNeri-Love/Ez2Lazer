@@ -10,6 +10,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Game.Configuration;
 using osu.Game.EzOsuGame.Effects;
 using osu.Game.EzOsuGame.Edit.Components;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Localisation;
 using osu.Game.Overlays.Settings;
 using osu.Game.Screens.Edit;
@@ -39,7 +40,9 @@ namespace osu.Game.Overlays.SkinEditor
         private SkinHudCommonSettings? commonSettings;
 
         public SkinSettingsToolbox(Drawable component)
-            : base(SkinEditorStrings.Settings(component.GetType().Name))
+            : base(SkinEditorStrings.Settings(component is ScriptedHudComponentHost host && !string.IsNullOrWhiteSpace(host.DisplayName.Value)
+                ? host.DisplayName.Value
+                : component.GetType().Name))
         {
             this.component = component;
 

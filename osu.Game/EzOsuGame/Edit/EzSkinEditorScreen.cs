@@ -987,6 +987,8 @@ namespace osu.Game.EzOsuGame.Edit
         /// </summary>
         public void SetSceneAvailable(EzEditorSceneType scene, bool available) => sceneSelector.SetSceneVisible(scene, available);
 
+        internal void NotifySceneSizingChanged() => hudLayer.BeginScriptedHudResync();
+
         private void ensureSkinSpecificSceneVisibility()
         {
             // 左栏 SkinSpecific 为占位壳，按钮已隐藏；专用设置在 Appearance 侧栏「皮肤专用」栏。
@@ -996,9 +998,12 @@ namespace osu.Game.EzOsuGame.Edit
         private static bool usesLegacySkinFolder(Live<SkinInfo> live) =>
             live.PerformRead(s => EzLegacySkinFolders.TryGetDirectory(s, out _));
 
+        private bool usesScriptedSkinFolder(Live<SkinInfo> skin) =>
+            skinManager.CurrentSkin.Value is ScriptedSkinWrapper || ScriptedSkinSupport.IsScriptedSkin(skin);
+
         private bool needsMutableSkinBeforeWrite(bool iniDirty, bool jsonDirty, bool layoutDirty)
         {
-            if (usesLegacySkinFolder(skinManager.CurrentSkinInfo.Value))
+            if (usesLegacySkinFolder(skinManager.CurrentSkinInfo.Value) || usesScriptedSkinFolder(skinManager.CurrentSkinInfo.Value))
                 return false;
 
             if (layoutDirty)
@@ -1024,7 +1029,7 @@ namespace osu.Game.EzOsuGame.Edit
         {
             var live = skinManager.CurrentSkinInfo.Value;
 
-            if (usesLegacySkinFolder(live))
+            if (usesLegacySkinFolder(live) || usesScriptedSkinFolder(live))
                 return true;
 
             if (!live.PerformRead(s => s.Protected))

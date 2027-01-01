@@ -12,12 +12,14 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Testing;
 using osu.Framework.Threading;
 using osu.Game.EzOsuGame.Layout;
+using osu.Game.EzOsuGame.ScriptedSkin;
 using osu.Game.Overlays.SkinEditor;
 using osu.Game.Rulesets;
 using osu.Game.Rulesets.Edit;
 using osu.Game.Screens;
 using osu.Game.Screens.Edit;
 using osu.Game.Skinning;
+using osuTK;
 
 namespace osu.Game.EzOsuGame.Edit.Components
 {
@@ -119,6 +121,8 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private int discardReloadWaitCount;
         private int discardReloadGeneration;
         private ScheduledDelegate? discardReloadClearDelegate;
+        private readonly Dictionary<ScriptedHudComponentHost, Vector2> autoManagedScriptedHosts = new Dictionary<ScriptedHudComponentHost, Vector2>();
+        private double scriptedHudResyncUntil;
 
         /// <summary>
         /// Pending skin HUD layout writes not yet flushed to disk.
@@ -160,6 +164,26 @@ namespace osu.Game.EzOsuGame.Edit.Components
             LayerVisible.BindValueChanged(_ => applyVisibility(), true);
         }
 
+        protected override void Update()
+        {
+            base.Update();
+
+            if (Time.Current <= scriptedHudResyncUntil)
+                syncAutoManagedScriptedHosts();
+        }
+
+        /// <summary>
+        /// Keeps automatically placed scripted HUD proxies aligned with provider descriptors while the
+        /// editor scene rect settles. Explicitly moved hosts leave automatic management immediately.
+        /// </summary>
+        internal void BeginScriptedHudResync()
+        {
+            if (!IsLoaded)
+                return;
+
+            scriptedHudResyncUntil = Math.Max(scriptedHudResyncUntil, Time.Current + 800);
+        }
+
         /// <summary>
         /// Binds the editor HUD to a scene and the live screen that owns skin containers.
         /// </summary>
@@ -194,6 +218,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
             this.scene = scene;
             liveScreen = screen;
             layer = EzSkinEditorLayerOptions.Normalize(scene, activeLayer);
+
+            if (scene != EzEditorSceneType.SongSelectHud)
+                autoManagedScriptedHosts.Clear();
 
             resetDiscardPersistSuppression();
             applyVisibility();
@@ -258,6 +285,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             foreach (var target in enumerateBlueprintTargets())
             {
+                if (scene == EzEditorSceneType.SongSelectHud)
+                    ensureScriptedHudProxiesPlaced(target);
+
                 GlobalSkinnableContainerLookup? lookup = (target as SkinnableContainer)?.Lookup ?? ActiveTarget?.Lookup;
 
                 if (lookup != null)
@@ -371,7 +401,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (dirtySkinId != Guid.Empty && skin.SkinInfo.Value.ID != dirtySkinId)
                 return false;
 
-            if (!skin.SkinInfo.IsManaged && !legacySkinFolder(skin))
+            if (!skin.SkinInfo.IsManaged && !legacySkinFolder(skin) && !scriptedSkin(skin))
                 return false;
 
             bool saved = skins.Save(skin);
@@ -530,6 +560,145 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             foreach (var target in EnumerateTargets())
                 persistTarget(target);
+        }
+
+        private void ensureScriptedHudProxiesPlaced(ISerialisableDrawableContainer target)
+        {
+            bool hasProvider = target.Components.OfType<IScriptedHudProvider>().Any(p => p.GetEditableHudComponents().Count > 0);
+            if (!hasProvider)
+                return;
+
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            if (descriptors.Count == 0)
+                return;
+
+            var savedById = new Dictionary<string, SerialisedDrawableInfo>(StringComparer.OrdinalIgnoreCase);
+            if (skins.CurrentSkin.Value is Skin activeSkin
+                && activeSkin.LayoutInfos.TryGetValue(GlobalSkinnableContainers.SongSelect, out var songSelectLayout))
+            {
+                foreach (var info in songSelectLayout.AllDrawables)
+                {
+                    if (info.Type == typeof(ScriptedHudComponentHost)
+                        && info.Settings.TryGetValue("component_id", out object? rawId)
+                        && rawId is string id
+                        && !string.IsNullOrWhiteSpace(id))
+                    {
+                        savedById[id.Trim()] = info;
+                    }
+                }
+            }
+
+            var existingIds = new HashSet<string>(
+                target.Components.OfType<ScriptedHudComponentHost>()
+                      .Select(h => h.ComponentId.Value?.Trim() ?? string.Empty)
+                      .Where(id => id.Length > 0),
+                StringComparer.OrdinalIgnoreCase);
+
+            bool addedAny = false;
+            for (int i = 0; i < descriptors.Count; i++)
+            {
+                var descriptor = descriptors[i];
+                if (existingIds.Contains(descriptor.Id))
+                    continue;
+
+                ScriptedHudComponentHost host;
+                bool restoredFromLayout = false;
+                if (savedById.TryGetValue(descriptor.Id, out var savedInfo)
+                    && savedInfo.CreateInstance() is ScriptedHudComponentHost restored)
+                {
+                    host = restored;
+                    restoredFromLayout = true;
+                    host.ApplyDescriptorGeometry(descriptor);
+                }
+                else
+                {
+                    host = new ScriptedHudComponentHost(descriptor);
+                }
+
+                if (EzSkinEditorContainerPlacement.TryPlace(target, host, applyDefaults: false))
+                {
+                    bool normalizedOffsetIsZero = Math.Abs(host.NormalizedOffsetX.Value) < 1e-6f
+                                                  && Math.Abs(host.NormalizedOffsetY.Value) < 1e-6f;
+
+                    if (!restoredFromLayout || normalizedOffsetIsZero)
+                        autoManagedScriptedHosts[host] = host.Position;
+
+                    existingIds.Add(descriptor.Id);
+                    addedAny = true;
+                }
+                else
+                {
+                    host.Dispose();
+                }
+            }
+
+            if (addedAny)
+                BeginScriptedHudResync();
+
+            if (addedAny && target is SkinnableContainer container)
+                persistTarget(container);
+        }
+
+        private void syncAutoManagedScriptedHosts()
+        {
+            if (scene != EzEditorSceneType.SongSelectHud || autoManagedScriptedHosts.Count == 0)
+                return;
+
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            if (descriptors.Count == 0)
+                return;
+
+            var descriptorById = new Dictionary<string, ScriptedHudComponentDescriptor>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < descriptors.Count; i++)
+            {
+                var descriptor = descriptors[i];
+                if (!string.IsNullOrWhiteSpace(descriptor.Id))
+                    descriptorById[descriptor.Id] = descriptor;
+            }
+
+            var liveHosts = new HashSet<ScriptedHudComponentHost>();
+
+            foreach (var target in EnumerateTargets())
+            {
+                foreach (var host in target.Components.OfType<ScriptedHudComponentHost>())
+                {
+                    liveHosts.Add(host);
+
+                    if (!autoManagedScriptedHosts.TryGetValue(host, out Vector2 lastPosition))
+                        continue;
+
+                    if (host.Position != lastPosition)
+                    {
+                        // Explicit user movement takes precedence over descriptor-driven auto placement.
+                        autoManagedScriptedHosts.Remove(host);
+                        continue;
+                    }
+
+                    string id = host.ComponentId.Value?.Trim() ?? string.Empty;
+                    if (!descriptorById.TryGetValue(id, out var descriptor))
+                        continue;
+
+                    host.NormalizedOffsetX.Value = 0f;
+                    host.NormalizedOffsetY.Value = 0f;
+
+                    if (host.Position != descriptor.DefaultPosition)
+                        host.Position = descriptor.DefaultPosition;
+                    if (host.Size != descriptor.DefaultSize)
+                        host.Size = descriptor.DefaultSize;
+
+                    autoManagedScriptedHosts[host] = host.Position;
+                }
+            }
+
+            if (liveHosts.Count == 0 || autoManagedScriptedHosts.Count > liveHosts.Count)
+            {
+                foreach (var host in autoManagedScriptedHosts.Keys.ToArray())
+                {
+                    if (!liveHosts.Contains(host))
+                        autoManagedScriptedHosts.Remove(host);
+                }
+            }
         }
 
         public void DeleteComponent(ISerialisableDrawable component)
@@ -725,6 +894,9 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private static bool legacySkinFolder(Skin skin) =>
             EzLegacySkinFolders.TryGetDirectory(skin.SkinInfo.Value, out _);
 
+        private static bool scriptedSkin(Skin skin) =>
+            skin is ScriptedSkinWrapper || ScriptedSkinSupport.IsScriptedSkin(skin.SkinInfo);
+
         /// <summary>
         /// The container currently being edited (the active layer's only target), or null when the
         /// layer has no editable container. Used as the dependency source for library previews.
@@ -885,6 +1057,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         {
             base.Dispose(isDisposing);
 
+            autoManagedScriptedHosts.Clear();
             disposeChangeHandler();
             clearAwaitingLoadTarget();
             resetDiscardPersistSuppression();
