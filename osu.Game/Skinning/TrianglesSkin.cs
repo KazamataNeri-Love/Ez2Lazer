@@ -215,6 +215,7 @@ namespace osu.Game.Skinning
                                 var scoreRankDisplay = container.OfType<ArgonScoreRankDisplay>().FirstOrDefault();
 
                                 var leftWedgeBasePosition = new Vector2(-ShearedButton.CORNER_RADIUS);
+
                                 static Vector2 leftWedgeOffset(float y) => new Vector2(-y * OsuGame.SHEAR.X, y);
 
                                 beatmapInfoWedge?.Position = leftWedgeBasePosition;

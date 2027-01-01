@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using osu.Game.EzOsuGame.Courses.Models;
@@ -9,27 +10,35 @@ using osu.Game.EzOsuGame.Courses.Models;
 namespace osu.Game.EzOsuGame.Courses.Storage
 {
     /// <summary>
-    /// Course 卡组的内容版本哈希：仅对<strong>有序</strong>曲目（MD5 + 规则集短名）计算。
+    /// Computes the deterministic content version hash for a <see cref="CourseDefinition"/>.
     /// </summary>
     /// <remarks>
-    /// 改名称、备注或 <see cref="CourseDefinition.CoverBeatmapMd5"/> 不改变哈希（同一份卡组内容）；
-    /// 增删曲、换曲或调整顺序必然改变哈希（历史成绩据此标记 <see cref="CourseRunResult.IsOutdatedVersion"/>）。
+    /// The hash depends strictly on the ordered track list (normalised beatmap MD5 and ruleset short name).
+    /// Editing display metadata such as name or description keeps the same content version,
+    /// whereas adding, removing, replacing, or reordering tracks produces a new content version.
     /// </remarks>
     public static class CourseContentHash
     {
-        /// <summary>哈希输入格式版本：输入结构变化时递增，保证跨版本哈希必然不同。</summary>
         public const int ALGORITHM_VERSION = 1;
 
         public static string Compute(CourseDefinition definition)
         {
-            var builder = new StringBuilder(64 + definition.Tracks.Count * 48);
+            ArgumentNullException.ThrowIfNull(definition);
+            return Compute(definition.Tracks);
+        }
 
+        public static string Compute(IReadOnlyList<CourseTrackEntry> tracks)
+        {
+            ArgumentNullException.ThrowIfNull(tracks);
+
+            var builder = new StringBuilder(64 + tracks.Count * 48);
             builder.Append("ezcourse|v").Append(ALGORITHM_VERSION);
 
-            foreach (var track in definition.Tracks)
+            for (int i = 0; i < tracks.Count; i++)
             {
+                var track = tracks[i];
                 builder.Append('|').Append(track.BeatmapMd5.Trim().ToLowerInvariant());
-                builder.Append('|').Append(track.Snapshot.RulesetShortName.Trim());
+                builder.Append('|').Append(track.RulesetShortName.Trim().ToLowerInvariant());
             }
 
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));

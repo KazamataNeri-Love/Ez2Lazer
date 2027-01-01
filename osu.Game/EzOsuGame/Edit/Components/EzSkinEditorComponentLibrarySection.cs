@@ -33,6 +33,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
     {
         private readonly bool rulesetScoped;
         private readonly EzHudComponentFamily family;
+        private FillFlowContainer? activeList;
         private bool hasPlaceable;
 
         [Resolved(canBeNull: true)]
@@ -69,6 +70,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             rebuild();
             hudLayer.ActiveTargetChanged += rebuild;
             ScriptedHudComponentRegistry.Changed += onScriptedHudRegistryChanged;
+            hudLayer.ActiveTargetComponentsChanged += rebuild;
         }
 
         protected override void LoadComplete()
@@ -80,6 +82,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
         private void rebuild()
         {
             Clear();
+            activeList = null;
 
             if (hudLayer == null)
             {
@@ -112,6 +115,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 Spacing = new Vector2(4),
             };
 
+            activeList = list;
             Add(list);
 
             RulesetInfo? target = resolvedRuleset;
@@ -136,7 +140,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                 if (EzHudComponentFamilyResolver.Resolve(type) != family)
                     continue;
 
-                if (!EzSkinEditorHudWhitelist.IsAllowed(sceneBar.CurrentScene.Value, sceneBar.ActiveLayer.Value, type))
+                if (!EzSkinEditorHudWhitelist.IsAllowed(sceneBar.CurrentScene.Value, type))
                     continue;
 
                 if (attemptAddComponent(list, type))
@@ -207,6 +211,15 @@ namespace osu.Game.EzOsuGame.Edit.Components
             try
             {
                 Drawable instance = (Drawable)Activator.CreateInstance(type)!;
+
+                if (instance is IEzSceneHudComponent sceneHud
+                    && hudLayer.ActiveTarget?.Lookup is GlobalSkinnableContainerLookup global
+                    && global.Lookup != sceneHud.LayoutTarget)
+                {
+                    instance.Dispose();
+                    return false;
+                }
+
                 var serialisable = (ISerialisableDrawable)instance;
 
                 bool placeable = target == null
@@ -219,10 +232,13 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     return false;
                 }
 
-                list.Add(new ComponentPlaceButton(instance, dependencySource)
+                ComponentPlaceButton? button = null;
+                button = new ComponentPlaceButton(instance, dependencySource, onPreviewFailed: () => onPreviewFailed(list, button!))
                 {
                     Action = () => place(type),
-                });
+                };
+
+                list.Add(button);
 
                 return true;
             }
@@ -238,6 +254,25 @@ namespace osu.Game.EzOsuGame.Edit.Components
         }
 
         private void onScriptedHudRegistryChanged() => Schedule(rebuild);
+
+        private void onPreviewFailed(FillFlowContainer list, ComponentPlaceButton button)
+        {
+            Schedule(() =>
+            {
+                if (!ReferenceEquals(list, activeList))
+                    return;
+
+                if (ReferenceEquals(button.Parent, list))
+                    list.Remove(button, true);
+
+                hasPlaceable = list.OfType<ComponentPlaceButton>().Any();
+
+                if (!hasPlaceable && !list.OfType<OsuSpriteText>().Any())
+                    list.Add(emptyLabel());
+
+                syncSectionVisible(hasPlaceable);
+            });
+        }
 
         private int addScriptedHudComponents(FillFlowContainer list)
         {
@@ -305,7 +340,10 @@ namespace osu.Game.EzOsuGame.Edit.Components
         protected override void Dispose(bool isDisposing)
         {
             if (isDisposing && hudLayer != null)
+            {
                 hudLayer.ActiveTargetChanged -= rebuild;
+                hudLayer.ActiveTargetComponentsChanged -= rebuild;
+            }
 
             ScriptedHudComponentRegistry.Changed -= onScriptedHudRegistryChanged;
 
@@ -319,7 +357,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
             private readonly Drawable component;
             private readonly DependencyBorrowingContainer innerContainer;
 
-            public ComponentPlaceButton(Drawable component, CompositeDrawable dependencySource, string? displayNameOverride = null)
+            public ComponentPlaceButton(Drawable component, CompositeDrawable dependencySource, string? displayNameOverride = null, Action? onPreviewFailed = null)
             {
                 this.component = component;
 
@@ -334,7 +372,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     Origin = Anchor.TopCentre,
                     Masking = true,
                     Padding = new MarginPadding(8),
-                    Child = innerContainer = new DependencyBorrowingContainer(component, dependencySource)
+                    Child = innerContainer = new DependencyBorrowingContainer(component, dependencySource, onPreviewFailed)
                     {
                         RelativeSizeAxes = Axes.Both,
                         Anchor = Anchor.Centre,
@@ -381,11 +419,13 @@ namespace osu.Game.EzOsuGame.Edit.Components
             {
                 private readonly Drawable preview;
                 private readonly CompositeDrawable donor;
+                private readonly Action? onPreviewFailed;
 
-                public DependencyBorrowingContainer(Drawable preview, CompositeDrawable donor)
+                public DependencyBorrowingContainer(Drawable preview, CompositeDrawable donor, Action? onPreviewFailed = null)
                 {
                     this.preview = preview;
                     this.donor = donor;
+                    this.onPreviewFailed = onPreviewFailed;
                 }
 
                 [BackgroundDependencyLoader]
@@ -398,12 +438,14 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     catch (Exception e) when (SkinEditorPreviewDependencies.IsUnplaceable(e))
                     {
                         preview.Dispose();
+                        onPreviewFailed?.Invoke();
                         return;
                     }
                     catch (Exception e)
                     {
                         Logger.Log($"Ez skin component {preview.GetType().Name} preview could not be loaded ({e.GetType().Name}).");
                         preview.Dispose();
+                        onPreviewFailed?.Invoke();
                         return;
                     }
 

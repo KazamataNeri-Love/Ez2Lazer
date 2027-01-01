@@ -47,15 +47,15 @@ namespace osu.Game.Tests.NonVisual
         {
             using var storage = new TemporaryNativeStorage("mania-turntable-bindings-invalid");
             var configStorage = storage.GetStorageForDirectory(EzModifyPath.CONFIG_ROOT_PATH);
-            const string invalidJson = "{ invalid json";
+            const string invalid_json = "{ invalid json";
 
             using (var stream = configStorage.CreateFileSafely(ManiaTurntableBindingStore.FILENAME))
             using (var writer = new StreamWriter(stream))
-                writer.Write(invalidJson);
+                writer.Write(invalid_json);
 
             Assert.That(new EzConfigStore(storage).ManiaTurntableBindings.GetBindingsForVariant(12), Is.Empty);
             using var reader = new StreamReader(configStorage.GetStream(ManiaTurntableBindingStore.FILENAME)!);
-            Assert.That(reader.ReadToEnd(), Is.EqualTo(invalidJson));
+            Assert.That(reader.ReadToEnd(), Is.EqualTo(invalid_json));
         }
 
         [Test]
@@ -91,9 +91,9 @@ namespace osu.Game.Tests.NonVisual
             using var storage = new TemporaryNativeStorage("mania-controller-dual-device-round-trip");
             var store = new EzConfigStore(storage).ManiaTurntableBindings;
 
-            const string sharedGuid = "0300ac32735f00001100000000000000";
-            string leftDevice = JoystickDeviceIdentity.BuildDeviceKey(sharedGuid, null, @"\\?\HID#VID_5F73&PID_0011#7&2FE9A13&0&0000", 1);
-            string rightDevice = JoystickDeviceIdentity.BuildDeviceKey(sharedGuid, null, @"\\?\HID#VID_5F73&PID_0011#7&24D1800F&0&0000", 2);
+            const string shared_guid = "0300ac32735f00001100000000000000";
+            string leftDevice = JoystickDeviceIdentity.BuildDeviceKey(shared_guid, null, @"\\?\HID#VID_5F73&PID_0011#7&2FE9A13&0&0000", 1);
+            string rightDevice = JoystickDeviceIdentity.BuildDeviceKey(shared_guid, null, @"\\?\HID#VID_5F73&PID_0011#7&24D1800F&0&0000", 2);
 
             Assert.That(leftDevice, Is.Not.EqualTo(rightDevice));
 
@@ -138,6 +138,21 @@ namespace osu.Game.Tests.NonVisual
             var loadedAfterAxis = new EzConfigStore(storage).ManiaTurntableBindings;
             Assert.That(loadedAfterAxis.GetButtonBinding(14, 1), Is.EqualTo(ControllerButtonBinding.Empty));
             Assert.That(loadedAfterAxis.GetBinding(14, 1), Is.EqualTo(axis));
+        }
+
+        [Test]
+        public void TestButton1AndDefaultBindingHashSafety()
+        {
+            var button1 = new ControllerButtonBinding("guid#p:AAAA1111", JoystickButton.Button1);
+            Assert.That(button1.IsEmpty, Is.False);
+            Assert.That(ControllerButtonBinding.Parse(button1.ToString()), Is.EqualTo(button1));
+
+            ControllerButtonBinding defaultBinding = default;
+            Assert.That(defaultBinding.IsEmpty, Is.True);
+            Assert.DoesNotThrow(() => _ = defaultBinding.GetHashCode());
+
+            ScratchAxisBinding defaultAxis = default;
+            Assert.DoesNotThrow(() => _ = defaultAxis.GetHashCode());
         }
     }
 }

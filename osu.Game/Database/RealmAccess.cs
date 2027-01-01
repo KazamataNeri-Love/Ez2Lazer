@@ -133,7 +133,7 @@ namespace osu.Game.Database
         ///         add canonical ScoreInfo.JudgeMode/HealthMode columns and migrate the legacy ManiaHitMode/ManiaHealthMode data into them.
         /// Ez v13: Persist ScoreInfo.SessionOffsetPlusMania/SessionOffsetPlusNonMania so race ghosts can be re-judged with the
         ///         offset the score was actually played at. Rows written before this version default to 0 (= no record).
-        /// Ez v14: Persist ScoreInfo.DanMode; existing scores default to false.
+        /// Ez v14: Retained as a schema revision after Course score attribution moved out of ScoreInfo.
         /// </summary>
         /// <remarks>
         /// BeatmapInfo's per-system rating columns were replaced by the embedded
@@ -1701,7 +1701,6 @@ namespace osu.Game.Database
                     break;
 
                 case 14:
-                    // DanMode defaults to false for scores created before this field existed.
                     break;
             }
 

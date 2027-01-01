@@ -123,6 +123,58 @@ namespace osu.Game.Rulesets.BMS.Scoring
             HasGaugeFailed = false;
         }
 
+        /// <summary>
+        /// Applies LR2-style mine note damage (0..100 gauge percentage points) to the current gauge.
+        /// </summary>
+        public void ApplyMineDamage(double damage)
+        {
+            if (damage <= 0)
+                return;
+
+            if (IsSurvivalGauge && (HasGaugeFailed || Health.Value <= 0))
+                return;
+
+            double next = Health.Value - damage / 100.0;
+
+            if (!IsSurvivalGauge)
+            {
+                Health.Value = Math.Max(BmsGaugeRules.MINIMUM_HEALTH, next);
+                return;
+            }
+
+            if (next <= 0 || next < DeathThreshold)
+            {
+                Health.Value = 0;
+                HasGaugeFailed = true;
+                TriggerFailure();
+                return;
+            }
+
+            Health.Value = next;
+        }
+
+        /// <summary>
+        /// Applies an HCN body gauge tick without emitting a note judgement or changing combo / EX score.
+        /// The default gauge rules use 0.5x GREAT (recovery) or 0.5x BAD (damage); the arcade gauge rules use PGREAT (recovery) or missed POOR (damage).
+        /// </summary>
+        public void ApplyHcnBodyTick(bool isRecovery)
+        {
+            if (IsSurvivalGauge && (HasGaugeFailed || Health.Value <= 0))
+                return;
+
+            BmsGaugeUpdateResult update = BmsMode == BmsPlayMode.IIDX
+                ? BmsIidxGaugeRules.ApplyJudgement(toIidxGauge(GaugeType), isRecovery ? HitResult.Perfect : HitResult.Miss, Health.Value, totalNotes)
+                : BmsGaugeRules.ApplyJudgement(GaugeType, isRecovery ? HitResult.Great : HitResult.Meh, Health.Value, total, totalNotes, rate: 0.5);
+
+            Health.Value = update.Health;
+
+            if (update.Failed)
+            {
+                HasGaugeFailed = true;
+                TriggerFailure();
+            }
+        }
+
         protected override double GetHealthIncreaseFor(JudgementResult result)
         {
             BmsGaugeUpdateResult update = BmsMode == BmsPlayMode.IIDX
@@ -141,11 +193,12 @@ namespace osu.Game.Rulesets.BMS.Scoring
         private static IidxGaugeType toIidxGauge(BmsGaugeType gauge)
             => gauge switch
             {
-                BmsGaugeType.LightAssistEasy or BmsGaugeType.Assist => IidxGaugeType.Easy,
+                BmsGaugeType.LightAssistEasy or BmsGaugeType.Assist => IidxGaugeType.AssistEasy,
                 BmsGaugeType.Easy => IidxGaugeType.Easy,
                 BmsGaugeType.Hard or BmsGaugeType.PHard => IidxGaugeType.Hard,
                 BmsGaugeType.ExHard or BmsGaugeType.PExHard => IidxGaugeType.ExHard,
-                BmsGaugeType.FullCombo or BmsGaugeType.Class or BmsGaugeType.ExClass => IidxGaugeType.Hard,
+                BmsGaugeType.FullCombo => IidxGaugeType.Hazard,
+                BmsGaugeType.Class or BmsGaugeType.ExClass => IidxGaugeType.Hard,
                 BmsGaugeType.ExHardClass => IidxGaugeType.ExHard,
                 _ => IidxGaugeType.Normal,
             };
