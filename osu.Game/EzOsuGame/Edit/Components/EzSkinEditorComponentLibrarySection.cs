@@ -126,10 +126,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             int placeableCount = 0;
 
-            if (!rulesetScoped
-                && sceneBar.CurrentScene.Value == EzEditorSceneType.SongSelectHud
-                && family == EzHudComponentFamily.Ez
-                && hudLayer != null)
+            if (family == EzHudComponentFamily.Ez && hudLayer != null)
             {
                 placeableCount += addScriptedHudComponents(list);
             }
@@ -249,13 +246,19 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
             ISerialisableDrawableContainer? target = hudLayer.ActiveComponentTarget;
             CompositeDrawable dependencySource = (CompositeDrawable?)hudLayer.ActiveTarget ?? hudLayer;
-            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            if (hudLayer.ActiveTarget is not { } activeTarget)
+                return 0;
+
+            string? layoutFile = (activeTarget as EzLayoutContainer)?.LayoutFile;
+            ScriptedHudLayoutSource layoutSource = EzSkinEditorLayerOptions.UsesEzLayoutStore(sceneBar.ActiveLayer.Value) ? ScriptedHudLayoutSource.Ez : ScriptedHudLayoutSource.Skin;
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(activeTarget.Lookup, layoutFile, layoutSource);
             int added = 0;
 
             for (int i = 0; i < descriptors.Count; i++)
             {
                 var descriptor = descriptors[i];
                 var preview = new ScriptedHudComponentHost(descriptor) { IsLibraryPreview = true };
+                preview.LayoutSource.Value = layoutSource;
 
                 bool placeable = target == null || preview.CanBePlaced(target.Components);
                 if (!placeable)
@@ -269,6 +272,7 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     Action = () =>
                     {
                         var placed = new ScriptedHudComponentHost(descriptor);
+                        placed.LayoutSource.Value = layoutSource;
                         if (hudLayer?.TryPlaceComponent(placed, applyDefaults: false) != true)
                         {
                             placed.Dispose();

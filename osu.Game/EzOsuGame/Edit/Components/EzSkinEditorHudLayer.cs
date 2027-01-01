@@ -568,15 +568,23 @@ namespace osu.Game.EzOsuGame.Edit.Components
             if (!hasProvider)
                 return;
 
-            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            if (ActiveTarget is not { } activeTarget)
+                return;
+
+            GlobalSkinnableContainerLookup lookup = activeTarget.Lookup;
+            string? layoutFile = (activeTarget as EzLayoutContainer)?.LayoutFile;
+            ScriptedHudLayoutSource layoutSource = EzSkinEditorLayerOptions.UsesEzLayoutStore(layer) ? ScriptedHudLayoutSource.Ez : ScriptedHudLayoutSource.Skin;
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(lookup, layoutFile, layoutSource);
             if (descriptors.Count == 0)
                 return;
 
             var savedById = new Dictionary<string, SerialisedDrawableInfo>(StringComparer.OrdinalIgnoreCase);
-            if (skins.CurrentSkin.Value is Skin activeSkin
-                && activeSkin.LayoutInfos.TryGetValue(GlobalSkinnableContainers.SongSelect, out var songSelectLayout))
+            if (layoutSource == ScriptedHudLayoutSource.Skin
+                && skins.CurrentSkin.Value is Skin activeSkin
+                && activeSkin.LayoutInfos.TryGetValue(lookup.Lookup, out var savedLayout)
+                && savedLayout.TryGetDrawableInfo(lookup.Ruleset, out var savedDrawables))
             {
-                foreach (var info in songSelectLayout.AllDrawables)
+                foreach (var info in savedDrawables)
                 {
                     if (info.Type == typeof(ScriptedHudComponentHost)
                         && info.Settings.TryGetValue("component_id", out object? rawId)
@@ -609,10 +617,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
                     host = restored;
                     restoredFromLayout = true;
                     host.ApplyDescriptorGeometry(descriptor);
+                    host.LayoutSource.Value = layoutSource;
                 }
                 else
                 {
                     host = new ScriptedHudComponentHost(descriptor);
+                    host.LayoutSource.Value = layoutSource;
                 }
 
                 if (EzSkinEditorContainerPlacement.TryPlace(target, host, applyDefaults: false))
@@ -638,10 +648,12 @@ namespace osu.Game.EzOsuGame.Edit.Components
 
         private void syncAutoManagedScriptedHosts()
         {
-            if (scene != EzEditorSceneType.SongSelectHud || autoManagedScriptedHosts.Count == 0)
+            if (autoManagedScriptedHosts.Count == 0 || ActiveTarget is not { } activeTarget)
                 return;
 
-            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(GlobalSkinnableContainers.SongSelect);
+            string? layoutFile = (activeTarget as EzLayoutContainer)?.LayoutFile;
+            ScriptedHudLayoutSource layoutSource = EzSkinEditorLayerOptions.UsesEzLayoutStore(layer) ? ScriptedHudLayoutSource.Ez : ScriptedHudLayoutSource.Skin;
+            var descriptors = ScriptedHudComponentRegistry.GetDescriptors(activeTarget.Lookup, layoutFile, layoutSource);
             if (descriptors.Count == 0)
                 return;
 
